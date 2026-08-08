@@ -246,7 +246,7 @@ export default function ExploreTab() {
 
           const { data: reviewRows } = await supabase
             .from("reviews")
-            .select("reviewee_id, rating")
+            .select("reviewee_id, overall_rating")
             .in("reviewee_id", staffIds);
 
           const ratingsMap = new Map<string, { sum: number; count: number }>();
@@ -255,7 +255,7 @@ export default function ExploreTab() {
             if (!reviewee) continue;
             const prev = ratingsMap.get(reviewee) || { sum: 0, count: 0 };
             ratingsMap.set(reviewee, {
-              sum: prev.sum + Number(review.rating || 0),
+              sum: prev.sum + Number(review.overall_rating || 0),
               count: prev.count + 1,
             });
           }

@@ -424,29 +424,9 @@ function AccountTabContent() {
       });
       setShifts(formattedShifts);
       
-      // Also load bookings for backward compatibility
-      const { data } = await supabase
-        .from("bookings")
-        .select(`
-          id, event_name, event_date, start_time, end_time, estimated_total, final_total, status, venue_id,
-          venues(name)
-        `)
-        .eq("provider_type", "personnel")
-        .eq("provider_id", pid)
-        .order("event_date", { ascending: false })
-        .limit(20);
-      
-      const formattedBookings = (data || []).map((b: any) => {
-        const venueRel = Array.isArray(b.venues) ? b.venues[0] : b.venues;
-        return {
-          ...b,
-          rate: b.final_total ?? b.estimated_total ?? 0,
-          currency: "GBP",
-          guards_count: 0,
-          venue_name: venueRel?.name || "Unknown Venue",
-        };
-      });
-      setBookings(formattedBookings);
+      // A guard is never a booking's provider — their work reaches them as
+      // shifts, which are already loaded above.
+      setBookings([]);
     } else if (effectiveRole === "agency") {
       setPersonnelMeta(null);
       const aid = await getAgencyId(supabase, profileData.profileId);
@@ -460,8 +440,7 @@ function AccountTabContent() {
       const { data } = await supabase
         .from("bookings")
         .select("id, event_name, event_date, start_time, end_time, estimated_total, final_total, status")
-        .eq("provider_type", "agency")
-        .eq("provider_id", aid)
+        .eq("agency_id", aid)
         .order("event_date", { ascending: false })
         .limit(20);
       setBookings(((data as any[]) || []).map((b) => ({

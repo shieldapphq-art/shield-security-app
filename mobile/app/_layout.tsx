@@ -17,7 +17,7 @@ import { IncomingCallModal, ActiveCallScreen } from "../components/calling";
 import { ShiftOfferPopup } from "../components/shifts/ShiftOfferPopup";
 import { ShiftAttendanceConfirmPopup } from "../components/shifts/ShiftAttendanceConfirmPopup";
 import { PreShiftTracker } from "../components/tracking/PreShiftTracker";
-import { setupNotificationDeepLinks } from "../lib/push-notifications";
+import { handleLaunchNotification, setupNotificationDeepLinks } from "../lib/push-notifications";
 import { AnimatedOnboarding, useAnimatedOnboardingComplete } from "../components/onboarding/AnimatedOnboarding";
 import { useAuthStore } from "../stores";
 import { hasCompletedProfile } from "../lib/oauth-profile";
@@ -103,16 +103,33 @@ function AppContent() {
       }
     });
 
-    // Set up push notification deep links (shift offers, bookings, etc.)
-    const deepLinkSub = setupNotificationDeepLinks((path) => {
+    // Set up push notification deep links (shift offers, SOS, bookings, etc.)
+    const go = (path: string) => {
       try {
         router.push(path as any);
       } catch (e) {
         console.warn("Deep link navigation failed:", e);
       }
-    });
+    };
+    // Read at tap time: an SOS routes to the agency screen, the same payload
+    // routes elsewhere for a guard or venue.
+    const routeContext = () => ({ isAgency: Boolean(useAuthStore.getState().agencyId) });
+
+    const deepLinkSub = setupNotificationDeepLinks(go, routeContext);
+
+    // A tap that launched the app from cold lands before the listener above
+    // exists, so replay it once auth has settled and the router is mounted.
+    let launchHandled = false;
+    const launchTimer = setTimeout(() => {
+      if (launchHandled) return;
+      launchHandled = true;
+      handleLaunchNotification(go, routeContext).catch(() => {
+        // best-effort: a missed cold-start tap just leaves the user on Home
+      });
+    }, 1200);
 
     return () => {
+      clearTimeout(launchTimer);
       subscription.unsubscribe();
       deepLinkSub.remove();
     };
@@ -145,6 +162,19 @@ function AppContent() {
         >
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="(agency)" options={{ headerShown: false }} />
+          <Stack.Screen name="agency/booking/[id]" options={{ headerShown: false }} />
+          <Stack.Screen name="agency/scheduler" options={{ headerShown: false }} />
+          <Stack.Screen name="agency/post-job" options={{ headerShown: false }} />
+          <Stack.Screen name="agency/staff/[id]" options={{ headerShown: false }} />
+          <Stack.Screen name="agency/find-staff" options={{ headerShown: false }} />
+          <Stack.Screen name="agency/invitations" options={{ headerShown: false }} />
+          <Stack.Screen name="agency/gps/[shiftId]" options={{ headerShown: false }} />
+          <Stack.Screen name="agency/live-map" options={{ headerShown: false }} />
+          <Stack.Screen name="agency/sos/[id]" options={{ headerShown: false }} />
+          <Stack.Screen name="agency/mission-control" options={{ headerShown: false }} />
+          <Stack.Screen name="agency/cover" options={{ headerShown: false }} />
+          <Stack.Screen name="agency/settings" options={{ headerShown: false }} />
           <Stack.Screen name="d" options={{ headerShown: false }} />
           <Stack.Screen name="login" options={{ headerShown: false }} />
           <Stack.Screen name="signup" options={{ headerShown: false }} />
@@ -153,11 +183,9 @@ function AppContent() {
           <Stack.Screen name="personnel/[id]" options={{ title: "Profile" }} />
           <Stack.Screen name="agency/[id]" options={{ title: "Agency" }} />
           <Stack.Screen name="chat" options={{ headerShown: false }} />
-          <Stack.Screen name="community/post" options={{ title: "New post" }} />
           <Stack.Screen name="availability" options={{ headerShown: false }} />
           <Stack.Screen name="analytics" options={{ headerShown: false }} />
           <Stack.Screen name="booking" options={{ headerShown: false }} />
-          <Stack.Screen name="staff" options={{ headerShown: false }} />
           <Stack.Screen name="call" options={{ headerShown: false, presentation: 'fullScreenModal' }} />
           <Stack.Screen name="shift-tracker" options={{ headerShown: false }} />
           <Stack.Screen name="marketplace" options={{ headerShown: false }} />

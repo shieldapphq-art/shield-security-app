@@ -15,15 +15,16 @@ import {
   ActivityIndicator,
   Animated,
   Easing,
-  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
-import MapView, { Marker, PROVIDER_DEFAULT, type Region } from "react-native-maps";
 import * as Location from "expo-location";
 import { LinearGradient } from "expo-linear-gradient";
+import Mapbox, { MAP_STYLE, MAP_STYLE_SATELLITE, boundsFor, toCoord } from "../../lib/mapbox";
+import { MapStyleToggle, type MapStyleChoice } from "../maps/MapStyleToggle";
+import { Buildings3D, MAP_3D_PITCH } from "../maps/Buildings3D";
 import { colors, gradients, radius, shadows, spacing, typography } from "../../theme";
 
 export interface MapShiftJob {
@@ -197,11 +198,21 @@ export function ShiftsMapView({
   onPressClaim,
   onPressDetails,
 }: Props) {
-  const mapRef = useRef<MapView | null>(null);
+  const cameraRef = useRef<Mapbox.Camera | null>(null);
   const [userLoc, setUserLoc] = useState<{ lat: number; lng: number } | null>(null);
   const [permGranted, setPermGranted] = useState<boolean | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [mapStyle, setMapStyle] = useState<MapStyleChoice>("dark");
+  const [threeD, setThreeD] = useState(false);
   const fittedOnceRef = useRef(false);
+
+  const toggle3D = useCallback((next: boolean) => {
+    setThreeD(next);
+    cameraRef.current?.setCamera({
+      pitch: next ? MAP_3D_PITCH : 0,
+      animationDuration: 600,
+    });
+  }, []);
 
   const jobsWithCoords = useMemo(
     () =>
@@ -255,73 +266,59 @@ export function ShiftsMapView({
   // Fit camera to user + all shifts the first time we have data, and again
   // whenever the set of jobs meaningfully changes.
   useEffect(() => {
-    if (!mapRef.current) return;
-    const points: { latitude: number; longitude: number }[] = [];
-    if (userLoc) points.push({ latitude: userLoc.lat, longitude: userLoc.lng });
-    for (const j of jobsWithCoords) {
-      points.push({ latitude: j.latitude, longitude: j.longitude });
-    }
+    const points: { lat: number; lng: number }[] = [];
+    if (userLoc) points.push(userLoc);
+    for (const j of jobsWithCoords) points.push({ lat: j.latitude, lng: j.longitude });
     if (points.length === 0) return;
-    if (points.length === 1) {
-      const region: Region = {
-        latitude: points[0].latitude,
-        longitude: points[0].longitude,
-        latitudeDelta: 0.05,
-        longitudeDelta: 0.05,
-      };
-      mapRef.current.animateToRegion(region, 600);
+
+    const run = () => {
+      if (!cameraRef.current) return;
+      if (points.length === 1) {
+        cameraRef.current.setCamera({
+          centerCoordinate: toCoord(points[0]),
+          zoomLevel: 13,
+          animationDuration: 600,
+        });
+      } else {
+        const b = boundsFor(points);
+        if (!b) return;
+        cameraRef.current.fitBounds(
+          b.ne,
+          b.sw,
+          [100, 60, Math.max(280, bottomInset + 220), 60],
+          fittedOnceRef.current ? 500 : 0,
+        );
+      }
       fittedOnceRef.current = true;
-      return;
-    }
-    mapRef.current.fitToCoordinates(points, {
-      edgePadding: {
-        top: 100,
-        right: 60,
-        bottom: Math.max(280, bottomInset + 220),
-        left: 60,
-      },
-      animated: fittedOnceRef.current,
-    });
-    fittedOnceRef.current = true;
+    };
+    // Small delay on first run so the camera exists before we drive it.
+    const t = setTimeout(run, fittedOnceRef.current ? 0 : 350);
+    return () => clearTimeout(t);
   }, [userLoc, jobsWithCoords, bottomInset]);
 
-  const initialRegion: Region = useMemo(() => {
+  const initialCenter: [number, number] = useMemo(() => {
     const c = userLoc || fallbackCenter || DEFAULT_CENTER;
-    const lat = "lat" in c ? c.lat : (c as any).latitude;
-    const lng = "lng" in c ? c.lng : (c as any).longitude;
-    return {
-      latitude: lat,
-      longitude: lng,
-      latitudeDelta: 0.08,
-      longitudeDelta: 0.08,
-    };
+    return toCoord(c);
   }, [userLoc, fallbackCenter]);
 
   const recentre = useCallback(() => {
-    if (!mapRef.current) return;
+    if (!cameraRef.current) return;
     if (userLoc) {
-      mapRef.current.animateToRegion(
-        {
-          latitude: userLoc.lat,
-          longitude: userLoc.lng,
-          latitudeDelta: 0.04,
-          longitudeDelta: 0.04,
-        },
-        500
-      );
+      cameraRef.current.setCamera({
+        centerCoordinate: toCoord(userLoc),
+        zoomLevel: 13.5,
+        animationDuration: 500,
+      });
     } else if (jobsWithCoords.length > 0) {
-      mapRef.current.fitToCoordinates(
-        jobsWithCoords.map((j) => ({ latitude: j.latitude, longitude: j.longitude })),
-        {
-          edgePadding: {
-            top: 100,
-            right: 60,
-            bottom: Math.max(280, bottomInset + 220),
-            left: 60,
-          },
-          animated: true,
-        }
-      );
+      const b = boundsFor(jobsWithCoords.map((j) => ({ lat: j.latitude, lng: j.longitude })));
+      if (b) {
+        cameraRef.current.fitBounds(
+          b.ne,
+          b.sw,
+          [100, 60, Math.max(280, bottomInset + 220), 60],
+          500,
+        );
+      }
     }
   }, [userLoc, jobsWithCoords, bottomInset]);
 
@@ -334,38 +331,37 @@ export function ShiftsMapView({
 
   return (
     <View style={styles.container}>
-      <MapView
-        ref={mapRef}
+      <Mapbox.MapView
         style={StyleSheet.absoluteFill}
-        provider={PROVIDER_DEFAULT}
-        initialRegion={initialRegion}
-        mapType="standard"
-        showsUserLocation
-        showsMyLocationButton={false}
-        showsCompass={false}
-        userInterfaceStyle="dark"
+        styleURL={mapStyle === "satellite" ? MAP_STYLE_SATELLITE : MAP_STYLE}
+        scaleBarEnabled={false}
+        compassEnabled={false}
         rotateEnabled={false}
-        pitchEnabled={false}
+        pitchEnabled={threeD}
         onPress={() => setSelectedKey(null)}
       >
+        <Mapbox.Camera
+          ref={cameraRef}
+          defaultSettings={{ centerCoordinate: initialCenter, zoomLevel: 11.5 }}
+        />
+        {threeD && <Buildings3D onSatellite={mapStyle === "satellite"} />}
+        {permGranted && <Mapbox.UserLocation visible />}
         {jobsWithCoords.map((job) => {
           const key = `${job.booking_id}-${job.role}`;
           return (
-            <Marker
+            <Mapbox.MarkerView
               key={key}
-              coordinate={{ latitude: job.latitude, longitude: job.longitude }}
+              coordinate={[job.longitude, job.latitude]}
               anchor={{ x: 0.5, y: 0.5 }}
-              tracksViewChanges={Platform.OS === "ios"}
-              onPress={(e) => {
-                e.stopPropagation();
-                setSelectedKey(key);
-              }}
+              allowOverlap
             >
-              <ShiftPin selected={selectedKey === key} positions={job.positions_available} />
-            </Marker>
+              <TouchableOpacity onPress={() => setSelectedKey(key)} activeOpacity={0.85}>
+                <ShiftPin selected={selectedKey === key} positions={job.positions_available} />
+              </TouchableOpacity>
+            </Mapbox.MarkerView>
           );
         })}
-      </MapView>
+      </Mapbox.MapView>
 
       {/* Top status pill */}
       <View style={styles.topPill} pointerEvents="box-none">
@@ -377,6 +373,14 @@ export function ShiftsMapView({
           </Text>
         </View>
       </View>
+
+      <MapStyleToggle
+        value={mapStyle}
+        onChange={setMapStyle}
+        threeD={threeD}
+        onToggle3D={toggle3D}
+        style={styles.styleToggle}
+      />
 
       {/* Floating recentre button — sits above the preview card and tab bar. */}
       <TouchableOpacity
@@ -540,6 +544,11 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontWeight: "600",
     fontSize: 12,
+  },
+  styleToggle: {
+    position: "absolute",
+    top: spacing.sm + 44,
+    right: spacing.md,
   },
   fab: {
     position: "absolute",

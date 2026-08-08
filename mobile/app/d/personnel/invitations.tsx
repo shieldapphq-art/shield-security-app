@@ -16,7 +16,7 @@ interface AgencyInvitation {
   agencies: {
     name: string;
     city: string | null;
-    region: string | null;
+    postcode: string | null;
   };
 }
 
@@ -53,7 +53,7 @@ export default function InvitationsScreen() {
           agencies (
             name,
             city,
-            region
+            postcode
           )
         `)
         .eq("personnel_id", personnel.id)
@@ -272,9 +272,9 @@ export default function InvitationsScreen() {
                     >
                       {invitation.agencies.name}
                     </Text>
-                    {(invitation.agencies.city || invitation.agencies.region) && (
+                    {(invitation.agencies.city || invitation.agencies.postcode) && (
                       <Text style={{ ...typography.caption, color: colors.textMuted }}>
-                        {[invitation.agencies.city, invitation.agencies.region]
+                        {[invitation.agencies.city, invitation.agencies.postcode]
                           .filter(Boolean)
                           .join(", ")}
                       </Text>

@@ -7,6 +7,7 @@ import { supabase } from "../../lib/supabase";
 import { colors, typography, spacing, radius, shadows } from "../../theme";
 import { GradientBackground, GlassCard, GlowButton, FadeInView } from "../../components/ui/Glass";
 import { BackButton } from "../../components/ui/BackButton";
+import { backOr } from "../../lib/navigation";
 
 export default function AgencyDetail() {
   const insets = useSafeAreaInsets();
@@ -19,11 +20,11 @@ export default function AgencyDetail() {
     if (!supabase || !idStr) return;
     supabase
       .from("agencies")
-      .select("owner_id")
+      .select("user_id")
       .eq("id", idStr)
       .maybeSingle()
       .then(({ data }) => {
-        if (data?.owner_id) setOwnerId(data.owner_id);
+        if (data?.user_id) setOwnerId(data.user_id);
       });
   }, [idStr]);
 
@@ -34,7 +35,7 @@ export default function AgencyDetail() {
           <FadeInView>
             <GlassCard style={styles.errorCard}>
               <Text style={styles.error}>Agency not found.</Text>
-              <GlowButton onPress={() => router.back()}>
+              <GlowButton onPress={() => backOr("/(tabs)/explore")}>
                 <Text style={styles.backBtnText}>Go back</Text>
               </GlowButton>
             </GlassCard>

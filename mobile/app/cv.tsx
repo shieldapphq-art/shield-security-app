@@ -174,7 +174,7 @@ function DigitalCVScreenContent() {
           .single(),
         supabase
           .from("shifts")
-          .select("scheduled_start,scheduled_end,booking:bookings(venue_name)")
+          .select("scheduled_start,scheduled_end,booking:bookings(event_name,venues(name))")
           .eq("personnel_id", personnelId)
           .eq("status", "completed")
           .order("scheduled_start", { ascending: false }),
@@ -199,7 +199,8 @@ function DigitalCVScreenContent() {
       let totalHours = 0;
 
       shifts.forEach((s) => {
-        const venue = s?.booking?.venue_name || "Verified Venue";
+        const venue =
+          s?.booking?.venues?.name || s?.booking?.event_name || "Verified Venue";
         const start = new Date(s.scheduled_start);
         const end = s.scheduled_end ? new Date(s.scheduled_end) : null;
         const hours = end ? Math.max(0, (end.getTime() - start.getTime()) / 3600000) : 8;

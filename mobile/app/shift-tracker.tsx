@@ -385,7 +385,8 @@ export default function ShiftTrackerScreen() {
               // Also update the shifts table status
               const { data: shiftData } = await supabase
                 .from("shifts")
-                .select("id, incident_report_requested, booking_id, venue:venues(name)")
+                // shifts has no venue of its own; it reaches one via its booking
+                .select("id, incident_report_requested, booking_id, booking:bookings(venues(name))")
                 .eq("booking_id", activeShift.booking_id)
                 .eq("personnel_id", personnelId)
                 .single();

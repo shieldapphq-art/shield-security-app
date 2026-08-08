@@ -209,19 +209,19 @@ export default function OAuthComplete() {
         }
         if (error) console.error("[OAuthComplete] venue insert:", error);
       } else if (role === "agency") {
+        // Contact name is not lost — it is the profile's display_name.
         const base = {
-          owner_id: userId,
+          user_id: userId,
           name: businessName.trim(),
-          address: `${city.trim()}${postcode ? ", " + postcode.trim() : ""}`,
+          address_line1: addressLine1.trim() || city.trim(),
           city: city.trim(),
           postcode: postcode.trim() || "",
-          location_name: city.trim(),
-          services,
-          contact_name: fullName.trim(),
-          contact_email: email || null,
+          email: email || null,
+          is_active: true,
         };
         const withPerms = {
           ...base,
+          services,
           notifications_granted_at: permissions?.notifications.grantedAt ?? null,
         };
         let { error } = await supabase.from("agencies").insert(withPerms);
@@ -229,7 +229,8 @@ export default function OAuthComplete() {
           const retry = await supabase.from("agencies").insert(base);
           error = retry.error;
         }
-        if (error) console.error("[OAuthComplete] agency insert:", error);
+        // No agency row means the account can never reach the agency app.
+        if (error) throw error;
       }
 
       // 3. push token

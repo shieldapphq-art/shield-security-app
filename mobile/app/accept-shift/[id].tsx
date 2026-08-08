@@ -204,7 +204,7 @@ export default function AcceptShiftScreen() {
         .from("shift_posts")
         .select(`
           *,
-          venue:venues(name, city, address),
+          venue:venues(name, city, address:address_line1),
           agency:agencies(name, city)
         `)
         .eq("id", id)
@@ -272,7 +272,7 @@ export default function AcceptShiftScreen() {
         shift_id: shift.id,
         personnel_id: personnelId,
         status: "accepted",
-        accepted_at: new Date().toISOString(),
+        responded_at: new Date().toISOString(),
       });
 
       if (error) throw error;

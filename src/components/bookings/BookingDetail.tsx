@@ -249,7 +249,7 @@ export function BookingDetail({ bookingId, basePath }: BookingDetailProps) {
     return (
       <div className="text-center py-16">
         <h2 className="text-2xl font-bold text-white mb-4">Booking Not Found</h2>
-        <p className="text-zinc-400 mb-6">This booking does not exist or you don't have access to it.</p>
+        <p className="text-zinc-400 mb-6">This booking does not exist or you don&apos;t have access to it.</p>
         <Link href={`${basePath}/bookings`} className="text-shield-400 hover:text-shield-300">
           Back to Bookings
         </Link>

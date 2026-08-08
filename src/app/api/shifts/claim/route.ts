@@ -5,6 +5,7 @@ import { resolvePersonnelByAuthOrProvidedId } from "@/lib/auth/resolvePersonnel"
 import { isClaimableOnMarketplace } from "@/lib/shifts/marketplace";
 import { withRateLimit } from "@/lib/ratelimit/limiter";
 import { devDebug } from "@/lib/api/debugPayload";
+import { sendPushNotification } from "@/lib/notifications/push-service";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
@@ -135,7 +136,7 @@ export async function POST(request: NextRequest) {
 
     const { data: bookingMeta } = await supabase
       .from("bookings")
-      .select("status, self_managed")
+      .select("status, self_managed, event_name, venue_id, agency_id")
       .eq("id", shift.booking_id)
       .maybeSingle();
 
@@ -242,6 +243,72 @@ export async function POST(request: NextRequest) {
         { error: "This shift has already been claimed by another guard." },
         { status: 409 },
       );
+    }
+
+    // Tell whoever posted the job their slot just filled (best-effort — the
+    // claim itself already succeeded). Directors live on push for this.
+    try {
+      const meta = bookingMeta as {
+        event_name?: string | null;
+        venue_id?: string | null;
+        agency_id?: string | null;
+      } | null;
+      let ownerUserId: string | null = null;
+      if (meta?.venue_id) {
+        const { data: venue } = await supabase
+          .from("venues")
+          .select("user_id")
+          .eq("id", meta.venue_id)
+          .maybeSingle();
+        ownerUserId = (venue as { user_id?: string } | null)?.user_id ?? null;
+      } else if (meta?.agency_id) {
+        const { data: agency } = await supabase
+          .from("agencies")
+          .select("user_id")
+          .eq("id", meta.agency_id)
+          .maybeSingle();
+        ownerUserId = (agency as { user_id?: string } | null)?.user_id ?? null;
+      }
+
+      if (ownerUserId && ownerUserId !== user.id) {
+        const { data: guardRow } = await supabase
+          .from("personnel")
+          .select("display_name")
+          .eq("id", personnel.id)
+          .maybeSingle();
+        const guardName =
+          (guardRow as { display_name?: string | null } | null)?.display_name || "A guard";
+        const eventName = meta?.event_name || "your job";
+        const wasCover =
+          (shift as any).is_urgent && (shift as any).dispatcher_status === "searching";
+        const title = wasCover ? "Cover secured" : "Shift claimed";
+        const bodyText = wasCover
+          ? `${guardName} accepted the urgent cover slot for "${eventName}".`
+          : `${guardName} claimed a shift on "${eventName}".`;
+
+        await supabase.from("notifications").insert({
+          user_id: ownerUserId,
+          type: "shift",
+          title,
+          body: bodyText,
+          data: {
+            type: wasCover ? "cover_claimed" : "shift_claimed",
+            shift_id,
+            booking_id: shift.booking_id,
+          },
+          is_read: false,
+        } as never);
+
+        await sendPushNotification({
+          userId: ownerUserId,
+          type: "shift_reminder",
+          title,
+          body: bodyText,
+          data: { reminder_kind: "shift_claimed", shift_id, booking_id: shift.booking_id },
+        });
+      }
+    } catch (notifyErr) {
+      console.error("[SHIFT-CLAIM] owner notification failed:", notifyErr);
     }
 
     return NextResponse.json({

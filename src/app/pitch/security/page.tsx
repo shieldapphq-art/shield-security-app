@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect } from "react";
 
 export default function SecurityPitchPage() {
@@ -63,11 +64,11 @@ export default function SecurityPitchPage() {
             </li>
             <li className="flex items-start gap-2">
               <span className="text-red-500 mt-1">✗</span>
-              <span>Waiting weeks to get paid for shifts you've already worked</span>
+              <span>Waiting weeks to get paid for shifts you&apos;ve already worked</span>
             </li>
             <li className="flex items-start gap-2">
               <span className="text-red-500 mt-1">✗</span>
-              <span>Getting called at random times for shifts you don't want</span>
+              <span>Getting called at random times for shifts you don&apos;t want</span>
             </li>
             <li className="flex items-start gap-2">
               <span className="text-red-500 mt-1">✗</span>
@@ -142,7 +143,7 @@ export default function SecurityPitchPage() {
             </table>
           </div>
           <p className="mt-3 text-sm text-gray-500 text-center">
-            That's <span className="font-semibold text-emerald-600">£672 extra per month</span> in your pocket
+            That&apos;s <span className="font-semibold text-emerald-600">£672 extra per month</span> in your pocket
           </p>
         </section>
 
@@ -158,7 +159,7 @@ export default function SecurityPitchPage() {
             <div className="flex-1 text-center p-4 border border-gray-200 rounded-lg">
               <div className="w-10 h-10 bg-emerald-500 text-white rounded-full flex items-center justify-center mx-auto mb-3 font-bold">2</div>
               <h4 className="font-semibold mb-1">Set Availability</h4>
-              <p className="text-sm text-gray-600">Mark when you're free to work. Update anytime</p>
+              <p className="text-sm text-gray-600">Mark when you&apos;re free to work. Update anytime</p>
             </div>
             <div className="flex-1 text-center p-4 border border-gray-200 rounded-lg">
               <div className="w-10 h-10 bg-emerald-500 text-white rounded-full flex items-center justify-center mx-auto mb-3 font-bold">3</div>
@@ -233,18 +234,18 @@ export default function SecurityPitchPage() {
         >
           📄 Download PDF
         </button>
-        <a
+        <Link
           href="/why-shield"
           className="bg-gray-100 text-gray-700 px-6 py-3 rounded-lg shadow-lg hover:bg-gray-200 transition font-medium"
         >
           Why Shield HQ
-        </a>
-        <a
+        </Link>
+        <Link
           href="/"
           className="bg-gray-200 text-gray-700 px-6 py-3 rounded-lg shadow-lg hover:bg-gray-300 transition font-medium"
         >
           ← Home
-        </a>
+        </Link>
       </div>
     </div>
   );

@@ -1,19 +1,26 @@
 import { TouchableOpacity, Text, StyleSheet } from "react-native";
-import { router } from "expo-router";
 import { colors, spacing, typography } from "../../theme";
+import { backOr } from "../../lib/navigation";
 
 interface BackButtonProps {
   label?: string;
   onPress?: () => void;
+  /** Where to go when there is no history (deep link / cold start). */
+  fallback?: string;
   style?: any;
 }
 
-export function BackButton({ label = "Back", onPress, style }: BackButtonProps) {
+export function BackButton({
+  label = "Back",
+  onPress,
+  fallback = "/(tabs)/explore",
+  style,
+}: BackButtonProps) {
   const handlePress = () => {
     if (onPress) {
       onPress();
     } else {
-      router.back();
+      backOr(fallback);
     }
   };
 

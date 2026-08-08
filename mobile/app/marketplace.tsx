@@ -47,6 +47,12 @@ const SHIFT_TYPES: Record<string, { label: string; icon: string }> = {
   other: { label: "Other", icon: "📋" },
 };
 
+const URGENCY_RANK: Record<string, number> = { emergency: 3, urgent: 2, normal: 1 };
+
+function urgencyRank(urgency: string | null | undefined): number {
+  return URGENCY_RANK[urgency ?? "normal"] ?? 1;
+}
+
 export default function MarketplaceScreen() {
   const insets = useSafeAreaInsets();
   const [shifts, setShifts] = useState<ShiftPost[]>([]);
@@ -93,22 +99,30 @@ export default function MarketplaceScreen() {
       `)
       .eq("status", "open")
       .gte("shift_date", new Date().toISOString().split("T")[0])
-      .order("urgency", { ascending: true })
       .order("shift_date", { ascending: true });
 
-    if (data && pId) {
+    if (!data) return;
+
+    // urgency is text, so ordering it in the query sorts alphabetically and
+    // buries "urgent" below "normal". Rank it properly here instead.
+    const sorted = [...data].sort(
+      (a, b) => urgencyRank(b.urgency) - urgencyRank(a.urgency),
+    );
+
+    if (pId) {
       const { data: applications } = await supabase
         .from("shift_applications")
         .select("id, status, shift_id")
         .eq("personnel_id", pId);
 
-      const shiftsWithApps = data.map((shift) => ({
-        ...shift,
-        my_application: applications?.find((a) => a.shift_id === shift.id) || null,
-      }));
-      setShifts(shiftsWithApps);
-    } else if (data) {
-      setShifts(data);
+      setShifts(
+        sorted.map((shift) => ({
+          ...shift,
+          my_application: applications?.find((a) => a.shift_id === shift.id) || null,
+        })),
+      );
+    } else {
+      setShifts(sorted);
     }
   };
 

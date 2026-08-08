@@ -8,7 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import MapView, { Marker } from "react-native-maps";
+import { StaticMapPreview } from "../maps/StaticMapPreview";
 import { colors, radius, spacing } from "../../theme";
 
 const CARD_WIDTH = Math.min(Dimensions.get("window").width * 0.72, 300);
@@ -57,22 +57,14 @@ export function LocationMessageCard({ metadata, fallbackLabel, isOwn }: Props) {
       onPress={() => openInMaps(coords.lat, coords.lng)}
       activeOpacity={0.9}
     >
-      <MapView
-        style={styles.map}
-        pointerEvents="none"
-        scrollEnabled={false}
-        zoomEnabled={false}
-        rotateEnabled={false}
-        pitchEnabled={false}
-        initialRegion={{
-          latitude: coords.lat,
-          longitude: coords.lng,
-          latitudeDelta: 0.008,
-          longitudeDelta: 0.008,
-        }}
-      >
-        <Marker coordinate={{ latitude: coords.lat, longitude: coords.lng }} />
-      </MapView>
+      <View style={styles.map} pointerEvents="none">
+        <StaticMapPreview
+          lat={coords.lat}
+          lng={coords.lng}
+          zoomLevel={14.5}
+          style={StyleSheet.absoluteFill}
+        />
+      </View>
       <View style={styles.footer}>
         <Text style={styles.pin}>📍</Text>
         <Text style={styles.label} numberOfLines={1}>

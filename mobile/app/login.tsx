@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { supabase } from "../lib/supabase";
+import { resolveHomePath } from "../lib/auth";
 import { colors, typography, spacing, radius } from "../theme";
 import { BackButton } from "../components/ui/BackButton";
 import { OAuthButtons } from "../components/auth/OAuthButtons";
@@ -51,14 +52,26 @@ export default function Login() {
   async function handleSubmit() {
     setError(null);
     setLoading(true);
+
+    const trimmedEmail = email.trim().toLowerCase();
+    const trimmedPassword = password.trim();
+
+    // Clear any stale session so a bad refresh token can't block sign-in.
+    await sb.auth.signOut().catch(() => {});
+
     const { data, error: signInError } = await sb.auth.signInWithPassword({
-      email,
-      password,
+      email: trimmedEmail,
+      password: trimmedPassword,
     });
     setLoading(false);
 
     if (signInError) {
-      setError("Invalid email or password.");
+      if (__DEV__) console.warn("[Login]", signInError.message, { email: trimmedEmail });
+      setError(
+        __DEV__
+          ? signInError.message || "Invalid email or password."
+          : "Invalid email or password.",
+      );
       return;
     }
 
@@ -67,7 +80,8 @@ export default function Login() {
       return;
     }
 
-    router.replace("/(tabs)/explore");
+    const home = await resolveHomePath(sb, data.user.id);
+    router.replace(home);
   }
 
   return (
@@ -129,6 +143,10 @@ export default function Login() {
                 placeholder="••••••••"
                 placeholderTextColor={colors.textMuted}
                 secureTextEntry
+                autoComplete="off"
+                textContentType="oneTimeCode"
+                autoCorrect={false}
+                spellCheck={false}
               />
             </View>
 
@@ -148,12 +166,12 @@ export default function Login() {
             <OAuthButtons
               dividerLabel="or continue with"
               onError={(msg) => setError(msg)}
-              onSuccess={({ profileExists }) => {
-                if (profileExists) {
-                  router.replace("/(tabs)/explore");
-                } else {
+              onSuccess={async ({ profileExists, userId }) => {
+                if (!profileExists) {
                   router.replace("/signup/oauth-complete");
+                  return;
                 }
+                router.replace(await resolveHomePath(sb, userId));
               }}
             />
           </View>

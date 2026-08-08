@@ -221,7 +221,7 @@ export function AIAnalytics() {
             </div>
           </div>
           <p className="text-xs text-dark-500">
-            Once you reach 10,000 quality conversations with feedback, you'll have enough
+            Once you reach 10,000 quality conversations with feedback, you&apos;ll have enough
             data to fine-tune a custom model that thinks like Shield.
           </p>
         </div>

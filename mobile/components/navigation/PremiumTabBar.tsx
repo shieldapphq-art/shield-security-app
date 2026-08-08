@@ -120,13 +120,19 @@ function TabItem({ label, icon, focused, onPress, onLongPress, badge }: TabItemP
   );
 }
 
-// Tab configuration
+// Tab configuration. Guard/venue shell first, then the agency shell tabs.
 const TAB_CONFIG: Record<string, { icon: string; label: string }> = {
   explore: { icon: "🔍", label: "Explore" },
   messages: { icon: "💬", label: "Messages" },
   payments: { icon: "💰", label: "Payments" },
   account: { icon: "👤", label: "Account" },
   settings: { icon: "⚙️", label: "Settings" },
+  // Agency shell
+  home: { icon: "🏠", label: "Home" },
+  bookings: { icon: "📋", label: "Bookings" },
+  live: { icon: "📡", label: "Live" },
+  team: { icon: "👥", label: "Team" },
+  more: { icon: "⋯", label: "More" },
 };
 
 export function PremiumTabBar({ state, descriptors, navigation }: BottomTabBarProps) {

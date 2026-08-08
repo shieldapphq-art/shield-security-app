@@ -6,8 +6,8 @@ import {
   TouchableOpacity,
   Alert,
 } from "react-native";
-import MapView, { Marker } from "react-native-maps";
 import * as Haptics from "expo-haptics";
+import { StaticMapPreview } from "../maps/StaticMapPreview";
 import { LinearGradient } from "expo-linear-gradient";
 import { colors, spacing, radius, typography } from "../../theme";
 import {
@@ -80,28 +80,14 @@ export function ShiftLocationCard({
             onPress={handleDirections}
             activeOpacity={0.92}
           >
-            <MapView
-              style={styles.map}
-              pointerEvents="none"
-              scrollEnabled={false}
-              zoomEnabled={false}
-              rotateEnabled={false}
-              pitchEnabled={false}
-              initialRegion={{
-                latitude: loc.latitude!,
-                longitude: loc.longitude!,
-                latitudeDelta: 0.006,
-                longitudeDelta: 0.006,
-              }}
-            >
-              <Marker
-                coordinate={{
-                  latitude: loc.latitude!,
-                  longitude: loc.longitude!,
-                }}
-                title={loc.siteName}
+            <View style={styles.map} pointerEvents="none">
+              <StaticMapPreview
+                lat={loc.latitude!}
+                lng={loc.longitude!}
+                zoomLevel={15.5}
+                style={StyleSheet.absoluteFill}
               />
-            </MapView>
+            </View>
             <View style={styles.mapOverlay}>
               <Text style={styles.mapOverlayText}>Tap map for directions</Text>
             </View>

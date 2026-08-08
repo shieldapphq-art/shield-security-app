@@ -199,7 +199,7 @@ export async function POST(request: NextRequest) {
 
     const { data: bookingRow, error: bookingError } = await supabase
       .from("bookings")
-      .select("id, venue_id")
+      .select("id, venue_id, agency_id")
       .eq("id", shift.booking_id)
       .single();
 
@@ -211,14 +211,46 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { data: venueRow, error: venueError } = await supabase
-      .from("venues")
-      .select("id, name, user_id")
-      .eq("id", bookingRow.venue_id)
-      .single();
+    // Bookings are owned by a venue OR an agency (agency-posted job-board
+    // jobs have no venue row). Resolve whichever owner exists so cancels work
+    // for both.
+    let ownerUserId: string | null = null;
+    let ownerName: string | null = null;
 
-    if (venueError || !venueRow) {
-      console.error("[cancel] venue for booking missing:", bookingRow.venue_id, venueError);
+    if (bookingRow.venue_id) {
+      const { data: venueRow, error: venueError } = await supabase
+        .from("venues")
+        .select("id, name, user_id")
+        .eq("id", bookingRow.venue_id)
+        .single();
+
+      if (venueError || !venueRow) {
+        console.error("[cancel] venue for booking missing:", bookingRow.venue_id, venueError);
+        return NextResponse.json(
+          { error: "Shift data is inconsistent. Please contact support." },
+          { status: 500 }
+        );
+      }
+      ownerUserId = venueRow.user_id as string;
+      ownerName = (venueRow.name as string | null) ?? null;
+    } else if (bookingRow.agency_id) {
+      const { data: agencyRow, error: agencyError } = await supabase
+        .from("agencies")
+        .select("id, name, user_id")
+        .eq("id", bookingRow.agency_id)
+        .single();
+
+      if (agencyError || !agencyRow) {
+        console.error("[cancel] agency for booking missing:", bookingRow.agency_id, agencyError);
+        return NextResponse.json(
+          { error: "Shift data is inconsistent. Please contact support." },
+          { status: 500 }
+        );
+      }
+      ownerUserId = agencyRow.user_id as string;
+      ownerName = (agencyRow.name as string | null) ?? null;
+    } else {
+      console.error("[cancel] booking has neither venue nor agency:", bookingRow.id);
       return NextResponse.json(
         { error: "Shift data is inconsistent. Please contact support." },
         { status: 500 }
@@ -253,7 +285,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (cancelled_by === "venue") {
-      if (venueRow.user_id !== user.id) {
+      if (ownerUserId !== user.id) {
         return NextResponse.json(
           { error: "You don't have permission to cancel this shift as a venue" },
           { status: 403 }
@@ -352,13 +384,13 @@ export async function POST(request: NextRequest) {
         console.error("[cancel] notifyGuardsForBooking failed:", notifyErr);
       }
 
-      if (venueRow.user_id) {
+      if (ownerUserId) {
         const releasedByLabel =
           cancelled_by === "guard"
             ? personnelRow?.display_name || "A guard"
             : "The venue";
         await supabase.from("notifications").insert({
-          user_id: venueRow.user_id,
+          user_id: ownerUserId,
           type: "shift_needs_cover",
           title: "Guard released shift — finding cover",
           body: `${releasedByLabel} released this shift. We're notifying nearby guards (${notifyResult?.guards_notified ?? 0} alerted).`,
@@ -380,12 +412,12 @@ export async function POST(request: NextRequest) {
         .eq("is_active", true)
         .maybeSingle();
 
-      if (groupChat?.id && venueRow.user_id && cancelled_by === "guard") {
+      if (groupChat?.id && ownerUserId && cancelled_by === "guard") {
         const guardName = personnelRow?.display_name || "The guard";
         await insertMissionControlSystemMessage({
           supabase: supabase as any,
           groupChatId: groupChat.id,
-          senderId: venueRow.user_id,
+          senderId: ownerUserId,
           content:
             `⚠️ **Guard released this shift**\n\n` +
             `${guardName} selected “I can’t confirm” and released the shift.\n` +
@@ -405,7 +437,7 @@ export async function POST(request: NextRequest) {
           user_id: personnelRow.user_id,
           type: "shift_cancelled",
           title: "Shift released by venue",
-          body: `${venueRow.name || "The venue"} released your shift and is re-posting it for urgent cover.`,
+          body: `${ownerName || "The organiser"} released your shift and is re-posting it for urgent cover.`,
           data: {
             shift_id,
             booking_id: shift.booking_id,
@@ -476,7 +508,7 @@ export async function POST(request: NextRequest) {
 
     // Send notification to the other party
     const notificationRecipient =
-      cancelled_by === "venue" ? personnelRow?.user_id : venueRow.user_id;
+      cancelled_by === "venue" ? personnelRow?.user_id : ownerUserId;
 
     if (notificationRecipient) {
       const notificationTitle = cancelled_by === "venue"
@@ -484,7 +516,7 @@ export async function POST(request: NextRequest) {
         : "Shift Cancelled by Guard";
       
       const notificationBody = cancelled_by === "venue"
-        ? `Your shift at ${venueRow.name || "the venue"} has been cancelled. Reason: ${reason}`
+        ? `Your shift at ${ownerName || "the venue"} has been cancelled. Reason: ${reason}`
         : `${personnelRow?.display_name || "A guard"} has cancelled their shift. Reason: ${reason}`;
 
       await supabase.from("notifications").insert({

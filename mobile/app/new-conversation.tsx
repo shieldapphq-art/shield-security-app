@@ -111,7 +111,7 @@ export default function NewConversationScreen() {
       // Also search venues
       const { data: venues } = await supabase
         .from("venues")
-        .select("id, name, owner_id")
+        .select("id, name, user_id")
         .ilike("name", `%${query}%`)
         .limit(10);
 
@@ -139,9 +139,9 @@ export default function NewConversationScreen() {
 
       // Add venue owners
       for (const venue of venues || []) {
-        if (venue.owner_id && !searchResults.find((r) => r.id === venue.owner_id)) {
+        if (venue.user_id && !searchResults.find((r) => r.id === venue.user_id)) {
           searchResults.push({
-            id: venue.owner_id,
+            id: venue.user_id,
             display_name: venue.name,
             avatar_url: null,
             role: "venue",

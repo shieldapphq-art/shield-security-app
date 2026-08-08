@@ -810,7 +810,7 @@ export function StaffRatings() {
                   </div>
                 </div>
                 {staff.recentFeedback && (
-                  <p className="mt-2 text-xs text-zinc-500 italic">"{staff.recentFeedback}"</p>
+                  <p className="mt-2 text-xs text-zinc-500 italic">&quot;{staff.recentFeedback}&quot;</p>
                 )}
               </div>
             ))}
@@ -855,7 +855,7 @@ export function StaffRatings() {
                 </div>
               </div>
               {rating.feedback && (
-                <p className="mt-3 text-sm text-zinc-400 italic">"{rating.feedback}"</p>
+                <p className="mt-3 text-sm text-zinc-400 italic">&quot;{rating.feedback}&quot;</p>
               )}
               <div className="mt-3">
                 <div className="flex items-center gap-4">

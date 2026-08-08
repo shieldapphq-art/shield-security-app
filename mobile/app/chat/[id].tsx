@@ -264,15 +264,15 @@ export default function ChatThread() {
     }
     const { data: conv } = await supabase
       .from("conversations")
-      .select("user_id_1, user_id_2")
+      .select("participant1_id, participant2_id")
       .eq("id", idStr)
       .maybeSingle();
-    if (!conv || (user.id !== conv.user_id_1 && user.id !== conv.user_id_2)) {
+    if (!conv || (user.id !== conv.participant1_id && user.id !== conv.participant2_id)) {
       setLoading(false);
       return;
     }
     setCurrentUserId(user.id);
-    const otherId = conv.user_id_1 === user.id ? conv.user_id_2 : conv.user_id_1;
+    const otherId = conv.participant1_id === user.id ? conv.participant2_id : conv.participant1_id;
     setOtherUserId(otherId);
     const display = await resolveUserDisplay(supabase, otherId);
     setOtherDisplay(display?.displayName ?? "User");

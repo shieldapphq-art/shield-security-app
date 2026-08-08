@@ -24,22 +24,26 @@ interface InsuranceRecord {
   id: string;
   provider_name: string;
   policy_number: string;
-  coverage_type: string;
+  insurance_type: string;
   coverage_amount: number;
   start_date: string;
-  end_date: string;
+  expiry_date: string;
   status: string;
   document_url?: string;
   created_at: string;
 }
 
+/** Values must match the `insurance_type` enum exactly. */
 const COVERAGE_TYPES = [
-  "Public Liability",
-  "Employer's Liability",
-  "Professional Indemnity",
-  "Personal Accident",
-  "Combined",
-];
+  { value: "public_liability", label: "Public Liability" },
+  { value: "employers_liability", label: "Employer's Liability" },
+  { value: "professional_indemnity", label: "Professional Indemnity" },
+  { value: "personal_accident", label: "Personal Accident" },
+] as const;
+
+function coverageLabel(value: string): string {
+  return COVERAGE_TYPES.find((t) => t.value === value)?.label ?? value;
+}
 
 export default function InsuranceScreen() {
   const insets = useSafeAreaInsets();
@@ -49,14 +53,15 @@ export default function InsuranceScreen() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [userId, setUserId] = useState<string | null>(null);
+  const [userType, setUserType] = useState<string | null>(null);
 
   const [newRecord, setNewRecord] = useState({
     provider_name: "",
     policy_number: "",
-    coverage_type: "Public Liability",
+    insurance_type: "public_liability" as string,
     coverage_amount: "",
     start_date: "",
-    end_date: "",
+    expiry_date: "",
   });
   const [selectedFile, setSelectedFile] = useState<any>(null);
 
@@ -75,6 +80,7 @@ export default function InsuranceScreen() {
       const result = await getProfileIdAndRole(supabase, user.id);
       const profileId = result?.profileId || null;
       setUserId(profileId);
+      setUserType(result?.role ?? null);
 
       if (profileId) {
         const { data } = await supabase
@@ -153,12 +159,14 @@ export default function InsuranceScreen() {
       // Insert record
       const { error } = await supabase.from("insurance_records").insert({
         user_id: userId,
+        // Required by the table; only guards and agencies carry insurance.
+        user_type: userType ?? "personnel",
         provider_name: newRecord.provider_name,
         policy_number: newRecord.policy_number,
-        coverage_type: newRecord.coverage_type,
+        insurance_type: newRecord.insurance_type,
         coverage_amount: parseInt(newRecord.coverage_amount) || 0,
         start_date: newRecord.start_date || null,
-        end_date: newRecord.end_date || null,
+        expiry_date: newRecord.expiry_date || null,
         document_url: documentUrl,
         status: "pending",
       });
@@ -170,10 +178,10 @@ export default function InsuranceScreen() {
       setNewRecord({
         provider_name: "",
         policy_number: "",
-        coverage_type: "Public Liability",
+        insurance_type: "public_liability",
         coverage_amount: "",
         start_date: "",
-        end_date: "",
+        expiry_date: "",
       });
       setSelectedFile(null);
       loadRecords();
@@ -316,7 +324,7 @@ export default function InsuranceScreen() {
                   <View style={styles.recordDetails}>
                     <View style={styles.detailItem}>
                       <Text style={styles.detailLabel}>Type</Text>
-                      <Text style={styles.detailValue}>{record.coverage_type}</Text>
+                      <Text style={styles.detailValue}>{coverageLabel(record.insurance_type)}</Text>
                     </View>
                     <View style={styles.detailItem}>
                       <Text style={styles.detailLabel}>Coverage</Text>
@@ -324,7 +332,7 @@ export default function InsuranceScreen() {
                     </View>
                     <View style={styles.detailItem}>
                       <Text style={styles.detailLabel}>Expires</Text>
-                      <Text style={styles.detailValue}>{formatDate(record.end_date)}</Text>
+                      <Text style={styles.detailValue}>{formatDate(record.expiry_date)}</Text>
                     </View>
                   </View>
 
@@ -390,23 +398,23 @@ export default function InsuranceScreen() {
                   <View style={styles.chipContainer}>
                     {COVERAGE_TYPES.map((type) => (
                       <TouchableOpacity
-                        key={type}
+                        key={type.value}
                         style={[
                           styles.chip,
-                          newRecord.coverage_type === type && styles.chipSelected,
+                          newRecord.insurance_type === type.value && styles.chipSelected,
                         ]}
                         onPress={() => {
                           safeHaptic("selection");
-                          setNewRecord((prev) => ({ ...prev, coverage_type: type }));
+                          setNewRecord((prev) => ({ ...prev, insurance_type: type.value }));
                         }}
                       >
                         <Text
                           style={[
                             styles.chipText,
-                            newRecord.coverage_type === type && styles.chipTextSelected,
+                            newRecord.insurance_type === type.value && styles.chipTextSelected,
                           ]}
                         >
-                          {type}
+                          {type.label}
                         </Text>
                       </TouchableOpacity>
                     ))}
@@ -441,8 +449,8 @@ export default function InsuranceScreen() {
                   <Text style={styles.label}>End Date</Text>
                   <TextInput
                     style={styles.input}
-                    value={newRecord.end_date}
-                    onChangeText={(text) => setNewRecord((prev) => ({ ...prev, end_date: text }))}
+                    value={newRecord.expiry_date}
+                    onChangeText={(text) => setNewRecord((prev) => ({ ...prev, expiry_date: text }))}
                     placeholder="2025-01-01"
                     placeholderTextColor={colors.textMuted}
                   />

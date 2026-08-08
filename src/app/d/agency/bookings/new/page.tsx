@@ -1,10 +1,12 @@
-import { redirect } from "next/navigation";
+"use client";
+
+import { NewBookingFlow } from "@/components/bookings/NewBookingFlow";
 
 /**
- * Agencies do not use the venue pay-to-post flow — guard pay runs through
- * their own payroll. New work is scheduled onto the roster instead, so this
- * route exists only to catch old links and bookmarks.
+ * Agencies use the same booking flow as venues to post jobs to the public
+ * board (for guards outside their own roster), but without the Stripe
+ * payment step — guard pay runs through agency payroll, not platform escrow.
  */
 export default function AgencyNewBookingPage() {
-  redirect("/d/agency/scheduler");
+  return <NewBookingFlow ownerType="agency" />;
 }

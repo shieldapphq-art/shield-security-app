@@ -159,6 +159,7 @@ export async function startLocationTracking(
   locationState.autoCheckInDone = false;
   locationState.autoCheckOutDone = false;
   locationState.outsideCheckoutSinceMs = null;
+  policyBlockCount = 0;
 
   if (options?.scheduledStartIso) {
     const startMs = new Date(options.scheduledStartIso).getTime();
@@ -373,6 +374,35 @@ async function maybeAutoCheckOutOnTime(location: Location.LocationObject): Promi
   await autoCheckOut(location.coords.latitude, location.coords.longitude);
 }
 
+/** Consecutive RLS-blocked uploads — used to self-heal stale tracking. */
+let policyBlockCount = 0;
+
+/**
+ * The DB refusing our GPS rows usually means the shift ended or was taken off
+ * us (checkout raced a queued ping, agency found cover) while the app was
+ * still tracking. Verify assignment and stop tracking instead of erroring.
+ * Returns true when tracking was stopped (i.e. the refusal was expected).
+ */
+async function stopTrackingIfNoLongerOurs(): Promise<boolean> {
+  if (!supabase || !locationState.activeShiftId || !locationState.personnelId) return false;
+  const { data } = await supabase
+    .from("shifts")
+    .select("id, personnel_id, status")
+    .eq("id", locationState.activeShiftId)
+    .maybeSingle();
+
+  const stillMine = data?.personnel_id === locationState.personnelId;
+  const trackable = ["pending", "accepted", "checked_in"].includes(String(data?.status ?? ""));
+  if (!stillMine || !trackable) {
+    console.log(
+      `[Location] Shift ${locationState.activeShiftId} no longer assigned/trackable (status=${data?.status ?? "?"}, mine=${stillMine}) — stopping tracking`,
+    );
+    await stopLocationTracking();
+    return true;
+  }
+  return false;
+}
+
 async function uploadLocation(location: Location.LocationObject): Promise<void> {
   if (!supabase || !locationState.activeShiftId || !locationState.personnelId) return;
 
@@ -410,13 +440,26 @@ async function uploadLocation(location: Location.LocationObject): Promise<void> 
       msg.includes("row-level security") ||
       code === "42501"
     ) {
-      console.error(
-        "[Location] GPS upload blocked by policy — shift must be assigned to you, in pending/accepted/checked_in, and within the tracking window (60 min before start through shift end).",
-        msg,
-      );
+      policyBlockCount += 1;
+      // Check WHY before complaining: a refusal right after checkout/cover
+      // is expected (a queued ping raced the status change) and should be
+      // silent. Only escalate when the shift is still ours and active,
+      // which would be a genuine policy misconfiguration.
+      const expected = await stopTrackingIfNoLongerOurs();
+      if (expected) {
+        console.log("[Location] Final GPS ping refused after shift ended/reassigned — tracking stopped");
+      } else {
+        const log = policyBlockCount === 1 ? console.error : console.warn;
+        log(
+          "[Location] GPS upload blocked by policy while shift is still active — shift must be assigned to you, in pending/accepted/checked_in, and within the tracking window (60 min before start through shift end).",
+          msg,
+        );
+      }
     } else {
       console.error("[Location] Failed to upload:", code || msg, error);
     }
+  } else {
+    policyBlockCount = 0;
   }
 }
 

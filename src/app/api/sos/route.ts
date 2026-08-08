@@ -82,11 +82,16 @@ export async function POST(request: NextRequest) {
     if (bookingId) {
       const { data: booking } = await supabaseAdmin
         .from("bookings")
-        .select("venue_id, event_name")
+        .select("venue_id, event_name, agency_id")
         .eq("id", bookingId)
         .maybeSingle();
       venueId = (booking as { venue_id?: string } | null)?.venue_id ?? null;
       eventName = (booking as { event_name?: string } | null)?.event_name ?? eventName;
+      // Job-board shifts posted by an agency carry ownership on the booking,
+      // not the shift — without this the posting agency never hears the SOS.
+      if (!agencyId) {
+        agencyId = (booking as { agency_id?: string | null } | null)?.agency_id ?? null;
+      }
       if (venueId) {
         const { data: venue } = await supabaseAdmin
           .from("venues")
@@ -223,16 +228,21 @@ export async function PATCH(request: NextRequest) {
   const { id } = (await request.json().catch(() => ({}))) as { id?: string };
   if (!id) return NextResponse.json({ error: "Missing id" }, { status: 400 });
 
-  // Authorise: venue owner of the alert, or the guard who raised it.
+  // Authorise: venue owner, responsible agency, or the guard who raised it.
   const { data: alert } = await supabaseAdmin
     .from("sos_alerts")
-    .select("venue_id, personnel_id")
+    .select("venue_id, personnel_id, shift_id, booking_id")
     .eq("id", id)
     .maybeSingle();
   if (!alert) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
   let allowed = false;
-  const a = alert as { venue_id: string | null; personnel_id: string | null };
+  const a = alert as {
+    venue_id: string | null;
+    personnel_id: string | null;
+    shift_id: string | null;
+    booking_id: string | null;
+  };
   if (a.venue_id) {
     const { data: venue } = await supabaseAdmin
       .from("venues")
@@ -248,6 +258,34 @@ export async function PATCH(request: NextRequest) {
       .eq("id", a.personnel_id)
       .maybeSingle();
     if ((p as { user_id?: string } | null)?.user_id === user.id) allowed = true;
+  }
+  if (!allowed) {
+    // Agency responsible for the shift (shift-level or booking-level ownership).
+    let alertAgencyId: string | null = null;
+    if (a.shift_id) {
+      const { data: shift } = await supabaseAdmin
+        .from("shifts")
+        .select("agency_id")
+        .eq("id", a.shift_id)
+        .maybeSingle();
+      alertAgencyId = (shift as { agency_id?: string | null } | null)?.agency_id ?? null;
+    }
+    if (!alertAgencyId && a.booking_id) {
+      const { data: booking } = await supabaseAdmin
+        .from("bookings")
+        .select("agency_id")
+        .eq("id", a.booking_id)
+        .maybeSingle();
+      alertAgencyId = (booking as { agency_id?: string | null } | null)?.agency_id ?? null;
+    }
+    if (alertAgencyId) {
+      const { data: agency } = await supabaseAdmin
+        .from("agencies")
+        .select("user_id")
+        .eq("id", alertAgencyId)
+        .maybeSingle();
+      if ((agency as { user_id?: string } | null)?.user_id === user.id) allowed = true;
+    }
   }
   if (!allowed) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 

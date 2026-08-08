@@ -1808,7 +1808,7 @@ export function LiveCheckIn({ ownerType = "venue" }: { ownerType?: "venue" | "ag
             >
               <h3 className="text-xl font-bold text-white mb-2">Dispute Shift</h3>
               <p className="text-sm text-zinc-400 mb-4">
-                Raise a concern about {disputeShift.personnel?.display_name || "this guard"}'s shift.
+                Raise a concern about {disputeShift.personnel?.display_name || "this guard"}&apos;s shift.
                 Funds will be held until our team reviews.
               </p>
               
@@ -1879,7 +1879,7 @@ export function LiveCheckIn({ ownerType = "venue" }: { ownerType?: "venue" | "ag
             >
               <h3 className="text-xl font-bold text-white mb-2">Cancel Shift</h3>
               <p className="text-sm text-zinc-400 mb-4">
-                Cancel {cancelShift.personnel?.display_name || "this guard"}'s shift assignment.
+                Cancel {cancelShift.personnel?.display_name || "this guard"}&apos;s shift assignment.
                 They will be notified of the cancellation.
               </p>
               

@@ -61,7 +61,7 @@ export async function POST(request: NextRequest) {
     // --- Load the offer ---
     const { data: offer, error: offerErr } = await supabase
       .from("shift_offers")
-      .select("*, shifts(id, booking_id, personnel_id, hourly_rate, scheduled_start, scheduled_end, status, role, bookings(id, event_name, venue_id, venues(id, name, user_id)))")
+      .select("*, shifts(id, booking_id, personnel_id, hourly_rate, scheduled_start, scheduled_end, status, role, agency_id, bookings(id, event_name, venue_id, agency_id, venues(id, name, user_id)))")
       .eq("id", shift_offer_id)
       .single();
 
@@ -240,6 +240,51 @@ export async function POST(request: NextRequest) {
         },
         is_read: false,
       });
+    }
+
+    // --- Notify the responsible agency (cover accepted is their headline event) ---
+    try {
+      const agencyId: string | null =
+        (shift as any).agency_id ?? shift.bookings?.agency_id ?? null;
+      if (agencyId) {
+        const { data: agency } = await supabase
+          .from("agencies")
+          .select("user_id")
+          .eq("id", agencyId)
+          .maybeSingle();
+        const agencyUserId = (agency as { user_id?: string } | null)?.user_id ?? null;
+        if (agencyUserId && agencyUserId !== venueOwnerId) {
+          const title = "✅ Cover secured";
+          const body = `${guardName} accepted the shift on "${shift.bookings?.event_name ?? venueName}".`;
+          await sendPushNotification({
+            userId: agencyUserId,
+            type: "booking_confirmed",
+            title,
+            body,
+            data: {
+              type: "cover_claimed",
+              shift_id: shift.id,
+              booking_id: shift.booking_id,
+              guard_name: guardName,
+            },
+          });
+          await supabase.from("notifications").insert({
+            user_id: agencyUserId,
+            type: "shift" as const,
+            title,
+            body,
+            data: {
+              type: "cover_claimed",
+              shift_id: shift.id,
+              booking_id: shift.booking_id,
+              guard_name: guardName,
+            },
+            is_read: false,
+          });
+        }
+      }
+    } catch (agencyNotifyErr) {
+      console.error("[RESPOND-OFFER] Agency notification failed:", agencyNotifyErr);
     }
 
     return NextResponse.json({

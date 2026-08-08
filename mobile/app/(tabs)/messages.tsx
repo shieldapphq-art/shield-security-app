@@ -2,7 +2,7 @@
  * Messages Tab — Mission Control only (group chats per booking / shift).
  */
 
-import { router } from "expo-router";
+import { router, usePathname } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -170,6 +170,15 @@ function MessagesTabContent() {
   const flatListRef = useRef<FlatList>(null);
   const { initiateCall, joinGroupVoiceChannel, callState } = useCall();
   const { hideTabBar, showTabBar } = useTabBar();
+  // This screen doubles as a pushed stack screen in the agency shell
+  // (agency/mission-control). There's no tab bar there, so the chat list
+  // needs its own way back out.
+  const pathname = usePathname();
+  const isStandalone = pathname?.startsWith("/agency/") ?? false;
+  const goBackToShell = useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/(agency)/home");
+  }, []);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -1111,6 +1120,11 @@ function MessagesTabContent() {
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
       {/* Header */}
+      {isStandalone && (
+        <TouchableOpacity onPress={goBackToShell} style={styles.standaloneBack}>
+          <Text style={styles.standaloneBackText}>← Back</Text>
+        </TouchableOpacity>
+      )}
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Mission Control</Text>
       </View>
@@ -1214,11 +1228,15 @@ function MessagesTabContent() {
               </View>
               <Text style={styles.emptyTitle}>No missions yet</Text>
               <Text style={styles.emptySubtitle}>
-                When you claim a shift, Mission Control will connect you with the venue team here.
+                {isStandalone
+                  ? "When a booking goes live, Mission Control connects you with everyone working it here."
+                  : "When you claim a shift, Mission Control will connect you with the venue team here."}
               </Text>
-              <TouchableOpacity style={styles.primaryBtn} onPress={() => router.push("/jobs")}>
-                <Text style={styles.primaryBtnText}>Find Jobs</Text>
-              </TouchableOpacity>
+              {!isStandalone && (
+                <TouchableOpacity style={styles.primaryBtn} onPress={() => router.push("/jobs")}>
+                  <Text style={styles.primaryBtnText}>Find Jobs</Text>
+                </TouchableOpacity>
+              )}
             </View>
           ) : sortedMissionChats.length === 0 ? (
             <View style={styles.emptyState}>
@@ -1343,6 +1361,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
     paddingBottom: spacing.md,
+  },
+  standaloneBack: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: 2,
+    alignSelf: "flex-start",
+  },
+  standaloneBackText: {
+    ...typography.label,
+    color: colors.accent,
   },
   headerTitle: {
     fontSize: 32,

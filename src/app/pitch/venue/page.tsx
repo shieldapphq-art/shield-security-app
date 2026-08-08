@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect } from "react";
 
 export default function VenuePitchPage() {
@@ -190,18 +191,18 @@ export default function VenuePitchPage() {
         >
           📄 Download PDF
         </button>
-        <a
+        <Link
           href="/why-shield"
           className="bg-gray-100 text-gray-700 px-6 py-3 rounded-lg shadow-lg hover:bg-gray-200 transition font-medium"
         >
           Why Shield HQ
-        </a>
-        <a
+        </Link>
+        <Link
           href="/"
           className="bg-gray-200 text-gray-700 px-6 py-3 rounded-lg shadow-lg hover:bg-gray-300 transition font-medium"
         >
           ← Home
-        </a>
+        </Link>
       </div>
     </div>
   );

@@ -105,7 +105,9 @@ export async function checkGuardStatus(
     // Fetch shift + related booking + venue info
     const { data: shift, error: shiftErr } = await supabase
       .from("shifts")
-      .select("*, bookings(id, event_name, venue_id, venues(id, name, user_id, latitude, longitude))")
+      .select(
+        "*, bookings(id, event_name, venue_id, agency_id, venues(id, name, user_id, latitude, longitude))",
+      )
       .eq("id", shiftId)
       .single();
 
@@ -181,6 +183,49 @@ export async function checkGuardStatus(
       `You have not checked in and your shift started ${Math.round(minutesLate)} minutes ago. If you don't check in soon, a replacement will be dispatched.`,
       { shift_id: shiftId, type: "late_warning" }
     );
+
+    // Alert whoever runs this shift — the venue and/or the responsible agency.
+    // Directors need to hear "guard is late" before "we couldn't find cover".
+    try {
+      const booking = (shift as any).bookings;
+      const eventName: string = booking?.event_name ?? "your booking";
+      const ownerUserIds = new Set<string>();
+
+      const venueOwnerId: string | undefined = booking?.venues?.user_id;
+      if (venueOwnerId) ownerUserIds.add(venueOwnerId);
+
+      const agencyId: string | null =
+        (shift as any).agency_id ?? booking?.agency_id ?? null;
+      if (agencyId) {
+        const { data: agency } = await supabase
+          .from("agencies")
+          .select("user_id")
+          .eq("id", agencyId)
+          .maybeSingle();
+        const agencyUserId = (agency as { user_id?: string } | null)?.user_id;
+        if (agencyUserId) ownerUserIds.add(agencyUserId);
+      }
+
+      const lateTitle = "🚨 Guard running late";
+      const lateBody = `${guardName} has not checked in for "${eventName}" (${Math.round(minutesLate)} min late). A replacement search is starting.`;
+      for (const ownerId of ownerUserIds) {
+        await dispatchPush(ownerId, lateTitle, lateBody, {
+          shift_id: shiftId,
+          booking_id: booking?.id ?? null,
+          type: "guard_late",
+        });
+        await supabase.from("notifications").insert({
+          user_id: ownerId,
+          type: "shift" as any,
+          title: lateTitle,
+          body: lateBody,
+          data: { shift_id: shiftId, booking_id: booking?.id ?? null, type: "guard_late" },
+          is_read: false,
+        });
+      }
+    } catch (ownerNotifyErr) {
+      console.error("[DISPATCHER] Owner late-alert failed:", ownerNotifyErr);
+    }
 
     // Begin replacement search in background
     findReplacement(shiftId).catch((err) =>

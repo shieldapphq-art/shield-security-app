@@ -190,34 +190,37 @@ export default function AgencySignUp() {
         console.error("Profile upsert error:", profileError);
       }
 
+      // Only columns that exist on `agencies`. The contact name is not lost —
+      // it is the profile's display_name, written above.
       const agencyBase = {
-        owner_id: authData.user.id,
+        user_id: authData.user.id,
         name: formData.businessName,
-        companies_house_number: formData.companiesHouseNumber || null,
-        address: `${formData.addressLine1}${formData.addressLine2 ? ", " + formData.addressLine2 : ""}, ${formData.city}, ${formData.postcode}`,
+        registration_number: formData.companiesHouseNumber || null,
+        address_line1: formData.addressLine1,
+        address_line2: formData.addressLine2 || null,
         city: formData.city,
         postcode: formData.postcode,
-        location_name: formData.city,
-        services: formData.services,
-        staff_count: formData.staffCount ? parseInt(formData.staffCount) : null,
+        email: formData.contactEmail,
+        phone: formData.contactPhone || null,
         description: formData.description || null,
-        contact_name: formData.contactName,
-        contact_email: formData.contactEmail,
-        contact_phone: formData.contactPhone || null,
+        total_staff: formData.staffCount ? parseInt(formData.staffCount, 10) : null,
       };
-      const agencyWithPerms = {
+      // Added by later migrations, so fall back to the base row if either is
+      // absent rather than losing the whole signup.
+      const agencyFull = {
         ...agencyBase,
+        services: formData.services,
         notifications_granted_at: permissionsCapture?.notifications.grantedAt ?? null,
       };
 
-      let { error: agencyError } = await supabase.from("agencies").insert(agencyWithPerms);
+      let { error: agencyError } = await supabase.from("agencies").insert(agencyFull);
       if (agencyError && isMissingColumnError(agencyError)) {
         const retry = await supabase.from("agencies").insert(agencyBase);
         agencyError = retry.error;
       }
-      if (agencyError) {
-        console.error("Agency insert error:", agencyError);
-      }
+      // Without an agency row the account cannot reach the agency app at all,
+      // so this has to stop the flow rather than log and carry on.
+      if (agencyError) throw agencyError;
 
       const pushToken = permissionsCapture?.notifications.token;
       if (pushToken) {

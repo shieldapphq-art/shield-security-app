@@ -22,26 +22,12 @@ export default function DLayout() {
         headerShadowVisible: false,
       }}
     >
-      <Stack.Screen 
-        name="venue" 
-        options={{ 
-          title: "Your venue",
+      <Stack.Screen
+        name="personnel/invitations"
+        options={{
+          title: "Agency invitations",
           headerLeft: () => <BackButton />,
-        }} 
-      />
-      <Stack.Screen 
-        name="personnel" 
-        options={{ 
-          title: "My dashboard",
-          headerLeft: () => <BackButton />,
-        }} 
-      />
-      <Stack.Screen 
-        name="agency" 
-        options={{ 
-          title: "Agency dashboard",
-          headerLeft: () => <BackButton />,
-        }} 
+        }}
       />
     </Stack>
   );

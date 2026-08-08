@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { PersonnelProfile } from "@/components/personnel/PersonnelProfile";
 import { AddToPreferredButton } from "@/components/personnel/AddToPreferredButton";
@@ -182,9 +183,9 @@ export default async function PersonnelProfilePage({
             <p className="text-zinc-500 text-sm">
               This guard&apos;s full profile is not available yet.
             </p>
-            <a href="/d/venue/bookings" className="inline-block mt-6 text-shield-400 hover:text-shield-300">
+            <Link href="/d/venue/bookings" className="inline-block mt-6 text-shield-400 hover:text-shield-300">
               ← Back to Bookings
-            </a>
+            </Link>
           </div>
         </main>
       </div>

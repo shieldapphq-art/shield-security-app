@@ -49,21 +49,23 @@ interface ChartData {
   color: string;
 }
 
+const EMPTY_STATS: Stats = {
+  totalBookings: 0,
+  completedShifts: 0,
+  totalHours: 0,
+  totalEarnings: 0,
+  avgRating: 0,
+  thisMonth: { bookings: 0, hours: 0, earnings: 0 },
+  lastMonth: { bookings: 0, hours: 0, earnings: 0 },
+  byStatus: { pending: 0, confirmed: 0, completed: 0, cancelled: 0 },
+};
+
 export default function AnalyticsScreen() {
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [role, setRole] = useState<string>("");
-  const [stats, setStats] = useState<Stats>({
-    totalBookings: 0,
-    completedShifts: 0,
-    totalHours: 0,
-    totalEarnings: 0,
-    avgRating: 0,
-    thisMonth: { bookings: 0, hours: 0, earnings: 0 },
-    lastMonth: { bookings: 0, hours: 0, earnings: 0 },
-    byStatus: { pending: 0, confirmed: 0, completed: 0, cancelled: 0 },
-  });
+  const [stats, setStats] = useState<Stats>(EMPTY_STATS);
   const [timeRange, setTimeRange] = useState<"week" | "month" | "year">("month");
 
   useEffect(() => {
@@ -96,11 +98,20 @@ export default function AnalyticsScreen() {
           .from("personnel")
           .select("id")
           .eq("user_id", profileId)
-          .single();
-        
-        if (personnel) {
-          query = query.eq("provider_id", personnel.id);
+          .maybeSingle();
+
+        // Bookings have no personnel owner; a guard reaches them via the
+        // shifts they were assigned.
+        const { data: myShifts } = personnel
+          ? await supabase.from("shifts").select("booking_id").eq("personnel_id", personnel.id)
+          : { data: null };
+
+        const bookingIds = [...new Set((myShifts ?? []).map((s) => s.booking_id))];
+        if (bookingIds.length === 0) {
+          setStats(EMPTY_STATS);
+          return;
         }
+        query = query.in("id", bookingIds);
       } else if (userRole === "venue") {
         const venueId = await getVenueId(supabase, profileId);
         if (venueId) {
@@ -109,7 +120,7 @@ export default function AnalyticsScreen() {
       } else if (userRole === "agency") {
         const agencyId = await getAgencyId(supabase, profileId);
         if (agencyId) {
-          query = query.eq("provider_id", agencyId);
+          query = query.eq("agency_id", agencyId);
         }
       }
 

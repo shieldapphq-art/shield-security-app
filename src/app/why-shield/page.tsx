@@ -244,7 +244,7 @@ export default function WhyShieldPage() {
                 </table>
               </div>
               <p className="mt-4 text-center text-zinc-400">
-                That's <span className="font-semibold text-emerald-400">£672 extra per month</span> in your pocket
+                That&apos;s <span className="font-semibold text-emerald-400">£672 extra per month</span> in your pocket
               </p>
             </div>
           )}
@@ -298,7 +298,7 @@ export default function WhyShieldPage() {
               Innovation Roadmap
             </h2>
             <p className="text-zinc-400 max-w-2xl mx-auto">
-              We're building features that go beyond booking — tools that make parties safer 
+              We&apos;re building features that go beyond booking — tools that make parties safer 
               and operations smoother.
             </p>
           </div>
@@ -336,14 +336,14 @@ export default function WhyShieldPage() {
             Join the Future of Security Staffing
           </h2>
           <p className="text-zinc-400 mb-8 max-w-xl mx-auto">
-            Whether you're a venue or security professional — Shield HQ has the tools you need.
+            Whether you&apos;re a venue or security professional — Shield HQ has the tools you need.
           </p>
           <div className="flex flex-wrap justify-center gap-4">
             <Link href="/signup/venue" className="bg-teal-500 hover:bg-teal-600 text-white px-6 py-3 rounded-xl font-medium transition">
-              🏢 I'm a Venue
+              🏢 I&apos;m a Venue
             </Link>
             <Link href="/signup/personnel" className="bg-emerald-500 hover:bg-emerald-600 text-white px-6 py-3 rounded-xl font-medium transition">
-              🛡️ I'm Security
+              🛡️ I&apos;m Security
             </Link>
           </div>
         </div>

@@ -33,12 +33,24 @@ export async function getProfileIdAndRole(
   return null;
 }
 
-/** Venue → /d/venue, Personnel → /d/personnel, Agency → /d/agency. */
-export function getRoleDashboardPath(role: Role): string {
-  if (role === "venue") return "/d/venue";
-  if (role === "personnel") return "/d/personnel";
-  if (role === "agency") return "/d/agency";
-  return "/";
+/**
+ * Which tab shell a freshly-signed-in user should land on.
+ *
+ * Agencies get their own dedicated shell; everyone else (guards, venues,
+ * guests) keeps the existing Explore-first experience. We key off the presence
+ * of an `agencies` row rather than the profile role string so a half-set-up
+ * account never lands on an empty agency shell.
+ */
+export async function resolveHomePath(
+  supabase: SupabaseClient,
+  userId: string,
+): Promise<"/(agency)/home" | "/(tabs)/explore"> {
+  const { data } = await supabase
+    .from("agencies")
+    .select("id")
+    .eq("user_id", userId)
+    .maybeSingle();
+  return data?.id ? "/(agency)/home" : "/(tabs)/explore";
 }
 
 /** Personnel id for this profile. Resolves across legacy profile layouts. */

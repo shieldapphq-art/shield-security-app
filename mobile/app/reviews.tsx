@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
 import { colors, typography, spacing, radius } from "../theme";
 import { supabase } from "../lib/supabase";
-import { getProfileIdAndRole, getPersonnelId } from "../lib/auth";
+import { getProfileIdAndRole, getPersonnelId, getProfileRole } from "../lib/auth";
 import { safeHaptic } from "../lib/haptics";
 import { SlideInView } from "../components/ui/AnimatedComponents";
 import { GuestGate } from "../components/auth/GuestGate";
@@ -149,14 +149,20 @@ function ReviewsScreenContent() {
     if (!currentUserId || !userId || !supabase) return;
     
     try {
+      // reviewer_type and reviewee_type are NOT NULL; this screen only ever
+      // reviews a guard, but the reviewer can be a venue or an agency.
+      const reviewerRole = await getProfileRole(supabase, currentUserId);
+
       const { error } = await supabase.from("reviews").insert({
         reviewer_id: currentUserId,
+        reviewer_type: reviewerRole ?? "venue",
         reviewee_id: userId,
+        reviewee_type: "personnel",
         overall_rating: newReview.overall,
         professionalism_rating: newReview.professionalism,
         punctuality_rating: newReview.punctuality,
         communication_rating: newReview.communication,
-        comment: newReview.comment,
+        content: newReview.comment,
       });
 
       if (error) throw error;

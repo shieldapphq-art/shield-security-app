@@ -40,6 +40,10 @@ export default function GlobalError({
           <p style={{ fontSize: 14, lineHeight: 1.6, color: "#a1a1aa", margin: "0 0 24px" }}>
             The team has been notified. Reloading usually clears it.
           </p>
+          {/* Deliberately a plain <a>: this screen only renders when the root
+              layout has crashed, so the router may be broken — a full page
+              load is the recovery, not client-side navigation. */}
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
           <a
             href="/"
             style={{

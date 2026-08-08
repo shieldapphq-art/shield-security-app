@@ -77,7 +77,6 @@ export async function savePushToken(token: string): Promise<boolean> {
         platform,
         device_name: deviceName,
         is_active: true,
-        last_used_at: new Date().toISOString(),
       }, {
         onConflict: 'user_id,token',
       });

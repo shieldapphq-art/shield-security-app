@@ -290,7 +290,7 @@ export default function SilentSupportPage() {
                 </div>
                 <h2 className="text-xl font-semibold mb-2">Connection Issue</h2>
                 <p className="text-white/60 text-sm mb-6">
-                  We couldn't send your request. Please try again or speak to any staff member directly.
+                  We couldn&apos;t send your request. Please try again or speak to any staff member directly.
                 </p>
                 <button
                   onClick={() => setStep("initial")}

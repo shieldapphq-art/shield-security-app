@@ -298,7 +298,7 @@ export function InstantFill({
             <h4 className="font-medium text-shield-300">How Instant Fill Works</h4>
             <p className="mt-1 text-sm text-zinc-400">
               When your staff calls in sick or you need extra cover, search our network of verified security professionals. 
-              They'll work under your agency's name, and you set the rate. We just connect you.
+              They&apos;ll work under your agency&apos;s name, and you set the rate. We just connect you.
             </p>
           </div>
         </div>

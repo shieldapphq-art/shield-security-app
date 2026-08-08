@@ -303,7 +303,7 @@ export function PreferredStaff() {
 
                 {/* Notes */}
                 {member.notes && (
-                  <p className="text-sm text-zinc-500 mt-2 italic">"{member.notes}"</p>
+                  <p className="text-sm text-zinc-500 mt-2 italic">&quot;{member.notes}&quot;</p>
                 )}
 
                 {/* Edit Notes */}

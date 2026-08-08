@@ -63,7 +63,7 @@ export default function ConfirmEmail() {
             <h1 className="font-display text-2xl font-semibold text-white">Check your email</h1>
             
             <p className="mt-4 text-zinc-400">
-              We've sent a verification link to
+              We&apos;ve sent a verification link to
             </p>
             
             {email && (
@@ -79,7 +79,7 @@ export default function ConfirmEmail() {
             {/* Resend Section */}
             <div className="mt-8 pt-6 border-t border-zinc-700">
               <p className="text-sm text-zinc-500 mb-4">
-                Didn't receive the email? Check your spam folder or
+                Didn&apos;t receive the email? Check your spam folder or
               </p>
               
               {resendSuccess && (

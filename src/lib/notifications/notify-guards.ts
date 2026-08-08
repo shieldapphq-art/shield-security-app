@@ -136,31 +136,42 @@ async function runNotifyGuards(
     throw new Error(bookingErr?.message || "Booking not found");
   }
 
-  const venue = (booking as any).venues ?? (booking as any).venue;
-  if (!venue) {
-    console.log("[NOTIFY-GUARDS] Venue join failed, fetching separately. venue_id:", (booking as any).venue_id);
+  const bookingVenueId = (booking as any).venue_id as string | null | undefined;
+  let resolvedVenue = ((booking as any).venues ?? (booking as any).venue) || null;
+
+  if (!resolvedVenue && bookingVenueId) {
+    console.log("[NOTIFY-GUARDS] Venue join failed, fetching separately. venue_id:", bookingVenueId);
     const { data: venueFallback } = await supabase
       .from("venues")
       .select("id, name, user_id, address_line1, city, postcode, latitude, longitude")
-      .eq("id", (booking as any).venue_id)
+      .eq("id", bookingVenueId)
       .single();
 
     if (!venueFallback) {
       throw new Error("Venue not found for this booking");
     }
-    Object.assign(booking, { _venue: venueFallback });
+    resolvedVenue = venueFallback;
   }
 
-  const resolvedVenue = venue ?? (booking as any)._venue;
+  // Agency-posted jobs have no venue row at all — the site lives on the booking
+  // itself. Fall back to those columns so cover broadcasts still reach guards.
+  const site = resolvedVenue ?? {
+    name: ((booking as any).site_label as string | null) ?? null,
+    address_line1: ((booking as any).site_address_text as string | null) ?? null,
+    city: null,
+    postcode: null,
+    latitude: null,
+    longitude: null,
+  };
+
   const eventName: string = (booking as any).event_name ?? "Security Shift";
-  const venueName: string = resolvedVenue.name ?? "Unknown Venue";
-  const eventVenueLabel = `${eventName} @ ${venueName}`;
+  const siteName: string | null = site.name ?? null;
+  const venueName: string = siteName ?? eventName;
+  const eventVenueLabel = siteName ? `${eventName} @ ${siteName}` : eventName;
   const bookingSiteAddress = ((booking as any).site_address_text as string | null | undefined)?.trim();
   const venueAddress =
     bookingSiteAddress ||
-    [resolvedVenue.address_line1, resolvedVenue.city, resolvedVenue.postcode]
-      .filter(Boolean)
-      .join(", ");
+    [site.address_line1, site.city, site.postcode].filter(Boolean).join(", ");
   const siteLatRaw = (booking as any).site_latitude;
   const siteLngRaw = (booking as any).site_longitude;
   const hasSiteCoords =
@@ -168,8 +179,8 @@ async function runNotifyGuards(
     siteLngRaw != null &&
     Number.isFinite(Number(siteLatRaw)) &&
     Number.isFinite(Number(siteLngRaw));
-  const venueLat: number | null = hasSiteCoords ? Number(siteLatRaw) : resolvedVenue.latitude;
-  const venueLng: number | null = hasSiteCoords ? Number(siteLngRaw) : resolvedVenue.longitude;
+  const venueLat: number | null = hasSiteCoords ? Number(siteLatRaw) : site.latitude;
+  const venueLng: number | null = hasSiteCoords ? Number(siteLngRaw) : site.longitude;
 
   const { data: shifts, error: shiftsErr } = await supabase
     .from("shifts")

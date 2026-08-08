@@ -86,11 +86,11 @@ export default function VenueDetail() {
     if (!supabase || !idStr) return;
     supabase
       .from("venues")
-      .select("owner_id")
+      .select("user_id")
       .eq("id", idStr)
       .maybeSingle()
       .then(({ data }) => {
-        if (data?.owner_id) setOwnerId(data.owner_id);
+        if (data?.user_id) setOwnerId(data.user_id);
       });
   }, [idStr]);
 

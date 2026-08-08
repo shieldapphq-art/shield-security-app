@@ -145,87 +145,130 @@ export function addNotificationResponseListener(
   return Notifications.addNotificationResponseReceivedListener(callback);
 }
 
+/** Whose app is being opened — the same payload routes to different screens. */
+export type NotificationRouteContext = { isAgency: boolean };
+
+function str(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
 /**
- * Set up default deep-link handler for tapped notifications.
- * Routes shift offer notifications to the accept-shift screen.
+ * Decide where a tapped notification should land.
  *
- * Call this once from the root layout after the router is ready.
+ * Returns null when nothing should happen (the call modal, for instance,
+ * appears on its own). Split out from the listener so the mapping can be read
+ * and tested without a notification subsystem.
+ *
+ * Several payloads go to both an agency and a guard or venue, so the same
+ * `type` has to resolve differently depending on who is holding the phone —
+ * an agency tapping "shift claimed" wants the booking, not their own calendar.
+ */
+export function resolveNotificationRoute(
+  data: Record<string, unknown>,
+  ctx: NotificationRouteContext,
+): string | null {
+  const type = str(data.type);
+  const shiftId = str(data.shift_id);
+  const bookingId = str(data.booking_id);
+  const sosId = str(data.sos_id);
+
+  // The call modal is driven by Realtime; tapping the push needs no navigation.
+  if (type === "incoming_call" && data.call_id) return null;
+
+  if (ctx.isAgency) {
+    // An SOS is the single most urgent thing an agency can receive.
+    if (type === "sos") return sosId ? `/agency/sos/${sosId}` : "/(agency)/live";
+
+    // Somebody left the zone or stopped responding — the trail tells the story.
+    if (type === "zone_breach" || type === "welfare_lost_contact") {
+      return shiftId ? `/agency/gps/${shiftId}` : "/agency/live-map";
+    }
+
+    // A declined assignment is a gap that now needs filling.
+    if (type === "shift_assignment_declined") {
+      return bookingId ? `/agency/booking/${bookingId}` : "/agency/cover";
+    }
+
+    if (
+      type === "shift_assignment_accepted" ||
+      type === "shift_claimed" ||
+      type === "urgent_shift_confirmed" ||
+      type === "booking_cancelled"
+    ) {
+      return bookingId ? `/agency/booking/${bookingId}` : "/(agency)/bookings";
+    }
+
+    if (bookingId) return `/agency/booking/${bookingId}`;
+    return "/(agency)/home";
+  }
+
+  // ── Guard / venue ───────────────────────────────────────────────────────
+
+  if (type === "new_shift_offer" && shiftId) {
+    return `/accept-shift/${shiftId}?source=shift_offers`;
+  }
+
+  if (type === "urgent_shift_offer" && shiftId) {
+    return `/accept-shift/${shiftId}?source=urgent`;
+  }
+
+  if (type === "shift_assignment") return "/(tabs)/explore?view=scheduled";
+
+  if (type === "agency_invitation" && str(data.invitation_id)) {
+    return "/d/personnel/invitations";
+  }
+
+  if (type === "shift_claimed" || type === "urgent_shift_confirmed") {
+    return "/(tabs)/account";
+  }
+
+  if (type === "shift_reminder" && data.reminder_kind === "attendance_confirm_2h" && shiftId) {
+    return `/shift/${shiftId}`;
+  }
+
+  if (bookingId) return "/(tabs)/explore";
+
+  return null;
+}
+
+/**
+ * Set up the deep-link handler for tapped notifications.
+ *
+ * Call this once from the root layout after the router is ready. `getContext`
+ * is read at tap time rather than captured, so the route is correct even if the
+ * user signed in after this was wired up.
  */
 export function setupNotificationDeepLinks(
-  navigate: (path: string) => void
+  navigate: (path: string) => void,
+  getContext: () => NotificationRouteContext,
 ): Notifications.Subscription {
   return Notifications.addNotificationResponseReceivedListener((response) => {
     const data = response.notification.request.content.data;
-
     if (!data) return;
 
-    // Shift offer — open the accept-shift screen
-    if (
-      data.type === "new_shift_offer" &&
-      data.shift_id &&
-      typeof data.shift_id === "string"
-    ) {
-      navigate(`/accept-shift/${data.shift_id}?source=shift_offers`);
-      return;
-    }
-
-    // Urgent shift (dispatcher) — also open accept-shift
-    if (
-      data.type === "urgent_shift_offer" &&
-      data.shift_id &&
-      typeof data.shift_id === "string"
-    ) {
-      navigate(`/accept-shift/${data.shift_id}?source=urgent`);
-      return;
-    }
-
-    // Agency-scheduled shift assignment — open the Scheduled tab to respond
-    if (data.type === "shift_assignment") {
-      navigate("/(tabs)/explore?view=scheduled");
-      return;
-    }
-
-    // Agency invitation — open invitations page
-    if (
-      data.type === "agency_invitation" &&
-      data.invitation_id &&
-      typeof data.invitation_id === "string"
-    ) {
-      navigate("/d/personnel/invitations");
-      return;
-    }
-
-    // Shift claimed / confirmed — go to calendar
-    if (data.type === "shift_claimed" || data.type === "urgent_shift_confirmed") {
-      navigate("/(tabs)/account");
-      return;
-    }
-
-    // ~2h attendance confirmation (cron) — open shift detail
-    if (
-      data.type === "shift_reminder" &&
-      data.reminder_kind === "attendance_confirm_2h" &&
-      data.shift_id &&
-      typeof data.shift_id === "string"
-    ) {
-      navigate(`/shift/${data.shift_id}`);
-      return;
-    }
-
-    // Incoming call notification — handled by CallContext
-    // The app will show the incoming call modal automatically via Supabase Realtime
-    // This is just for when the user taps the notification
-    if (data.type === "incoming_call" && data.call_id) {
-      // The call modal will be shown automatically if the call is still active
-      // No navigation needed - the CallContext handles this
-      return;
-    }
-
-    // Generic booking notification — go to explore
-    if (data.booking_id) {
-      navigate("/(tabs)/explore");
-    }
+    const path = resolveNotificationRoute(data as Record<string, unknown>, getContext());
+    if (path) navigate(path);
   });
+}
+
+/**
+ * Route the notification that launched the app from cold.
+ *
+ * The response listener can miss it: on a cold start the tap is delivered
+ * before the root layout has mounted and subscribed. Returns the identifier it
+ * handled so the caller can avoid acting on the same tap twice.
+ */
+export async function handleLaunchNotification(
+  navigate: (path: string) => void,
+  getContext: () => NotificationRouteContext,
+): Promise<string | null> {
+  const response = await Notifications.getLastNotificationResponseAsync();
+  const data = response?.notification.request.content.data;
+  if (!data) return null;
+
+  const path = resolveNotificationRoute(data as Record<string, unknown>, getContext());
+  if (path) navigate(path);
+  return response?.notification.request.identifier ?? null;
 }
 
 /**

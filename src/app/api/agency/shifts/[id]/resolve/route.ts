@@ -26,7 +26,9 @@ type ResolveAction = "cancel" | "close_early" | "find_cover";
 type ShiftRow = {
   id: string;
   booking_id: string;
+  agency_id: string | null;
   personnel_id: string | null;
+  role: string | null;
   status: string;
   scheduled_start: string;
   scheduled_end: string;
@@ -173,7 +175,7 @@ export async function POST(
     const { data: shift, error: shiftErr } = await supabase
       .from("shifts")
       .select(
-        "id, booking_id, personnel_id, status, scheduled_start, scheduled_end, actual_start, actual_end, hourly_rate, cover_search_wave, cover_search_started_at",
+        "id, booking_id, agency_id, personnel_id, role, status, scheduled_start, scheduled_end, actual_start, actual_end, hourly_rate, cover_search_wave, cover_search_started_at",
       )
       .eq("id", shiftId)
       .single();
@@ -345,6 +347,11 @@ export async function POST(
       );
     }
 
+    const hadRecordedWork = shiftHasRecordedWork({
+      status: row.status,
+      actual_start: row.actual_start,
+    });
+
     if (row.status === "checked_in") {
       const checkout = await checkoutGuardEarly(supabase, row);
       if (!checkout.ok) {
@@ -352,34 +359,84 @@ export async function POST(
       }
     }
 
-    const { error: reopenErr } = await supabase
-      .from("shifts")
-      .update({
-        personnel_id: null,
-        status: "pending",
-        accepted_at: null,
-        original_personnel_id: previousPersonnelId,
-        withdrawal_reason: reason ?? "Agency requested urgent cover",
-        withdrawal_at: now,
-        updated_at: now,
-      })
-      .eq("id", shiftId);
+    let coverShift: ShiftRow | null = null;
 
-    if (reopenErr) {
-      return NextResponse.json({ error: "Failed to reopen shift for cover" }, { status: 500 });
+    if (hadRecordedWork) {
+      // The outgoing guard already worked part of this shift, so their row
+      // must stay closed with their actual times and pay intact. Reusing it
+      // for cover corrupts the record (a re-claimer inherits the stale
+      // actual_end and can never check out). Post a NEW shift for the
+      // remaining window instead.
+      const { data: created, error: insertErr } = await supabase
+        .from("shifts")
+        .insert({
+          booking_id: row.booking_id,
+          agency_id: row.agency_id,
+          personnel_id: null,
+          role: row.role,
+          hourly_rate: row.hourly_rate,
+          scheduled_start: now,
+          scheduled_end: row.scheduled_end,
+          status: "pending",
+        })
+        .select(
+          "id, booking_id, agency_id, personnel_id, role, status, scheduled_start, scheduled_end, actual_start, actual_end, hourly_rate, cover_search_wave, cover_search_started_at",
+        )
+        .single();
+
+      if (insertErr || !created) {
+        console.error("[resolve] cover shift insert failed:", insertErr?.message);
+        return NextResponse.json(
+          { error: "Failed to create a cover shift for the remaining hours" },
+          { status: 500 },
+        );
+      }
+      coverShift = created as ShiftRow;
+
+      await notifyGuard(
+        supabase,
+        previousPersonnelId,
+        "Shift ended — cover requested",
+        `Your work for "${eventName}" has been recorded and pay is based on your time on site. We're finding cover for the remaining hours.`,
+        { shift_id: shiftId, booking_id: row.booking_id, action: "find_cover_split" },
+      );
+    } else {
+      // No work recorded — safe to reopen the same slot, clearing any stale
+      // actuals defensively so a re-claimer starts from a clean row.
+      const { error: reopenErr } = await supabase
+        .from("shifts")
+        .update({
+          personnel_id: null,
+          status: "pending",
+          accepted_at: null,
+          actual_start: null,
+          actual_end: null,
+          hours_worked: null,
+          total_pay: null,
+          original_personnel_id: previousPersonnelId,
+          withdrawal_reason: reason ?? "Agency requested urgent cover",
+          withdrawal_at: now,
+          updated_at: now,
+        })
+        .eq("id", shiftId);
+
+      if (reopenErr) {
+        return NextResponse.json({ error: "Failed to reopen shift for cover" }, { status: 500 });
+      }
+
+      const { data: refreshed } = await supabase
+        .from("shifts")
+        .select(
+          "id, booking_id, agency_id, personnel_id, role, status, scheduled_start, scheduled_end, actual_start, actual_end, hourly_rate, cover_search_wave, cover_search_started_at",
+        )
+        .eq("id", shiftId)
+        .single();
+      coverShift = refreshed as ShiftRow;
     }
-
-    const { data: refreshed } = await supabase
-      .from("shifts")
-      .select(
-        "id, booking_id, personnel_id, status, scheduled_start, scheduled_end, cover_search_wave, cover_search_started_at",
-      )
-      .eq("id", shiftId)
-      .single();
 
     const coverResult = await kickoffCoverWave1({
       supabase: supabase as any,
-      shift: refreshed as ShiftRow,
+      shift: coverShift,
       trigger: "manual",
       excludePersonnelIds: previousPersonnelId ? [previousPersonnelId] : [],
     });
@@ -387,6 +444,8 @@ export async function POST(
     return NextResponse.json({
       success: true,
       action: "find_cover",
+      cover_shift_id: coverShift?.id ?? shiftId,
+      split: hadRecordedWork,
       minutes_remaining: minsLeft,
       in_progress: isShiftInProgress(row),
       cover: coverResult,

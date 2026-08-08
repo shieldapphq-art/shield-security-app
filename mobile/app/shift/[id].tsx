@@ -159,6 +159,12 @@ export default function ShiftScreen() {
   const { id, from } = useLocalSearchParams<{ id: string; from?: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  /** back() crashes LogBox when this screen is the first in the stack
+   *  (e.g. opened from a push notification or after a reload). */
+  const goBackSafe = useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/(tabs)/explore");
+  }, [router]);
   const [shift, setShift] = useState<ShiftData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [hasOnSiteZone, setHasOnSiteZone] = useState(false);
@@ -558,7 +564,7 @@ export default function ShiftScreen() {
           ? `Your shift reached its scheduled end and was closed automatically.${farMessage}`
           : `Shift complete.${farMessage}`;
         Alert.alert(title, message, [
-          { text: "OK", onPress: () => router.back() },
+          { text: "OK", onPress: () => goBackSafe() },
         ]);
       }
     } catch (e: any) {
@@ -645,13 +651,13 @@ export default function ShiftScreen() {
                 Alert.alert(
                   "Shift released",
                   "Shift released: the shift has been cancelled.\n\nWhen you cancel with less than 24 hours before the shift starts, this will affect your reliability rating.",
-                  [{ text: "OK", onPress: () => router.back() }],
+                  [{ text: "OK", onPress: () => goBackSafe() }],
                 );
               } else {
                 Alert.alert(
                   "Shift Cancelled",
                   data.cancellation_note || "Your shift has been cancelled successfully.",
-                  [{ text: "OK", onPress: () => router.back() }],
+                  [{ text: "OK", onPress: () => goBackSafe() }],
                 );
               }
             } catch (error: any) {
@@ -695,7 +701,7 @@ export default function ShiftScreen() {
                 personnelId,
               });
               Alert.alert("Agency notified", "This shift has been removed from your roster.", [
-                { text: "OK", onPress: () => router.back() },
+                { text: "OK", onPress: () => goBackSafe() },
               ]);
             } catch (error: any) {
               Alert.alert("Couldn't update", error?.message || "Please try again.");
@@ -825,7 +831,7 @@ export default function ShiftScreen() {
           style={styles.goBackButton} 
           onPress={() => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            router.back();
+            goBackSafe();
           }}
         >
           <Text style={styles.goBackButtonText}>Go Back</Text>

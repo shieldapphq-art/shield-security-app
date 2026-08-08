@@ -265,7 +265,7 @@ export function AvailabilityManager() {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-xl font-bold text-white">Availability</h2>
-          <p className="text-sm text-zinc-400">Set when you're available for shifts</p>
+          <p className="text-sm text-zinc-400">Set when you&apos;re available for shifts</p>
         </div>
         <div className="flex items-center gap-3">
           <span className="text-sm text-zinc-400">{availableDays} days/week</span>
@@ -599,7 +599,7 @@ export function AvailabilityManager() {
         <div className="flex items-center justify-between mb-4">
           <div>
             <h3 className="text-lg font-semibold text-white">Blocked Dates</h3>
-            <p className="text-sm text-zinc-400">Dates when you're unavailable (holidays, personal, etc.)</p>
+            <p className="text-sm text-zinc-400">Dates when you&apos;re unavailable (holidays, personal, etc.)</p>
           </div>
           <button
             onClick={() => setShowBlockedForm(!showBlockedForm)}
@@ -685,7 +685,7 @@ export function AvailabilityManager() {
         <div className="flex items-center justify-between mb-4">
           <div>
             <h3 className="text-lg font-semibold text-white">Special Availability</h3>
-            <p className="text-sm text-zinc-400">One-off dates when you're available outside your regular schedule</p>
+            <p className="text-sm text-zinc-400">One-off dates when you&apos;re available outside your regular schedule</p>
           </div>
           <button
             onClick={() => setShowSpecialForm(!showSpecialForm)}
@@ -796,7 +796,7 @@ export function AvailabilityManager() {
         <ul className="text-sm text-zinc-400 space-y-1">
           <li>• Keep your availability up to date to get more job offers</li>
           <li>• Set special availability for dates you can work extra</li>
-          <li>• Block dates early if you know you'll be unavailable</li>
+          <li>• Block dates early if you know you&apos;ll be unavailable</li>
           <li>• Venues prefer personnel with consistent availability</li>
           <li>• Enable Standby Mode to get urgent last-minute shifts at surge pay</li>
         </ul>

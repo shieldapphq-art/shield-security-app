@@ -19,11 +19,11 @@ export async function resolveUserDisplay(supabase: SupabaseClient | null, userId
     return { displayName: data?.display_name ?? "Security", role };
   }
   if (role === "agency") {
-    const { data } = await supabase.from("agencies").select("name").eq("owner_id", userId).limit(1).maybeSingle();
+    const { data } = await supabase.from("agencies").select("name").eq("user_id", userId).limit(1).maybeSingle();
     return { displayName: data?.name ?? "Agency", role };
   }
   if (role === "venue") {
-    const { data } = await supabase.from("venues").select("name").eq("owner_id", userId).limit(1).maybeSingle();
+    const { data } = await supabase.from("venues").select("name").eq("user_id", userId).limit(1).maybeSingle();
     return { displayName: data?.name ?? "Venue", role };
   }
   return { displayName: "User", role };
@@ -46,15 +46,15 @@ export async function getOrCreateConversation(
   const { data: existing } = await supabase
     .from("conversations")
     .select("id")
-    .eq("user_id_1", u1)
-    .eq("user_id_2", u2)
+    .eq("participant1_id", u1)
+    .eq("participant2_id", u2)
     .maybeSingle();
 
   if (existing?.id) return { id: existing.id };
 
   const { data: inserted, error } = await supabase
     .from("conversations")
-    .insert({ user_id_1: u1, user_id_2: u2 })
+    .insert({ participant1_id: u1, participant2_id: u2 })
     .select("id")
     .single();
 

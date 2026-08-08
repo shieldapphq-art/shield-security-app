@@ -1,5 +1,5 @@
 export { useAuthStore } from "./useAuthStore";
-export type { AuthUser, PersonnelRecord, VenueInfo } from "./useAuthStore";
+export type { AuthUser, PersonnelRecord, VenueInfo, AgencyInfo } from "./useAuthStore";
 export { useChatStore } from "./useChatStore";
 export type {
   GroupChatSummary,

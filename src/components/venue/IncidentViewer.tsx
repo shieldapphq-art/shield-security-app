@@ -426,7 +426,7 @@ export function IncidentViewer() {
             {selectedSummary.voice_transcript && (
               <div className="bg-white/5 rounded-lg p-4 mb-4">
                 <h3 className="text-sm font-medium text-zinc-400 mb-2">🎤 Voice Report</h3>
-                <p className="text-white italic">"{selectedSummary.voice_transcript}"</p>
+                <p className="text-white italic">&quot;{selectedSummary.voice_transcript}&quot;</p>
               </div>
             )}
 

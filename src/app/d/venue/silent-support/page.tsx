@@ -19,7 +19,7 @@ export default function SilentSupportPage() {
           <h1 className="font-display text-2xl font-semibold text-white">Silent Support</h1>
         </div>
         <p className="text-zinc-400 max-w-2xl">
-          Give your guests a discreet way to request help. Like "Ask for Angela" but digital - 
+          Give your guests a discreet way to request help. Like &quot;Ask for Angela&quot; but digital - 
           guests scan a QR code to alert security without drawing attention.
         </p>
       </header>
@@ -27,7 +27,7 @@ export default function SilentSupportPage() {
       {/* Stats Overview */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
         <div className="glass rounded-xl p-4 border border-white/10">
-          <p className="text-xs text-zinc-500 mb-1">Today's Requests</p>
+          <p className="text-xs text-zinc-500 mb-1">Today&apos;s Requests</p>
           <p className="text-2xl font-semibold text-white">3</p>
           <p className="text-xs text-green-400 mt-1">All resolved ✓</p>
         </div>

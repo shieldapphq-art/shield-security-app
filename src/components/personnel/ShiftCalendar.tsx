@@ -202,7 +202,7 @@ export function ShiftCalendar() {
             <div>
               <p className="font-medium text-white">High hours this week</p>
               <p className="text-sm text-zinc-400">
-                You've worked {thisWeekHours} hours. Consider taking a break to avoid fatigue.
+                You&apos;ve worked {thisWeekHours} hours. Consider taking a break to avoid fatigue.
               </p>
             </div>
           </div>

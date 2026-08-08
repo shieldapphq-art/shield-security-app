@@ -935,7 +935,32 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
   const grandTotalPounds = estimatedTotalPounds + platformFeePounds;
   const totalPence = Math.round(grandTotalPounds * 100);
 
-  /* ── Initiate Stripe PaymentIntent when entering step 5 ── */
+  /** Guards only see shifts that are still open — catch a booking whose end
+   *  time has already passed before any money or posting happens. */
+  const validateScheduleStillOpen = (): boolean => {
+    const { scheduledEnd } = getScheduledRange();
+    const now = Date.now();
+    if (scheduledEnd.getTime() <= now) {
+      setPaymentError(
+        `That shift ends on ${formatShortDateTime(scheduledEnd)}, which is already before now (${formatShortDateTime(new Date(now))}). Guards only see shifts that are still ongoing or in the future. For an early-morning slot, choose tomorrow's date (or pick an end time later tonight).`,
+      );
+      return false;
+    }
+    return true;
+  };
+
+  /* ── Agency path: post straight to the board, no upfront payment ──
+     Agencies settle guard pay through their own payroll and client invoicing,
+     so escrow makes no sense for them. The venue pay-to-post flow below is
+     untouched. */
+  const postWithoutPayment = async () => {
+    if (!venue) return;
+    setPaymentError(null);
+    if (!validateScheduleStillOpen()) return;
+    await createBookingAndPost(null);
+  };
+
+  /* ── Venue path: initiate Stripe PaymentIntent when entering step 5 ── */
   const initiatePayment = async () => {
     if (!venue) return;
 
@@ -943,12 +968,7 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
     setPaymentError(null);
 
     try {
-      const { scheduledEnd } = getScheduledRange();
-      const now = Date.now();
-      if (scheduledEnd.getTime() <= now) {
-        setPaymentError(
-          `That shift ends on ${formatShortDateTime(scheduledEnd)}, which is already before now (${formatShortDateTime(new Date(now))}). Guards only see shifts that are still ongoing or in the future. For an early-morning slot, choose tomorrow's date (or pick an end time later tonight).`,
-        );
+      if (!validateScheduleStillOpen()) {
         setCreatingIntent(false);
         return;
       }
@@ -996,8 +1016,11 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
     }
   };
 
-  /* ── After payment succeeds, create booking + shifts + notify ── */
-  const handlePaymentSuccess = async (piId: string) => {
+  /* ── Create booking + shifts + notify. Venues arrive here after Stripe
+     succeeds (piId set); agencies post directly with piId null. ── */
+  const handlePaymentSuccess = (piId: string) => createBookingAndPost(piId);
+
+  const createBookingAndPost = async (piId: string | null) => {
     if (!venue) return;
 
     setPostingJob(true);
@@ -1050,8 +1073,11 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
       estimated_total: Math.round(grandTotalPounds * 100) / 100,
       platform_fee: Math.round(platformFeePounds * 100) / 100,
       auto_assign: postToBoard,
-      payment_status: "paid",
-      stripe_payment_intent_id: piId,
+      // Venue money is escrowed via Stripe before posting; agency jobs go
+      // live unpaid and are settled through the agency's own payroll terms.
+      ...(piId
+        ? { payment_status: "paid", stripe_payment_intent_id: piId }
+        : { payment_status: "unpaid" }),
     };
     const bookingPayload: Record<string, unknown> = {
       ...baseBookingPayload,
@@ -1078,24 +1104,18 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
         "[Booking] insert after payment failed:",
         describeError(bookingError),
       );
+      const paymentContext = piId
+        ? `Payment succeeded but the booking could not be saved. Contact support with payment reference: ${piId}.`
+        : "The job could not be saved. Please try again or contact support.";
       if (isMissingColumnError(bookingError)) {
         alert(
-          "Payment succeeded but the booking could not be saved — a database " +
-            "migration is missing (0053_venue_country_code.sql). Apply the " +
-            "latest Supabase migrations, then contact support with payment " +
-            "reference: " +
-            piId +
-            "\n\nDetails: " +
+          paymentContext +
+            "\n\nA database migration is missing (0053_venue_country_code.sql). " +
+            "Apply the latest Supabase migrations first.\n\nDetails: " +
             errorMessage(bookingError),
         );
       } else {
-        alert(
-          "Payment succeeded but booking creation failed. Contact support " +
-            "with payment reference: " +
-            piId +
-            "\n\nDetails: " +
-            errorMessage(bookingError),
-        );
+        alert(paymentContext + "\n\nDetails: " + errorMessage(bookingError));
       }
       setPostingJob(false);
       return;
@@ -1253,8 +1273,9 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
     { num: 1, label: "Event Details" },
     { num: 2, label: "Staff Requirements" },
     { num: 3, label: "Select Staff" },
-    { num: 4, label: "Review" },
-    { num: 5, label: "Payment" },
+    { num: 4, label: isAgency ? "Review & Post" : "Review" },
+    // Agencies post without upfront payment, so their flow ends at review.
+    ...(isAgency ? [] : [{ num: 5, label: "Payment" }]),
   ];
   const currentStepLabel = stepLabels.find((s) => s.num === step)?.label ?? "";
 
@@ -1289,7 +1310,11 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
           Back to Bookings
         </Link>
         <h1 className="text-2xl font-bold text-white">Book Security</h1>
-        <p className="text-sm text-zinc-400">Fill in the details, select your team, and pay to post</p>
+        <p className="text-sm text-zinc-400">
+          {isAgency
+            ? "Fill in the details, pick from your roster or post to the wider job board"
+            : "Fill in the details, select your team, and pay to post"}
+        </p>
       </div>
 
       {/* Progress Steps */}
@@ -1331,10 +1356,21 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
             </svg>
           </div>
-          <h2 className="text-2xl font-bold text-white mb-2">Payment Successful &amp; Job Posted!</h2>
+          <h2 className="text-2xl font-bold text-white mb-2">
+            {isAgency ? "Job Posted!" : "Payment Successful & Job Posted!"}
+          </h2>
           <p className="text-zinc-400 mb-6">
-            Your payment of <span className="text-emerald-400 font-semibold">£{(totalPence / 100).toFixed(2)}</span> has been processed.
-            All security guards have been notified and can now claim shifts from the job board.
+            {isAgency ? (
+              <>
+                Your job is live on the board. Guards have been notified and can
+                claim shifts now — pay is settled through your own payroll terms.
+              </>
+            ) : (
+              <>
+                Your payment of <span className="text-emerald-400 font-semibold">£{(totalPence / 100).toFixed(2)}</span> has been processed.
+                All security guards have been notified and can now claim shifts from the job board.
+              </>
+            )}
           </p>
           <div className="flex justify-center gap-3">
             <button
@@ -2037,7 +2073,7 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                   ))}
                 </select>
                 <p className="text-xs text-blue-300 mt-2">
-                  Notification preview: Guards will be alerted with "{formData.attireRequirement}".
+                  Notification preview: Guards will be alerted with &quot;{formData.attireRequirement}&quot;.
                 </p>
               </div>
 
@@ -2426,7 +2462,9 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
 
               {/* Payment Breakdown */}
               <div className="bg-white/5 rounded-lg p-4 space-y-2">
-                <h3 className="text-sm text-zinc-500 font-medium mb-3">PAYMENT BREAKDOWN</h3>
+                <h3 className="text-sm text-zinc-500 font-medium mb-3">
+                  {isAgency ? "ESTIMATED COST" : "PAYMENT BREAKDOWN"}
+                </h3>
                 <div className="flex justify-between">
                   <span className="text-zinc-300">
                     {totalStaff} staff &times; {calculateHours()}hrs
@@ -2439,11 +2477,23 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                 </div>
                 <div className="border-t border-white/10 pt-2 mt-2">
                   <div className="flex justify-between">
-                    <span className="text-white font-bold">Total to pay</span>
+                    <span className="text-white font-bold">
+                      {isAgency ? "Estimated total" : "Total to pay"}
+                    </span>
                     <span className="text-emerald-400 font-bold text-2xl">£{(totalPence / 100).toFixed(2)}</span>
                   </div>
                 </div>
               </div>
+
+              {isAgency && (
+                <div className="flex items-start gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-4 py-3 text-xs text-emerald-200/90">
+                  <span className="text-sm leading-none">ℹ️</span>
+                  <p>
+                    No card payment needed — your job goes live on the board as soon as you post it.
+                    Guard pay is settled through your own payroll and invoicing terms.
+                  </p>
+                </div>
+              )}
 
               {paymentError && (
                 <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-4">
@@ -2456,13 +2506,13 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                   &larr; Back
                 </button>
                 <motion.button
-                  onClick={initiatePayment}
-                  disabled={creatingIntent}
+                  onClick={isAgency ? postWithoutPayment : initiatePayment}
+                  disabled={creatingIntent || postingJob}
                   className="bg-emerald-500 hover:bg-emerald-600 disabled:bg-emerald-500/50 text-white px-8 py-3 rounded-xl font-bold text-lg transition"
                   whileHover={{ scale: 1.02 }}
                   whileTap={{ scale: 0.98 }}
                 >
-                  {creatingIntent ? (
+                  {creatingIntent || postingJob ? (
                     <span className="flex items-center gap-2">
                       <svg className="animate-spin h-5 w-5" viewBox="0 0 24 24">
                         <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
@@ -2472,8 +2522,10 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                           d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
                         />
                       </svg>
-                      Preparing Payment...
+                      {isAgency ? "Posting Job..." : "Preparing Payment..."}
                     </span>
+                  ) : isAgency ? (
+                    <>Post Job to Board</>
                   ) : (
                     <>Confirm &amp; Pay £{(totalPence / 100).toFixed(2)}</>
                   )}

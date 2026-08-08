@@ -376,7 +376,7 @@ export default function SettingsPage() {
                   </p>
                 ) : (
                   <p className="text-xs text-amber-400">
-                    No map pin yet. Pick from the search above, or hit Save and we'll geocode your address for you.
+                    No map pin yet. Pick from the search above, or hit Save and we&apos;ll geocode your address for you.
                   </p>
                 )}
               </div>
@@ -419,7 +419,7 @@ export default function SettingsPage() {
                   <div className="text-sm font-medium text-white">Rural / hard-to-reach venue</div>
                   <p className="mt-1 text-xs text-zinc-500">
                     Multiplies our distance thresholds by 2.5×. Use this if your venue is in a village,
-                    rural area, or anywhere that "5 km from site" is too tight to be a useful warning.
+                    rural area, or anywhere that &quot;5 km from site&quot; is too tight to be a useful warning.
                   </p>
                 </div>
                 <span
@@ -441,7 +441,7 @@ export default function SettingsPage() {
                   <p className="mt-1 text-xs text-zinc-500">
                     Cover sourcing fires <span className="text-amber-300">earlier</span>: we start
                     contacting standby guards 20 minutes before scheduled start, and mark a no-show
-                    just 5 minutes after. Best for sites that can't afford any exposure window.
+                    just 5 minutes after. Best for sites that can&apos;t afford any exposure window.
                   </p>
                 </div>
                 <span

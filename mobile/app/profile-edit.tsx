@@ -15,6 +15,7 @@ import { colors, typography, spacing, radius } from "../theme";
 import { supabase } from "../lib/supabase";
 import { getProfileIdAndRole } from "../lib/auth";
 import { safeHaptic } from "../lib/haptics";
+import { isMissingColumnError } from "../lib/postgresErrors";
 import { GuestGate } from "../components/auth/GuestGate";
 import { IntroVideoSection } from "../components/profile/IntroVideoSection";
 import { ProfileAvatarPicker } from "../components/profile/ProfileAvatarPicker";
@@ -34,6 +35,8 @@ interface ProfileData {
   venue_type: string;
   capacity: string;
   address: string;
+  city: string;
+  postcode: string;
   
   // Agency fields
   agency_name: string;
@@ -98,6 +101,8 @@ function ProfileEditScreenContent() {
     venue_type: "",
     capacity: "",
     address: "",
+    city: "",
+    postcode: "",
     agency_name: "",
     contact_email: "",
     service_areas: "",
@@ -180,56 +185,44 @@ function ProfileEditScreenContent() {
           }
         }
       } else if (userRole === "venue" && supabase) {
-        const { data: profileData } = await supabase
-          .from("profiles")
-          .select("id")
+        // venues.user_id holds the auth user id, the same value signup writes.
+        const { data } = await supabase
+          .from("venues")
+          .select("*")
           .eq("user_id", pid)
-          .single();
+          .maybeSingle();
 
-        if (profileData && supabase) {
-          const { data } = await supabase
-            .from("venues")
-            .select("*")
-            .eq("owner_id", profileData.id)
-            .single();
-
-          if (data) {
-            setEntityId(data.id);
-            setProfile((prev) => ({
-              ...prev,
-              venue_name: data.name || "",
-              venue_type: data.venue_type || "",
-              capacity: data.capacity?.toString() || "",
-              address: data.address || "",
-              phone: data.contact_phone || "",
-              contact_email: data.contact_email || "",
-            }));
-          }
+        if (data) {
+          setEntityId(data.id);
+          setProfile((prev) => ({
+            ...prev,
+            venue_name: data.name || "",
+            venue_type: data.type || "",
+            capacity: data.capacity?.toString() || "",
+            address: data.address_line1 || "",
+            city: data.city || "",
+            postcode: data.postcode || "",
+            phone: data.phone || "",
+            contact_email: data.email || "",
+          }));
         }
       } else if (userRole === "agency" && supabase) {
-        const { data: profileData } = await supabase
-          .from("profiles")
-          .select("id")
+        const { data } = await supabase
+          .from("agencies")
+          .select("*")
           .eq("user_id", pid)
-          .single();
+          .maybeSingle();
 
-        if (profileData && supabase) {
-          const { data } = await supabase
-            .from("agencies")
-            .select("*")
-            .eq("owner_id", profileData.id)
-            .single();
-
-          if (data) {
-            setEntityId(data.id);
-            setProfile((prev) => ({
-              ...prev,
-              agency_name: data.name || "",
-              contact_email: data.contact_email || "",
-              phone: data.contact_phone || "",
-              service_areas: data.service_areas?.join(", ") || "",
-            }));
-          }
+        if (data) {
+          setEntityId(data.id);
+          setProfile((prev) => ({
+            ...prev,
+            agency_name: data.name || "",
+            contact_email: data.email || "",
+            phone: data.phone || "",
+            // Undefined until migration 0079 lands.
+            service_areas: data.service_areas?.join(", ") || "",
+          }));
         }
       }
     } catch (error) {
@@ -263,26 +256,37 @@ function ProfileEditScreenContent() {
           .from("venues")
           .update({
             name: profile.venue_name,
-            venue_type: profile.venue_type,
+            type: profile.venue_type,
             capacity: profile.capacity ? parseInt(profile.capacity) : null,
-            address: profile.address,
-            contact_phone: profile.phone,
-            contact_email: profile.contact_email,
+            address_line1: profile.address,
+            city: profile.city,
+            postcode: profile.postcode,
+            phone: profile.phone,
+            email: profile.contact_email,
           })
           .eq("id", entityId);
 
         if (error) throw error;
       } else if (role === "agency" && entityId && supabase) {
-        const { error } = await supabase
-          .from("agencies")
-          .update({
-            name: profile.agency_name,
-            contact_email: profile.contact_email,
-            contact_phone: profile.phone,
-            service_areas: profile.service_areas.split(",").map((s) => s.trim()).filter(Boolean),
-          })
-          .eq("id", entityId);
+        const base = {
+          name: profile.agency_name,
+          email: profile.contact_email,
+          phone: profile.phone,
+        };
+        const withAreas = {
+          ...base,
+          service_areas: profile.service_areas
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+        };
 
+        let { error } = await supabase.from("agencies").update(withAreas).eq("id", entityId);
+        if (error && isMissingColumnError(error)) {
+          // Migration 0079 not applied yet — save everything except the areas.
+          const retry = await supabase.from("agencies").update(base).eq("id", entityId);
+          error = retry.error;
+        }
         if (error) throw error;
       }
 
@@ -678,10 +682,33 @@ function ProfileEditScreenContent() {
                 style={[styles.input, styles.textArea]}
                 value={profile.address}
                 onChangeText={(text) => setProfile((prev) => ({ ...prev, address: text }))}
-                placeholder="123 High Street, London"
+                placeholder="123 High Street"
                 placeholderTextColor={colors.textMuted}
                 multiline
                 numberOfLines={2}
+              />
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.label}>City</Text>
+              <TextInput
+                style={styles.input}
+                value={profile.city}
+                onChangeText={(text) => setProfile((prev) => ({ ...prev, city: text }))}
+                placeholder="London"
+                placeholderTextColor={colors.textMuted}
+              />
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.label}>Postcode</Text>
+              <TextInput
+                style={styles.input}
+                value={profile.postcode}
+                onChangeText={(text) => setProfile((prev) => ({ ...prev, postcode: text }))}
+                placeholder="SW1A 1AA"
+                placeholderTextColor={colors.textMuted}
+                autoCapitalize="characters"
               />
             </View>
 

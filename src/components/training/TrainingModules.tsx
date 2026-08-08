@@ -456,9 +456,9 @@ export function TrainingModules() {
                   </div>
 
                   <div className="p-4 rounded-xl bg-gradient-to-br from-blue-500/10 to-purple-500/10 border border-blue-500/20 mb-6">
-                    <p className="text-sm text-white font-medium mb-1">🏅 On completion, you'll earn:</p>
+                    <p className="text-sm text-white font-medium mb-1">🏅 On completion, you&apos;ll earn:</p>
                     <p className="text-zinc-400 text-sm">
-                      The "{selectedCourse.badge_name}" badge {selectedCourse.badge} and {selectedCourse.points} points toward your next tier.
+                      The &quot;{selectedCourse.badge_name}&quot; badge {selectedCourse.badge} and {selectedCourse.points} points toward your next tier.
                     </p>
                   </div>
 

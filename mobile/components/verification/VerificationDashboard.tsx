@@ -110,7 +110,7 @@ export function VerificationDashboard({
       if (ownerType === "personnel") {
         const { data: pData } = await supabase
           .from("personnel")
-          .select("first_name, last_name, address_line1, address_line2, city, postcode, sia_license_number, sia_expiry_date, display_name, user_id, verification_status, latitude, longitude")
+          .select("first_name, last_name, address_line1, address_line2, city, postcode, sia_license_number, sia_expiry_date, display_name, user_id, latitude, longitude")
           .eq("id", ownerId)
           .single();
         setPersonnelData(pData);

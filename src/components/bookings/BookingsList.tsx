@@ -416,9 +416,9 @@ export function BookingsList({ ownerType }: BookingsListProps) {
             {pipelineValue.toLocaleString("en-GB", { maximumFractionDigits: 0 })} total pipeline
           </p>
         </div>
-        {/* Agencies staff jobs from their own roster via the scheduler — the
-            pay-to-post flow is venue-only. */}
-        <Link href={isAgency ? `${basePath}/scheduler` : `${basePath}/bookings/new`}>
+        {/* Both roles post to the public job board from here. Agencies skip
+            the Stripe step inside the flow — pay runs through their payroll. */}
+        <Link href={`${basePath}/bookings/new`}>
           <motion.button
             type="button"
             className="inline-flex items-center gap-2 rounded-xl bg-shield-500 px-5 py-2.5 text-sm font-semibold text-white shadow-glow-sm transition hover:bg-shield-400"
@@ -428,7 +428,7 @@ export function BookingsList({ ownerType }: BookingsListProps) {
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
             </svg>
-            {isAgency ? "Schedule shifts" : "Post new job"}
+            Post new job
           </motion.button>
         </Link>
       </div>
@@ -511,15 +511,13 @@ export function BookingsList({ ownerType }: BookingsListProps) {
               search
                 ? "Try a different search term or clear the filter."
                 : isAgency
-                  ? "Schedule your first shifts to put your roster to work."
+                  ? "Post a job to the board or schedule shifts for your own roster."
                   : "Post your first job to find security staff for your events."
             }
             action={
               !search ? (
-                <EmptyStateCTA
-                  href={isAgency ? `${basePath}/scheduler` : `${basePath}/bookings/new`}
-                >
-                  {isAgency ? "Open scheduler" : "Post a job"}
+                <EmptyStateCTA href={`${basePath}/bookings/new`}>
+                  Post a job
                 </EmptyStateCTA>
               ) : undefined
             }

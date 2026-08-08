@@ -8,10 +8,17 @@ function isLocalhostUrl(url: string): boolean {
   return /localhost|127\.0\.0\.1/i.test(url);
 }
 
+/** Port from a configured URL, falling back to the Next.js default (3000). */
+function configuredPort(url: string): string {
+  const match = url.match(/:(\d+)(?:\/|$)/);
+  return match?.[1] ?? "3000";
+}
+
 /**
  * Resolve API base URL for Expo Go/dev devices.
  * - Uses EXPO_PUBLIC_API_URL when it is a non-localhost URL.
- * - If EXPO_PUBLIC_API_URL is localhost, rewrites it to the LAN host from Expo metadata.
+ * - If EXPO_PUBLIC_API_URL is localhost, rewrites it to the LAN host from Expo
+ *   metadata, PRESERVING the configured port (the dev server isn't always on 3000).
  */
 export function getApiBaseUrl(): string {
   const configured = (process.env.EXPO_PUBLIC_API_URL || "").trim();
@@ -19,6 +26,8 @@ export function getApiBaseUrl(): string {
   if (configured && !isLocalhostUrl(configured)) {
     return trimTrailingSlash(configured);
   }
+
+  const port = configuredPort(configured);
 
   const hostUri =
     (Constants.expoConfig as any)?.hostUri ||
@@ -29,7 +38,7 @@ export function getApiBaseUrl(): string {
   if (hostUri) {
     const host = String(hostUri).split(":")[0];
     if (host) {
-      return `http://${host}:3000`;
+      return `http://${host}:${port}`;
     }
   }
 
@@ -48,10 +57,17 @@ function uniqueNonEmpty(values: string[]): string[] {
 
 export function getApiBaseUrlCandidates(): string[] {
   const primary = getApiBaseUrl();
+  const port = configuredPort((process.env.EXPO_PUBLIC_API_URL || "").trim());
   return uniqueNonEmpty([
     primary,
+    `http://localhost:${port}`,
+    `http://127.0.0.1:${port}`,
+    // Historical dev ports for this project — cheap insurance when the web
+    // server was started on a different port than the one in .env.
     "http://localhost:3000",
     "http://127.0.0.1:3000",
+    "http://localhost:3002",
+    "http://127.0.0.1:3002",
   ]);
 }
 

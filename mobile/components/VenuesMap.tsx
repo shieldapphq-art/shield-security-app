@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from "react";
-import { StyleSheet, View, Text, Animated as RNAnimated, Easing, Platform } from "react-native";
-import MapView, { Marker, PROVIDER_DEFAULT } from "react-native-maps";
+import { StyleSheet, View, Text, Animated as RNAnimated, Easing } from "react-native";
+import Mapbox, { MAP_STYLE } from "../lib/mapbox";
 
 interface VenuesMapProps {
   center: { lat: number; lng: number };
@@ -116,40 +116,34 @@ const markerStyles = StyleSheet.create({
 });
 
 export function VenuesMap({ center, showGuards = true }: VenuesMapProps) {
-  const mapRef = React.useRef<MapView>(null);
-
   return (
     <View style={styles.container}>
-      <MapView
-        ref={mapRef}
+      <Mapbox.MapView
         style={styles.map}
-        provider={PROVIDER_DEFAULT}
-        initialRegion={{
-          latitude: center.lat,
-          longitude: center.lng,
-          latitudeDelta: 0.06,
-          longitudeDelta: 0.06,
-        }}
-        mapType="standard"
-        showsUserLocation
-        showsMyLocationButton={false}
-        showsCompass={false}
-        userInterfaceStyle="dark"
+        styleURL={MAP_STYLE}
+        scaleBarEnabled={false}
+        compassEnabled={false}
         rotateEnabled={false}
         pitchEnabled={false}
       >
+        <Mapbox.Camera
+          defaultSettings={{
+            centerCoordinate: [center.lng, center.lat],
+            zoomLevel: 11.5,
+          }}
+        />
         {showGuards &&
           GUARD_POSITIONS.map((g, i) => (
-            <Marker
+            <Mapbox.MarkerView
               key={`guard-${i}`}
-              coordinate={{ latitude: g.lat, longitude: g.lng }}
+              coordinate={[g.lng, g.lat]}
               anchor={{ x: 0.5, y: 0.5 }}
-              tracksViewChanges={Platform.OS === "ios"}
+              allowOverlap
             >
               <GuardMarker index={i} />
-            </Marker>
+            </Mapbox.MarkerView>
           ))}
-      </MapView>
+      </Mapbox.MapView>
     </View>
   );
 }

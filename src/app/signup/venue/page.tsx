@@ -451,7 +451,7 @@ export default function VenueSignUp() {
                   </p>
                 ) : (
                   <p className="mt-3 text-xs text-zinc-500">
-                    Tip: pick from the search above for the most accurate map pin. If you type everything by hand we'll try to geocode it when you submit.
+                    Tip: pick from the search above for the most accurate map pin. If you type everything by hand we&apos;ll try to geocode it when you submit.
                   </p>
                 )}
               </div>
