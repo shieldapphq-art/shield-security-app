@@ -47,15 +47,15 @@ export async function getOrCreateConversation(otherUserId: string): Promise<{ id
   const { data: existing } = await supabase
     .from("conversations")
     .select("id")
-    .eq("user_id_1", u1)
-    .eq("user_id_2", u2)
+    .eq("participant1_id", u1)
+    .eq("participant2_id", u2)
     .maybeSingle();
 
   if (existing?.id) return { id: existing.id };
 
   const { data: inserted, error } = await supabase
     .from("conversations")
-    .insert({ user_id_1: u1, user_id_2: u2 })
+    .insert({ participant1_id: u1, participant2_id: u2 })
     .select("id")
     .single();
 

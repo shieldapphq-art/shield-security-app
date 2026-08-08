@@ -36,11 +36,11 @@ export async function GET(request: NextRequest) {
       // Get user name for code generation
       const { data: profile } = await supabase
         .from("profiles")
-        .select("full_name")
+        .select("display_name")
         .eq("user_id", user.id)
         .single();
 
-      const userName = profile?.full_name || user.email?.split("@")[0] || "USER";
+      const userName = profile?.display_name || user.email?.split("@")[0] || "USER";
       
       // Generate referral code
       const { data: codeResult } = await supabase

@@ -53,16 +53,39 @@ export async function GET(request: NextRequest) {
     }
 
     // Get recent transactions
-    const { data: transactions } = await supabase
+    const { data: transactionRows } = await supabase
       .from("transactions")
-      .select(`
-        *,
-        payer:profiles!transactions_payer_id_fkey(id, display_name),
-        payee:profiles!transactions_payee_id_fkey(id, display_name)
-      `)
+      .select("*")
       .or(`payer_id.eq.${user.id},payee_id.eq.${user.id}`)
       .order("created_at", { ascending: false })
       .limit(20);
+
+    // payer_id/payee_id reference auth.users, so PostgREST cannot embed
+    // profiles directly — resolve the display names in a second pass.
+    const counterpartyIds = [
+      ...new Set(
+        (transactionRows ?? [])
+          .flatMap((t) => [t.payer_id, t.payee_id])
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ];
+
+    const namesById = new Map<string, { id: string; display_name: string | null }>();
+    if (counterpartyIds.length > 0) {
+      const { data: parties } = await supabase
+        .from("profiles")
+        .select("user_id, display_name")
+        .in("user_id", counterpartyIds);
+      for (const p of parties ?? []) {
+        namesById.set(p.user_id, { id: p.user_id, display_name: p.display_name });
+      }
+    }
+
+    const transactions = (transactionRows ?? []).map((t) => ({
+      ...t,
+      payer: t.payer_id ? (namesById.get(t.payer_id) ?? null) : null,
+      payee: t.payee_id ? (namesById.get(t.payee_id) ?? null) : null,
+    }));
 
     // Get pending payouts
     const { data: pendingPayouts } = await supabase

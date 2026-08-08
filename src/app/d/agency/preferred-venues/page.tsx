@@ -43,18 +43,18 @@ export default function PreferredVenuesPage() {
         .from("bookings")
         .select(`
           venue_id,
-          end,
+          event_date,
           venues (
             id,
             name,
-            address,
+            address_line1,
+            city,
             type
           )
         `)
-        .eq("provider_type", "agency")
-        .eq("provider_id", agency.id)
+        .eq("agency_id", agency.id)
         .eq("status", "completed")
-        .order("end", { ascending: false });
+        .order("event_date", { ascending: false });
 
       if (!bookings) return;
 
@@ -68,18 +68,18 @@ export default function PreferredVenuesPage() {
         if (venueMap.has(venue.id)) {
           const existing = venueMap.get(venue.id)!;
           existing.total_bookings++;
-          if (new Date(booking.end) > new Date(existing.last_booking)) {
-            existing.last_booking = booking.end;
+          if (new Date(booking.event_date) > new Date(existing.last_booking)) {
+            existing.last_booking = booking.event_date;
           }
         } else {
           venueMap.set(venue.id, {
             id: venue.id,
             name: venue.name,
-            address: venue.address,
+            address: [venue.address_line1, venue.city].filter(Boolean).join(", "),
             type: venue.type || "venue",
             total_bookings: 1,
             avg_rating: 4.5, // Placeholder
-            last_booking: booking.end,
+            last_booking: booking.event_date,
           });
         }
       }

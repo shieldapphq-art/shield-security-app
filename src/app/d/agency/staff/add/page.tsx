@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
-import type { Personnel, AgencyStaffRole } from "@/types/database";
+import type { Personnel, AgencyInvitationRole } from "@/types/database";
 
 export default function AddStaffPage() {
   const router = useRouter();
@@ -12,7 +12,7 @@ export default function AddStaffPage() {
   const [searchResults, setSearchResults] = useState<Personnel[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [selectedPersonnel, setSelectedPersonnel] = useState<Personnel | null>(null);
-  const [role, setRole] = useState<AgencyStaffRole>("contractor");
+  const [role, setRole] = useState<AgencyInvitationRole>("contractor");
   const [hourlyRate, setHourlyRate] = useState("");
   const [notes, setNotes] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -58,12 +58,11 @@ export default function AddStaffPage() {
       // Get profiles for these users
       const { data: profilesData } = await supabase
         .from("profiles")
-        .select("id, display_name, email")
-        .in("id", userIds);
+        .select("user_id, display_name, email")
+        .in("user_id", userIds);
 
-      // Create a map of user_id to profile
       const profilesMap = new Map(
-        profilesData?.map((p) => [p.id, p]) || []
+        profilesData?.map((p) => [p.user_id, p]) || []
       );
 
       // Merge personnel with profiles and filter by search query
@@ -219,16 +218,16 @@ export default function AddStaffPage() {
                     <div className="min-w-0 flex-1">
                       <p className="font-medium text-white">{person.display_name}</p>
                       <p className="mt-0.5 text-sm text-zinc-400">
-                        {person.city || person.region || "Location not set"}
-                        {person.rate_per_hour && (
+                        {person.city || person.postcode || "Location not set"}
+                        {person.hourly_rate != null && (
                           <span className="ml-2 text-shield-400">
-                            £{(person.rate_per_hour / 100).toFixed(2)}/hr
+                            £{person.hourly_rate.toFixed(2)}/hr
                           </span>
                         )}
                       </p>
-                      {person.certs && person.certs.length > 0 && (
+                      {person.skills && person.skills.length > 0 && (
                         <div className="mt-2 flex flex-wrap gap-1">
-                          {person.certs.slice(0, 4).map((cert) => (
+                          {person.skills.slice(0, 4).map((cert) => (
                             <span
                               key={cert}
                               className="inline-block rounded-md bg-white/5 px-2 py-0.5 text-xs text-zinc-400"
@@ -285,11 +284,11 @@ export default function AddStaffPage() {
                     {selectedPersonnel.display_name}
                   </h3>
                   <p className="text-sm text-zinc-400">
-                    {selectedPersonnel.city || selectedPersonnel.region || "Location not set"}
+                    {selectedPersonnel.city || selectedPersonnel.postcode || "Location not set"}
                   </p>
-                  {selectedPersonnel.certs && selectedPersonnel.certs.length > 0 && (
+                  {selectedPersonnel.skills && selectedPersonnel.skills.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1">
-                      {selectedPersonnel.certs.map((cert) => (
+                      {selectedPersonnel.skills.map((cert) => (
                         <span
                           key={cert}
                           className="inline-block rounded-md bg-white/5 px-2 py-0.5 text-xs text-zinc-400"

@@ -155,7 +155,7 @@ export async function buildUserContext(
           .from("bookings")
           .select("*", { count: "exact", head: true })
           .eq("venue_id", venue.id)
-          .gte("shift_date", new Date().toISOString().split("T")[0])
+          .gte("event_date", new Date().toISOString().split("T")[0])
           .in("status", ["pending", "confirmed"]);
 
         context.totalBookings = bookingsCount || 0;

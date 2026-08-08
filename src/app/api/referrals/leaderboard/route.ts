@@ -26,7 +26,7 @@ export async function GET(request: NextRequest) {
     if (userIds.length > 0) {
       const { data } = await supabase
         .from("profiles")
-        .select("user_id, full_name")
+        .select("user_id, display_name")
         .in("user_id", userIds);
       profiles = data || [];
     }
@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
       const profile = profiles.find((p) => p.user_id === entry.user_id);
       return {
         ...entry,
-        display_name: profile?.full_name || `User ${entry.referral_code}`,
+        display_name: profile?.display_name || `User ${entry.referral_code}`,
       };
     });
 

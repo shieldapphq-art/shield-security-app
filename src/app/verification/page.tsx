@@ -82,9 +82,6 @@ export default async function VerificationPage() {
           display_name: user.email?.split("@")[0] || "Security Personnel",
           bio: null,
           city: null,
-          region: null,
-          country: "GB",
-          status: "looking",
         })
         .select("id")
         .single();
@@ -97,9 +94,6 @@ export default async function VerificationPage() {
             display_name: user.email?.split("@")[0] || "Security Personnel",
             bio: null,
             city: null,
-            region: null,
-            country: "GB",
-            status: "looking",
           })
           .select("id")
           .single();
@@ -127,18 +121,13 @@ export default async function VerificationPage() {
       .maybeSingle();
 
     if (!agency) {
-      const slug = `agency-${user.id.substring(0, 8)}-${Date.now()}`;
       const { data: newAgency, error: createError } = await supabase
         .from("agencies")
         .insert({
           user_id: user.id,
           name: user.email?.split("@")[0] || "Security Agency",
-          slug: slug,
           description: null,
           city: null,
-          region: null,
-          country: "GB",
-          status: "looking",
         })
         .select("id")
         .single();

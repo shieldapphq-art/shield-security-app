@@ -106,8 +106,8 @@ describe("recordShiftPaymentAndCompleteBooking — agency self-managed bookings"
         },
       ],
       shift_payments: [],
-      personnel: [{ id: "p1", agency_id: "a1" }],
-      agencies: [{ id: "a1", commission_rate: 0.15 }],
+      agency_staff: [{ personnel_id: "p1", agency_id: "a1", commission_rate: 15, is_active: true }],
+      agencies: [{ id: "a1", default_commission_rate: 15 }],
     };
 
     await recordShiftPaymentAndCompleteBooking(makeClient(tables), "s1");
@@ -124,7 +124,7 @@ describe("recordShiftPaymentAndCompleteBooking — agency self-managed bookings"
         { id: "b1", venue_id: null, agency_id: "a1", self_managed: true, status: "in_progress" },
       ],
       shift_payments: [],
-      personnel: [],
+      agency_staff: [],
       agencies: [],
     };
 
@@ -149,8 +149,8 @@ describe("recordShiftPaymentAndCompleteBooking — venue bookings", () => {
       },
     ],
     shift_payments: [],
-    personnel: [{ id: "p1", agency_id: "a1" }],
-    agencies: [{ id: "a1", commission_rate: 0.2 }],
+    agency_staff: [{ personnel_id: "p1", agency_id: "a1", commission_rate: 20, is_active: true }],
+    agencies: [{ id: "a1", default_commission_rate: 15 }],
   });
 
   it("creates the escrow payment and completes the booking", async () => {
@@ -165,6 +165,26 @@ describe("recordShiftPaymentAndCompleteBooking — venue bookings", () => {
     expect(params.agencyId).toBe("a1");
     expect(params.agencyCommissionRate).toBe(0.2);
     expect(tables.bookings[0].status).toBe("completed");
+  });
+
+  it("falls back to the agency default rate when the staff row has no override", async () => {
+    const tables = venueTables([workedShift()]);
+    tables.agency_staff[0].commission_rate = null;
+
+    await recordShiftPaymentAndCompleteBooking(makeClient(tables), "s1");
+
+    expect(createShiftPayment.mock.calls[0][1].agencyCommissionRate).toBe(0.15);
+  });
+
+  it("pays with no agency commission when the guard is not agency staff", async () => {
+    const tables = venueTables([workedShift()]);
+    tables.agency_staff = [];
+
+    await recordShiftPaymentAndCompleteBooking(makeClient(tables), "s1");
+
+    const params = createShiftPayment.mock.calls[0][1];
+    expect(params.agencyId).toBeNull();
+    expect(params.agencyCommissionRate).toBeUndefined();
   });
 
   it("is idempotent — a second call does not duplicate the payment", async () => {
@@ -194,7 +214,7 @@ describe("recordShiftPaymentAndCompleteBooking — booking completion rules", ()
       shifts: [workedShift(), workedShift({ id: "s2", status: "checked_in", actual_end: null })],
       bookings: [{ id: "b1", venue_id: null, agency_id: "a1", self_managed: true, status: "in_progress" }],
       shift_payments: [],
-      personnel: [],
+      agency_staff: [],
       agencies: [],
     };
 
@@ -211,7 +231,7 @@ describe("recordShiftPaymentAndCompleteBooking — booking completion rules", ()
       ],
       bookings: [{ id: "b1", venue_id: null, agency_id: "a1", self_managed: true, status: "confirmed" }],
       shift_payments: [],
-      personnel: [],
+      agency_staff: [],
       agencies: [],
     };
 
@@ -228,7 +248,7 @@ describe("recordShiftPaymentAndCompleteBooking — booking completion rules", ()
       ],
       bookings: [{ id: "b1", venue_id: null, agency_id: "a1", self_managed: true, status: "confirmed" }],
       shift_payments: [],
-      personnel: [],
+      agency_staff: [],
       agencies: [],
     };
 
@@ -242,7 +262,7 @@ describe("recordShiftPaymentAndCompleteBooking — booking completion rules", ()
       shifts: [workedShift()],
       bookings: [{ id: "b1", venue_id: null, agency_id: "a1", self_managed: true, status: "cancelled" }],
       shift_payments: [],
-      personnel: [],
+      agency_staff: [],
       agencies: [],
     };
 

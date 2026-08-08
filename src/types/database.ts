@@ -75,6 +75,8 @@ export interface Personnel {
   skills?: string[]; // schema column: personnel.skills (e.g. ["Door Security", ...])
   shield_score?: number; // schema column: personnel.shield_score (0-100)
   total_shifts?: number; // schema column: personnel.total_shifts
+  hourly_rate?: number | null; // schema column: personnel.hourly_rate (major units)
+  postcode?: string | null; // schema column: personnel.postcode
   // Intro video (Mux). Only 'approved' videos are shown to venues/agencies.
   intro_video_status?: "none" | "processing" | "pending" | "approved" | "rejected";
   intro_video_playback_id?: string | null;
@@ -256,21 +258,31 @@ export interface VerificationRequirement {
 }
 
 // ——— Agency CRM: Staff Management
-export type AgencyStaffRole = "employee" | "contractor" | "manager";
-export type AgencyStaffStatus = "pending" | "active" | "inactive" | "suspended";
+/** Role is captured on the invitation, not on the resulting agency_staff row. */
+export type AgencyInvitationRole = "employee" | "contractor" | "manager";
+
+export interface AgencyInvitation {
+  id: string;
+  agency_id: string;
+  personnel_id: string;
+  role: AgencyInvitationRole;
+  hourly_rate: number | null;
+  message: string | null;
+  status: "pending" | "accepted" | "declined" | "expired";
+  responded_at: string | null;
+  decline_reason: string | null;
+  created_at: string;
+  expires_at: string | null;
+}
 
 export interface AgencyStaff {
   id: string;
   agency_id: string;
   personnel_id: string;
-  role: AgencyStaffRole;
-  status: AgencyStaffStatus;
-  hourly_rate: number | null; // Agency-specific rate override
-  notes: string | null;
-  is_active?: boolean; // schema column: agency_staff.is_active
+  /** Whole percentage (15.00 = 15%) overriding agencies.default_commission_rate. */
+  commission_rate: number | null;
+  is_active: boolean;
   joined_at: string;
-  created_at: string;
-  updated_at: string;
 }
 
 // Extended type with personnel details for display

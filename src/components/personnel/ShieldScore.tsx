@@ -110,7 +110,7 @@ export function ShieldScore() {
 
       const { data: reviewRows } = await supabase
         .from("reviews")
-        .select("id, reviewer_id, overall_rating, professionalism_rating, punctuality_rating, communication_rating, comment, created_at")
+        .select("id, reviewer_id, overall_rating, professionalism_rating, punctuality_rating, communication_rating, content, created_at")
         .eq("reviewee_id", personnel.id)
         .order("created_at", { ascending: false })
         .limit(20);
@@ -126,7 +126,7 @@ export function ShieldScore() {
         id: r.id,
         venueName: venueNames[r.reviewer_id] || "Venue",
         rating: r.overall_rating ?? 0,
-        comment: r.comment || "",
+        comment: r.content || "",
         date: r.created_at?.slice(0, 10) || "",
         categories: {
           professionalism: r.professionalism_rating ?? 0,
@@ -340,7 +340,7 @@ export function ShieldScore() {
                   <DisplayStars value={review.rating} />
                 </div>
               </div>
-              <p className="text-sm text-zinc-300 mb-3">"{review.comment}"</p>
+              <p className="text-sm text-zinc-300 mb-3">&quot;{review.comment}&quot;</p>
               <div className="grid grid-cols-4 gap-2">
                 {Object.entries(review.categories).map(([key, value]) => (
                   <div key={key} className="text-center">

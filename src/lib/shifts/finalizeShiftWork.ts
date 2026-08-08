@@ -93,20 +93,27 @@ async function recordEscrowPayment(
 
   let agencyId: string | null = null;
   let agencyCommissionRate: number | undefined;
-  const { data: personnel } = await supabase
-    .from("personnel")
-    .select("agency_id")
-    .eq("id", payeeId)
+  const { data: staff } = await supabase
+    .from("agency_staff")
+    .select("agency_id, commission_rate")
+    .eq("personnel_id", payeeId)
+    .eq("is_active", true)
     .maybeSingle();
 
-  if (personnel?.agency_id) {
-    agencyId = personnel.agency_id;
-    const { data: agency } = await supabase
-      .from("agencies")
-      .select("commission_rate")
-      .eq("id", personnel.agency_id)
-      .maybeSingle();
-    agencyCommissionRate = agency?.commission_rate ?? 0.15;
+  if (staff?.agency_id) {
+    agencyId = staff.agency_id;
+    let percent = staff.commission_rate;
+    if (percent == null) {
+      const { data: agency } = await supabase
+        .from("agencies")
+        .select("default_commission_rate")
+        .eq("id", staff.agency_id)
+        .maybeSingle();
+      percent = agency?.default_commission_rate ?? null;
+    }
+    // Both columns store whole percentages (15.00); the payment helper wants a
+    // fraction, so a missed conversion here overcharges by 100x.
+    agencyCommissionRate = percent == null ? 0.15 : percent / 100;
   }
 
   await createShiftPayment(supabase as any, {

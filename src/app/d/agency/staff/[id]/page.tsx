@@ -4,11 +4,18 @@ import { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
-import { StaffStatusBadge, StaffRoleBadge } from "@/components/agency";
-import type { AgencyStaffWithPersonnel, AgencyStaffRole, AgencyStaffStatus, BookingAssignment, Booking } from "@/types/database";
+import { StaffStatusBadge } from "@/components/agency";
+import type { AgencyStaffWithPersonnel } from "@/types/database";
+
+interface ShiftHistoryItem {
+  id: string;
+  status: string;
+  scheduled_start: string | null;
+  venueName: string;
+}
 
 interface StaffDetailData extends AgencyStaffWithPersonnel {
-  assignments?: Array<BookingAssignment & { booking: Booking & { venue?: { name: string } } }>;
+  shifts?: ShiftHistoryItem[];
 }
 
 export default function StaffDetailPage() {
@@ -18,10 +25,8 @@ export default function StaffDetailPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
   const [editForm, setEditForm] = useState({
-    role: "contractor" as AgencyStaffRole,
-    status: "active" as AgencyStaffStatus,
-    hourlyRate: "",
-    notes: "",
+    isActive: true,
+    commissionRate: "",
   });
   const [isSaving, setIsSaving] = useState(false);
 
@@ -50,31 +55,31 @@ export default function StaffDetailPage() {
         return;
       }
 
-      // Get assignment history
-      const { data: assignments } = await supabase
-        .from("booking_assignments")
-        .select(`
-          *,
-          booking:bookings(
-            *,
-            venue:venues(name)
-          )
-        `)
-        .eq("agency_staff_id", staffId)
-        .order("created_at", { ascending: false })
+      // Shift history lives on `shifts`, keyed by the guard rather than the
+      // agency_staff row, so scope it to this agency to exclude their own work.
+      const { data: shiftRows } = await supabase
+        .from("shifts")
+        .select("id, status, scheduled_start, booking:bookings(venues(name))")
+        .eq("personnel_id", staffData.personnel_id)
+        .eq("agency_id", staffData.agency_id)
+        .order("scheduled_start", { ascending: false })
         .limit(10);
 
       const fullData: StaffDetailData = {
         ...staffData,
-        assignments: assignments || [],
+        shifts: (shiftRows ?? []).map((s: any) => ({
+          id: s.id,
+          status: s.status,
+          scheduled_start: s.scheduled_start,
+          venueName: s.booking?.venues?.name ?? "Unknown Venue",
+        })),
       };
 
       setStaff(fullData);
       setEditForm({
-        role: staffData.role,
-        status: staffData.status,
-        hourlyRate: staffData.hourly_rate ? (staffData.hourly_rate / 100).toFixed(2) : "",
-        notes: staffData.notes || "",
+        isActive: staffData.is_active,
+        commissionRate:
+          staffData.commission_rate != null ? String(staffData.commission_rate) : "",
       });
     } catch (error) {
       console.error("Error loading staff:", error);
@@ -93,10 +98,10 @@ export default function StaffDetailPage() {
       const { error } = await supabase
         .from("agency_staff")
         .update({
-          role: editForm.role,
-          status: editForm.status,
-          hourly_rate: editForm.hourlyRate ? Math.round(parseFloat(editForm.hourlyRate) * 100) : null,
-          notes: editForm.notes || null,
+          is_active: editForm.isActive,
+          commission_rate: editForm.commissionRate
+            ? parseFloat(editForm.commissionRate)
+            : null,
         })
         .eq("id", staff.id);
 
@@ -174,30 +179,30 @@ export default function StaffDetailPage() {
                 <h1 className="font-display text-2xl font-semibold text-white">
                   {personnel.display_name}
                 </h1>
-                <StaffStatusBadge status={staff.status} />
+                <StaffStatusBadge active={staff.is_active} />
               </div>
               <p className="mt-1 text-zinc-400">
-                <StaffRoleBadge role={staff.role} />
-                {staff.hourly_rate && (
+                {personnel.hourly_rate != null && <span>£{personnel.hourly_rate.toFixed(2)}/hr</span>}
+                {staff.commission_rate != null && (
                   <span className="ml-3 text-shield-400">
-                    £{(staff.hourly_rate / 100).toFixed(2)}/hr
+                    {staff.commission_rate}% commission
                   </span>
                 )}
               </p>
-              {personnel.city || personnel.region ? (
+              {personnel.city || personnel.postcode ? (
                 <p className="mt-2 flex items-center gap-1.5 text-sm text-zinc-500">
                   <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
                   </svg>
-                  {[personnel.city, personnel.region].filter(Boolean).join(", ")}
+                  {[personnel.city, personnel.postcode].filter(Boolean).join(", ")}
                 </p>
               ) : null}
 
               {/* Certifications */}
-              {personnel.certs && personnel.certs.length > 0 && (
+              {personnel.skills && personnel.skills.length > 0 && (
                 <div className="mt-4 flex flex-wrap gap-2">
-                  {personnel.certs.map((cert) => (
+                  {personnel.skills.map((cert) => (
                     <span
                       key={cert}
                       className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-400"
@@ -242,60 +247,38 @@ export default function StaffDetailPage() {
             <h2 className="mb-4 font-display text-lg font-medium text-white">Edit Details</h2>
             
             <div className="space-y-4">
-              {/* Role */}
-              <div>
-                <label className="mb-2 block text-sm font-medium text-zinc-300">Role</label>
-                <select
-                  value={editForm.role}
-                  onChange={(e) => setEditForm({ ...editForm, role: e.target.value as AgencyStaffRole })}
-                  className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-white outline-none transition focus:border-shield-500/50"
-                >
-                  <option value="contractor">Contractor</option>
-                  <option value="employee">Employee</option>
-                  <option value="manager">Manager</option>
-                </select>
-              </div>
-
               {/* Status */}
               <div>
                 <label className="mb-2 block text-sm font-medium text-zinc-300">Status</label>
                 <select
-                  value={editForm.status}
-                  onChange={(e) => setEditForm({ ...editForm, status: e.target.value as AgencyStaffStatus })}
+                  value={editForm.isActive ? "active" : "inactive"}
+                  onChange={(e) => setEditForm({ ...editForm, isActive: e.target.value === "active" })}
                   className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-white outline-none transition focus:border-shield-500/50"
                 >
                   <option value="active">Active</option>
                   <option value="inactive">Inactive</option>
-                  <option value="suspended">Suspended</option>
                 </select>
               </div>
 
-              {/* Hourly Rate */}
+              {/* Commission Rate */}
               <div>
-                <label className="mb-2 block text-sm font-medium text-zinc-300">Hourly Rate</label>
+                <label className="mb-2 block text-sm font-medium text-zinc-300">Commission Rate</label>
                 <div className="relative max-w-xs">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400">£</span>
                   <input
                     type="number"
                     step="0.01"
                     min="0"
-                    value={editForm.hourlyRate}
-                    onChange={(e) => setEditForm({ ...editForm, hourlyRate: e.target.value })}
-                    className="w-full rounded-lg border border-white/10 bg-white/5 py-2 pl-8 pr-12 text-white outline-none transition focus:border-shield-500/50"
+                    max="100"
+                    value={editForm.commissionRate}
+                    onChange={(e) => setEditForm({ ...editForm, commissionRate: e.target.value })}
+                    placeholder="Agency default"
+                    className="w-full rounded-lg border border-white/10 bg-white/5 py-2 pl-3 pr-10 text-white placeholder-zinc-500 outline-none transition focus:border-shield-500/50"
                   />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500">/hr</span>
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500">%</span>
                 </div>
-              </div>
-
-              {/* Notes */}
-              <div>
-                <label className="mb-2 block text-sm font-medium text-zinc-300">Internal Notes</label>
-                <textarea
-                  value={editForm.notes}
-                  onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
-                  rows={3}
-                  className="w-full resize-none rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-white outline-none transition focus:border-shield-500/50"
-                />
+                <p className="mt-2 text-xs text-zinc-500">
+                  Leave blank to use your agency&apos;s default rate.
+                </p>
               </div>
 
               {/* Actions */}
@@ -318,26 +301,18 @@ export default function StaffDetailPage() {
           </div>
         )}
 
-        {/* Internal Notes (if any) */}
-        {staff.notes && !isEditing && (
-          <div className="glass rounded-2xl p-6">
-            <h2 className="mb-2 text-sm font-medium text-zinc-400">Internal Notes</h2>
-            <p className="text-sm text-white">{staff.notes}</p>
-          </div>
-        )}
-
-        {/* Assignment History */}
+        {/* Shift History */}
         <div className="glass rounded-2xl p-6">
           <h2 className="mb-4 font-display text-lg font-medium text-white">Shift History</h2>
           
-          {staff.assignments && staff.assignments.length > 0 ? (
+          {staff.shifts && staff.shifts.length > 0 ? (
             <div className="divide-y divide-white/[0.06]">
-              {staff.assignments.map((assignment) => (
-                <div key={assignment.id} className="flex items-center gap-4 py-3">
+              {staff.shifts.map((shift) => (
+                <div key={shift.id} className="flex items-center gap-4 py-3">
                   <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${
-                    assignment.status === "completed" ? "bg-emerald-500/20 text-emerald-400" :
-                    assignment.status === "confirmed" ? "bg-blue-500/20 text-blue-400" :
-                    assignment.status === "no_show" ? "bg-red-500/20 text-red-400" :
+                    shift.status === "completed" ? "bg-emerald-500/20 text-emerald-400" :
+                    shift.status === "confirmed" ? "bg-blue-500/20 text-blue-400" :
+                    shift.status === "no_show" ? "bg-red-500/20 text-red-400" :
                     "bg-zinc-500/20 text-zinc-400"
                   }`}>
                     <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -345,25 +320,25 @@ export default function StaffDetailPage() {
                     </svg>
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-white">
-                      {assignment.booking?.venue?.name || "Unknown Venue"}
-                    </p>
+                    <p className="text-sm font-medium text-white">{shift.venueName}</p>
                     <p className="text-xs text-zinc-400">
-                      {new Date(assignment.booking.start).toLocaleDateString("en-GB", {
-                        day: "numeric",
-                        month: "short",
-                        year: "numeric",
-                      })}
+                      {shift.scheduled_start
+                        ? new Date(shift.scheduled_start).toLocaleDateString("en-GB", {
+                            day: "numeric",
+                            month: "short",
+                            year: "numeric",
+                          })
+                        : "Date not set"}
                     </p>
                   </div>
                   <span className={`rounded-full px-2 py-0.5 text-xs ${
-                    assignment.status === "completed" ? "bg-emerald-500/20 text-emerald-400" :
-                    assignment.status === "confirmed" ? "bg-blue-500/20 text-blue-400" :
-                    assignment.status === "declined" ? "bg-red-500/20 text-red-400" :
-                    assignment.status === "no_show" ? "bg-amber-500/20 text-amber-400" :
+                    shift.status === "completed" ? "bg-emerald-500/20 text-emerald-400" :
+                    shift.status === "confirmed" ? "bg-blue-500/20 text-blue-400" :
+                    shift.status === "declined" ? "bg-red-500/20 text-red-400" :
+                    shift.status === "no_show" ? "bg-amber-500/20 text-amber-400" :
                     "bg-zinc-500/20 text-zinc-400"
                   }`}>
-                    {assignment.status.charAt(0).toUpperCase() + assignment.status.slice(1)}
+                    {shift.status.charAt(0).toUpperCase() + shift.status.slice(1)}
                   </span>
                 </div>
               ))}

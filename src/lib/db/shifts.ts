@@ -456,13 +456,13 @@ async function notifyShiftStatusChange(
   if (shift.personnel_id) {
     const { data: personnel } = await supabase
       .from('personnel')
-      .select('user_id, users(full_name)')
+      .select('user_id, display_name')
       .eq('id', shift.personnel_id)
       .single();
     
     if (personnel) {
       personnelUserId = personnel.user_id;
-      personnelName = (personnel as any).users?.full_name || 'Unknown';
+      personnelName = personnel.display_name || 'Unknown';
     }
   }
 

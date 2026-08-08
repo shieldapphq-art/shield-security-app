@@ -77,15 +77,14 @@ export default async function PersonnelDashboard() {
 
       const { data: earningsData } = await supabase
         .from("shifts")
-        .select("actual_hours, hourly_rate")
+        .select("hours_worked, hourly_rate, total_pay")
         .eq("personnel_id", personnel.id)
         .eq("status", "completed")
         .gte("scheduled_start", startOfMonth.toISOString());
 
       recentEarnings = (earningsData || []).reduce((sum, s) => {
-        const hours = s.actual_hours || 0;
-        const rate = s.hourly_rate || 0;
-        return sum + hours * rate;
+        if (s.total_pay != null) return sum + s.total_pay;
+        return sum + (s.hours_worked || 0) * (s.hourly_rate || 0);
       }, 0);
     }
   }

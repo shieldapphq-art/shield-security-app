@@ -12,8 +12,8 @@ interface Message {
 
 interface Conversation {
   id: string;
-  user_id_1: string;
-  user_id_2: string;
+  participant1_id: string;
+  participant2_id: string;
   last_message_at: string | null;
   created_at: string;
 }
@@ -161,7 +161,7 @@ export function useConversations() {
     const { data: convs, error } = await supabase
       .from("conversations")
       .select("*")
-      .or(`user_id_1.eq.${user.id},user_id_2.eq.${user.id}`)
+      .or(`participant1_id.eq.${user.id},participant2_id.eq.${user.id}`)
       .order("last_message_at", { ascending: false, nullsFirst: false });
 
     if (error || !convs) {
@@ -173,7 +173,7 @@ export function useConversations() {
     // Enrich with other user info and last message
     const enriched = await Promise.all(
       convs.map(async (conv) => {
-        const otherUserId = conv.user_id_1 === user.id ? conv.user_id_2 : conv.user_id_1;
+        const otherUserId = conv.participant1_id === user.id ? conv.participant2_id : conv.participant1_id;
         
         // Get other user's display info
         const { data: profile } = await supabase
@@ -318,8 +318,8 @@ export function useStartConversation() {
     const { data: existing } = await supabase
       .from("conversations")
       .select("id")
-      .eq("user_id_1", u1)
-      .eq("user_id_2", u2)
+      .eq("participant1_id", u1)
+      .eq("participant2_id", u2)
       .maybeSingle();
 
     if (existing?.id) {
@@ -330,7 +330,7 @@ export function useStartConversation() {
     // Create new conversation
     const { data: inserted, error } = await supabase
       .from("conversations")
-      .insert({ user_id_1: u1, user_id_2: u2 })
+      .insert({ participant1_id: u1, participant2_id: u2 })
       .select("id")
       .single();
 

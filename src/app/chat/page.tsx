@@ -12,8 +12,8 @@ export default async function ChatListPage() {
 
   const { data: convos } = await supabase
     .from("conversations")
-    .select("id, user_id_1, user_id_2, created_at")
-    .or(`user_id_1.eq.${me},user_id_2.eq.${me}`)
+    .select("id, participant1_id, participant2_id, created_at")
+    .or(`participant1_id.eq.${me},participant2_id.eq.${me}`)
     .order("created_at", { ascending: false });
 
   // Load last message per conversation
@@ -21,7 +21,7 @@ export default async function ChatListPage() {
 
   if (convos?.length) {
     for (const c of convos) {
-      const other = c.user_id_1 === me ? c.user_id_2 : c.user_id_1;
+      const other = c.participant1_id === me ? c.participant2_id : c.participant1_id;
       const { data: last } = await supabase
         .from("messages")
         .select("content, created_at")

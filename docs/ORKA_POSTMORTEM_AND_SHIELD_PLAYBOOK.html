@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Orka Post-Mortem &amp; Shield Playbook</title>
+<style>
+  :root { --ink:#12181f; --muted:#5b6672; --line:#e3e8ee; --teal:#0d9488; --bg:#fff; }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; padding:56px 28px 96px; background:var(--bg); color:var(--ink);
+    font:16px/1.65 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  main { max-width:1000px; margin:0 auto; }
+  h1 { font-size:2.1rem; line-height:1.2; letter-spacing:-.02em; margin:0 0 .6rem; }
+  h2 {
+    font-size:1.4rem; margin:2.6rem 0 .9rem; padding-bottom:.4rem;
+    border-bottom:2px solid var(--teal); letter-spacing:-.01em;
+  }
+  h3 { font-size:1.1rem; margin:1.8rem 0 .5rem; color:var(--muted);
+       text-transform:uppercase; letter-spacing:.06em; font-size:.85rem; }
+  p { margin:.7rem 0; }
+  hr { border:0; border-top:1px solid var(--line); margin:2.4rem 0; }
+  a { color:var(--teal); }
+  code {
+    background:#f4f6f8; border:1px solid var(--line); border-radius:4px;
+    padding:.1em .35em; font:.88em ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  blockquote {
+    margin:1.4rem 0; padding:1rem 1.25rem; background:#f6fbfa;
+    border-left:4px solid var(--teal); border-radius:0 6px 6px 0;
+  }
+  blockquote p { margin:.4rem 0; }
+  blockquote p:first-child { margin-top:0; }
+  blockquote p:last-child { margin-bottom:0; }
+  table {
+    width:100%; border-collapse:collapse; margin:1.2rem 0; font-size:.9rem;
+    page-break-inside:auto;
+  }
+  th, td { border:1px solid var(--line); padding:.6rem .7rem; text-align:left; vertical-align:top; }
+  th { background:#f7f9fb; font-weight:600; font-size:.82rem;
+       text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+  tbody tr:nth-child(even) { background:#fcfdfe; }
+  ul { margin:.7rem 0; padding-left:1.3rem; }
+  li { margin:.3rem 0; }
+  tr, blockquote, h2, h3 { page-break-inside:avoid; }
+  h2, h3 { page-break-after:avoid; }
+  @media print {
+    body { padding:0; font-size:11pt; }
+    h2 { margin-top:1.4rem; }
+    @page { margin:16mm; }
+  }
+</style>
+</head>
+<body>
+<main>
+<h1>Orka Post-Mortem &amp; Shield Playbook</h1>
+<p><strong>Compiled:</strong> 6 August 2026 <strong>Subject:</strong> Orka Technology Group Ltd — the only well-funded company to attempt this exact market in the UK <strong>Status:</strong> Orka figures are sourced and verifiable. Shield figures are a model, not a forecast. Not a valuation, and not investment advice.</p>
+<p>How the Shield valuation was built and what its assumptions actually rest on, set against the verified record of Orka. Orka figures come from the founder's own interviews and Companies House filings.</p>
+<hr />
+<h2>The finding that matters most</h2>
+<blockquote><p>Orka reached roughly <strong>£8m turnover but only about £1m ARR</strong>, and carried <strong>37 staff</strong> against it. The company did not die because the market was too small or the product was wrong — it died because <strong>its cost base was sized to the turnover figure while its actual business was the ARR figure.</strong> Every recommendation below follows from that single gap.</p></blockquote>
+<hr />
+<h2>1. Orka at peak — the two numbers</h2>
+<table>
+<thead><tr><th>Measure</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>Turnover (mostly pass-through guard wages)</td><td>~£8m</td></tr>
+<tr><td>ARR (the software business)</td><td>~£1m</td></tr>
+</tbody>
+</table>
+<p>Peak trading position, 2021/22. Source: former CEO Tom Pickersgill, BusinessCloud interview following administration. The gap is pass-through wage cost at thin margin, <strong>not profit</strong>.</p>
+<h3>Three numbers that explain the outcome</h3>
+<p><strong>Recurring revenue per head — ~£27k at Orka</strong> £1m ARR across 37 staff, against a UK fully-loaded cost of roughly £65k per employee. The arithmetic could not close.</p>
+<p><strong>Capital actually at risk — ~£7–10m equity</strong> Not the £29m widely reported. The founder confirms the bulk of that was a Sonovate debt facility, which is secured and behaves very differently.</p>
+<p><strong>What survived — the vetting product</strong> Orka Check was bought out of administration and became Deploi. The marketplace and the payments product did not come back.</p>
+<hr />
+<h2>2. How the Shield valuation was built</h2>
+<p>Two models. The UK model stacks four revenue layers on the same shift — own-agency services, per-guard subscription, marketplace take rate, and payments — and applies a different multiple to each, because markets price services revenue at 0.5–1× and recurring platform revenue at 8–20×.</p>
+<p>The international model is bottom-up: for each region, licensed guards × serviceable share × penetration × revenue per guard, where revenue per guard is the subscription plus take rate on the share of shifts that actually transact. Nothing is derived top-down from headline industry size, because industry size is not the binding constraint — <strong>platform-transacted shifts are.</strong></p>
+<h3>What each input rests on</h3>
+<table>
+<thead><tr><th>Input</th><th>Value used</th><th>Where it came from</th><th>Confidence</th></tr></thead>
+<tbody>
+<tr><td>Licensed guards per region</td><td>UK 250k · Core EU 800k · North America 1.2m · IE/BNL/Nordics 250k · ANZ/Gulf/SEA 600k</td><td>SIA licence register, CoESS European industry figures, US BLS occupational counts</td><td><strong>Sourced</strong></td></tr>
+<tr><td>Annual wage GMV per guard</td><td>£18k–£30k depending on region</td><td>Local hourly rates × roughly 1,400 billable hours a year</td><td>Reasonable</td></tr>
+<tr><td>Take rate on filled shifts</td><td>10–12%</td><td>Staffing-marketplace norms; Orka operated in this band</td><td>Reasonable</td></tr>
+<tr><td>Payment rail margin</td><td>1% of transacted GMV</td><td>Embedded-payments comparables (Toast, ServiceTitan)</td><td>Reasonable</td></tr>
+<tr><td>ARR multiple</td><td>10–12×</td><td>Vertical SaaS with payments, dependent on growth rate at the time</td><td>Reasonable</td></tr>
+<tr><td>Serviceable share of guards</td><td>45% (the SME long tail)</td><td>My judgement that nationals build in-house. No published figure supports it</td><td><em>Judgement</em></td></tr>
+<tr><td>Platform penetration</td><td>2% / 8% / 20% of serviceable guards</td><td>Scenario dial I chose. Orka's real penetration never approached the low end</td><td><em>Judgement</em></td></tr>
+<tr><td>Subscription price</td><td>£180 per guard per year (£15/month)</td><td>Inferred from adjacent workforce tools. Nobody has paid this yet</td><td><strong>Untested</strong></td></tr>
+<tr><td>Share of shifts transacted on platform</td><td>3% / 10% / 25%</td><td>The single most sensitive input in the whole model, and the least evidenced</td><td><strong>Untested</strong></td></tr>
+</tbody>
+</table>
+<h3>The honest limitation of my own model</h3>
+<blockquote><p>Both models price <strong>the destination</strong> and say nothing about <strong>the journey</strong>. There is no time axis, no cost base, no working capital and no funding assumption in them — so they can be entirely right about a £50m ceiling and still tell you nothing about whether you survive to reach it.</p>
+<p>Orka is the proof: its ceiling was never the problem. It ran out of cash on the way. Treat the ceiling model as a reason to start, and the playbook below as the thing that decides the outcome.</p></blockquote>
+<hr />
+<h2>3. The verified Orka record</h2>
+<table>
+<thead><tr><th>When</th><th>What happened</th></tr></thead>
+<tbody>
+<tr><td>Sep 2016</td><td>Incorporated as Broadstone Engage Ltd by Tom Pickersgill, James Doyle and Nick Groves</td></tr>
+<tr><td>May 2020</td><td>Renamed Orka Technology Group Ltd</td></tr>
+<tr><td>Mar 2021</td><td>Sonovate receivables debt facility secured (registered charge, never satisfied)</td></tr>
+<tr><td>2021</td><td>~£7m equity raised, alongside the debt facility later reported publicly as "£29m"</td></tr>
+<tr><td>2022</td><td>£3m Series A from Praetura Ventures; moved into ABC Building, Quay Street, Manchester</td></tr>
+<tr><td>2021/22 peak</td><td>~£8m turnover, approaching £1m ARR, 37 staff, 6,000 workers a month across 2,000+ sites</td></tr>
+<tr><td>Jul 2022</td><td>CTO Andrew Tutt appointed — departs within a year</td></tr>
+<tr><td>Nov 2023</td><td>Co-founder Nick Groves resigns as director</td></tr>
+<tr><td>Feb 2024</td><td>Investor talks collapse after a slow January; board decides on administration</td></tr>
+<tr><td>15 Mar 2024</td><td>Administrators appointed (Dow Schofield Watts); 24 staff affected</td></tr>
+<tr><td>Apr 2024</td><td>Pickersgill buys Orka Check back out of administration, rebrands it Deploi</td></tr>
+<tr><td>20 Jun 2026</td><td>Orka Technology Group Ltd and Orka Works Ltd formally dissolved</td></tr>
+</tbody>
+</table>
+<p><strong>Sources:</strong> Companies House filings for Orka Technology Group Ltd (10396842) and Orka Works Ltd (11790747); The Gazette insolvency notice CR-2024-000355; BusinessCloud reporting and interviews, 2024.</p>
+<hr />
+<h2>4. What Orka got right</h2>
+<p>Worth taking seriously — most of these are advantages Shield has not yet earned.</p>
+<table>
+<thead><tr><th>What they got right</th><th>Evidence</th><th>What it means for Shield</th></tr></thead>
+<tbody>
+<tr><td>Picked a real problem</td><td>6,000 workers a month sourcing shifts across 2,000+ sites</td><td>Demand for this category is proven. You are not testing whether guards will use an app — that question is settled</td></tr>
+<tr><td>Built the compliance layer</td><td>Orka Check handled BS7858 vetting; it was the only unit with a buyer at the end</td><td>Hard evidence that compliance is the durable asset in this industry, not the marketplace. Yours already exists</td></tr>
+<tr><td>Read the worker need correctly</td><td>Orka Pay let workers draw 50% of earned wages early</td><td>Earned wage access is genuinely wanted by hourly guards. Keep it on the roadmap — just not as product number three</td></tr>
+<tr><td>Earned enterprise credibility</td><td>Over half the UK's top 30 security firms; ex-Adecco UK CEO Peter Searle among investors</td><td>Credibility is achievable in this market. It is also insufficient — see the failure table</td></tr>
+<tr><td>Failed with integrity</td><td>All 23 remaining staff paid, all but one re-employed; founder apologised to every investor</td><td>Reputation survived the insolvency, which is why he could raise again for Deploi. Conduct is an asset</td></tr>
+<tr><td>Applied the lesson immediately</td><td>Deploi relaunched as a single-product vetting business</td><td>The corrected strategy is the one worth copying, and it is narrower than what you are currently building</td></tr>
+</tbody>
+</table>
+<hr />
+<h2>5. What went wrong</h2>
+<table>
+<thead><tr><th>Failure</th><th>Evidence</th><th>Root cause</th></tr></thead>
+<tbody>
+<tr><td><strong>Three products, one team</strong></td><td>"We should have stuck with one product. Orka Works, Orka Pay and Orka Check could have been three separate companies"</td><td>Attention split three ways meant none became indispensable</td></tr>
+<tr><td><strong>Turnover masked the real business</strong></td><td>£8m turnover against ~£1m ARR — the rest was pass-through guard wages</td><td>Looked like an £8m company internally and externally; the software business was a tenth of that</td></tr>
+<tr><td>Headcount ran ahead of revenue</td><td>14 staff (2019) → 28 → 30 → 37 (2022), while ARR crawled towards £1m</td><td>~£27k of recurring revenue per employee against a UK cost of roughly £65k+ per head</td></tr>
+<tr><td>Fixed costs committed at the peak</td><td>Prestige Quay Street office taken in 2022, immediately before the funding market turned</td><td>Costs that cannot be unwound in a downturn convert a slowdown into an insolvency</td></tr>
+<tr><td>Receivables debt to fund wages</td><td>Sonovate charge outstanding from March 2021 to the end</td><td>Guards are paid weekly, clients settle in 30–60 days. The facility bridging that gap is secured and does not shrink when volume does</td></tr>
+<tr><td><strong>Growth depended on partnerships</strong></td><td>"We were reliant on partnerships that didn't happen"</td><td>Logos were won but volume was not. Enterprise pilots consumed the runway without replacing it</td></tr>
+<tr><td>Priced above what ARR could later justify</td><td>~£10m equity in against a business worth £10–15m at £1m ARR</td><td>The next round had to be a down round, in the frozen market of 2023. Talks collapsed</td></tr>
+<tr><td>Key people left before the end</td><td>CTO gone within a year; co-founder resigned as director four months before administration</td><td>Senior departures are the earliest reliable distress signal, ahead of any financial statement</td></tr>
+</tbody>
+</table>
+<h3>Headcount by financial year end</h3>
+<table>
+<thead><tr><th>Year</th><th>Employees</th></tr></thead>
+<tbody>
+<tr><td>2019</td><td>14</td></tr>
+<tr><td>2020</td><td>28</td></tr>
+<tr><td>2021</td><td>30</td></tr>
+<tr><td>2022</td><td>37</td></tr>
+</tbody>
+</table>
+<p>Source: Orka Technology Group Ltd accounts filed at Companies House. ARR reached roughly £1m across this entire period, so the gap between the two lines is the failure in one picture.</p>
+<hr />
+<h2>6. Shield against Orka, on the variables that decided it</h2>
+<table>
+<thead><tr><th>Variable</th><th>Orka at peak</th><th>Shield today</th><th></th></tr></thead>
+<tbody>
+<tr><td>Recurring revenue</td><td>~£1m ARR at peak</td><td>£0 — nothing validated yet</td><td>Weaker</td></tr>
+<tr><td>Turnover</td><td>~£8m (mostly pass-through wages)</td><td>£0</td><td></td></tr>
+<tr><td>Headcount</td><td>37 at peak, 24 at the end</td><td>1</td><td>Stronger</td></tr>
+<tr><td>Annual cost base</td><td>~£2.5m fully loaded</td><td>Effectively hosting costs</td><td>Stronger</td></tr>
+<tr><td>Equity raised</td><td>~£7–10m</td><td>£0 — no dilution, no investor clock</td><td>Stronger</td></tr>
+<tr><td>Secured debt</td><td>Sonovate facility, outstanding at collapse</td><td>None</td><td>Stronger</td></tr>
+<tr><td>Distribution</td><td>6,000 workers/month, 2,000+ sites</td><td>None</td><td>Weaker</td></tr>
+<tr><td>Products running at once</td><td>3</td><td>Marketplace, live ops, compliance, payments, AI</td><td>Weaker</td></tr>
+<tr><td>Compliance depth</td><td>BS7858 vetting (the surviving asset)</td><td>BS7858 portal built (migration 0071)</td><td>Stronger</td></tr>
+<tr><td>Live operations depth</td><td>None — it was a labour-supply app</td><td>GPS, geofencing, live map, SOS, mission control</td><td>Stronger</td></tr>
+</tbody>
+</table>
+<p><strong>The pattern:</strong> you are stronger on everything <em>structural</em> (no burn, no debt, no dilution, deeper operational product) and weaker on everything <em>proven</em> (revenue, users, focus). Structural advantages buy time; they do not buy traction. The playbook converts one into the other.</p>
+<hr />
+<h2>7. The playbook — eight rules drawn from their failure</h2>
+<table>
+<thead><tr><th>Rule</th><th>Why, from the Orka record</th><th>Tripwire</th></tr></thead>
+<tbody>
+<tr><td><strong>Name the one product an agency would refuse to give up</strong></td><td>Orka's own post-mortem puts product sprawl first. You currently ship more surface area than they did, with 1/37th of the people</td><td>If you cannot say it in one sentence without using "and", you are repeating their mistake</td></tr>
+<tr><td><strong>Lead with live operations, not the marketplace</strong></td><td>GPS, geofence and attendance evidence get opened every shift and are the thing Orka never had. Daily use is what retention is made of</td><td>A week where no agency opens the live map is a week with no product-market fit</td></tr>
+<tr><td><strong>Report ARR and turnover as separate lines, permanently</strong></td><td>Running your own agency will produce £750k–1.2m of billings at 20–30% margin. That is the exact illusion Orka lived inside at £8m</td><td>Any time you quote a single revenue number, you have merged them</td></tr>
+<tr><td><strong>Keep recurring revenue per head above £100k before hiring</strong></td><td>Orka peaked near £27k per head. £1m ARR across 37 people is administration; across 1–3 people it is a strong business</td><td>A hire that pushes you below the line has to be funded by revenue, not optimism</td></tr>
+<tr><td><strong>Do not finance guard wages off your own balance sheet</strong></td><td>The Sonovate charge is what turned Orka's slowdown into an insolvency. Secured facilities do not shrink when volume does</td><td>Any conversation involving invoice finance, payroll advance or factoring before the platform can service it alone</td></tr>
+<tr><td><strong>Delete any plan containing "once X partners with us"</strong></td><td>Their exact stated cause of death. Half the UK's top 30 signed up and volume still never arrived</td><td>A roadmap item whose start date depends on somebody else's decision</td></tr>
+<tr><td><strong>One city to genuine density before a second</strong></td><td>Cover and instant fill only work with local supply. Orka spread nationally and was thin everywhere</td><td>Onboarding an agency outside your launch city before the launch city is self-sustaining</td></tr>
+<tr><td><strong>Stay unfunded until ARR justifies the price you would want</strong></td><td>Orka's £10m in against a £10–15m business made the next round a down round in a closed market</td><td>Raising to extend a runway rather than to accelerate something already working</td></tr>
+</tbody>
+</table>
+<hr />
+<h2>8. Milestones that would beat them</h2>
+<p>Deliberately unambitious at the start. Each one is a fact you either have or do not, rather than a projection.</p>
+<table>
+<thead><tr><th>Milestone</th><th>Why it is the right measure</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td>One agency paying, unprompted, for 3 consecutive weeks</td><td>First evidence of a business at all</td><td>Not yet</td></tr>
+<tr><td>100 shifts a week completed through the platform</td><td>Volume, as distinct from signups. Orka's failure mode was logos without volume</td><td>Not yet</td></tr>
+<tr><td>£2k MRR</td><td>Covers infrastructure and tooling — the platform becomes self-funding</td><td>Not yet</td></tr>
+<tr><td>£250k ARR with 1–2 people</td><td>Roughly £125k+ recurring per head, versus Orka's £27k</td><td>Not yet</td></tr>
+<tr><td>£1m ARR with 3 people or fewer</td><td>Matches Orka's peak recurring revenue on a twelfth of the cost base</td><td>Not yet</td></tr>
+</tbody>
+</table>
+<h3>The target that reframes everything</h3>
+<blockquote><p><strong>£1m ARR with three people or fewer</strong> matches the peak recurring revenue of a company that raised £7–10m and hired 37 — on roughly a twelfth of the cost base. Same revenue line, opposite outcome. That is the whole opportunity Orka left behind, and it is reachable without raising a penny.</p></blockquote>
+<hr />
+<p><em>Compiled 6 August 2026. Orka figures are sourced and verifiable; Shield figures are a model whose weakest assumptions are labelled in section 2. Not a valuation, and not investment advice.</em></p>
+</main>
+</body>
+</html>

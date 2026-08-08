@@ -50,7 +50,7 @@ export async function POST(request: NextRequest) {
       .eq("agency_id", agency.id)
       .eq("personnel_id", personnel_id)
       .eq("status", "pending")
-      .single();
+      .maybeSingle();
 
     if (existingInvite) {
       return NextResponse.json(
@@ -65,8 +65,8 @@ export async function POST(request: NextRequest) {
       .select("id")
       .eq("agency_id", agency.id)
       .eq("personnel_id", personnel_id)
-      .in("status", ["active", "pending"])
-      .single();
+      .eq("is_active", true)
+      .maybeSingle();
 
     if (existingStaff) {
       return NextResponse.json(

@@ -15,16 +15,13 @@ async function getComplianceData(supabase: any, userId: string) {
     .from("agency_staff")
     .select(`
       id,
-      display_name,
-      sia_badge_number,
-      sia_expiry,
-      status,
+      is_active,
       personnel:personnel_id (
         id,
         display_name,
         sia_license_number,
         sia_expiry_date,
-        certs
+        skills
       )
     `)
     .eq("agency_id", agency.id);
@@ -32,9 +29,9 @@ async function getComplianceData(supabase: any, userId: string) {
   // Transform staff data
   const staffList = (staff || []).map((s: any) => ({
     id: s.id,
-    name: s.display_name || s.personnel?.display_name || "Unknown",
-    siaNumber: s.sia_badge_number || s.personnel?.sia_license_number,
-    siaExpiry: s.sia_expiry || s.personnel?.sia_expiry_date,
+    name: s.personnel?.display_name || "Unknown",
+    siaNumber: s.personnel?.sia_license_number,
+    siaExpiry: s.personnel?.sia_expiry_date,
     documents: [],
   }));
 

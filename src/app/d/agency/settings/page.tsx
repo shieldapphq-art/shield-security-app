@@ -15,9 +15,9 @@ export default function AgencySettingsPage() {
   const [formData, setFormData] = useState({
     name: "",
     description: "",
-    rate_per_hour: "",
+    default_commission_rate: "",
     city: "",
-    region: "",
+    postcode: "",
   });
   const [success, setSuccess] = useState(false);
 
@@ -44,9 +44,12 @@ export default function AgencySettingsPage() {
         setFormData({
           name: agencyData.name || "",
           description: agencyData.description || "",
-          rate_per_hour: agencyData.rate_per_hour ? (agencyData.rate_per_hour / 100).toFixed(2) : "",
+          default_commission_rate:
+            agencyData.default_commission_rate != null
+              ? String(agencyData.default_commission_rate)
+              : "",
           city: agencyData.city || "",
-          region: agencyData.region || "",
+          postcode: agencyData.postcode || "",
         });
       }
     } catch (error) {
@@ -71,9 +74,11 @@ export default function AgencySettingsPage() {
         .update({
           name: formData.name,
           description: formData.description || null,
-          rate_per_hour: formData.rate_per_hour ? Math.round(parseFloat(formData.rate_per_hour) * 100) : null,
+          default_commission_rate: formData.default_commission_rate
+            ? parseFloat(formData.default_commission_rate)
+            : null,
           city: formData.city || null,
-          region: formData.region || null,
+          postcode: formData.postcode || null,
         })
         .eq("id", agency.id);
 
@@ -197,24 +202,24 @@ export default function AgencySettingsPage() {
             
             <div>
               <label htmlFor="rate" className="mb-2 block text-sm font-medium text-zinc-300">
-                Default Hourly Rate
+                Default Commission Rate
               </label>
               <div className="relative max-w-xs">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400">£</span>
                 <input
                   id="rate"
                   type="number"
                   step="0.01"
                   min="0"
-                  value={formData.rate_per_hour}
-                  onChange={(e) => setFormData({ ...formData, rate_per_hour: e.target.value })}
-                  placeholder="0.00"
-                  className="w-full rounded-lg border border-white/10 bg-white/5 py-2.5 pl-8 pr-12 text-white placeholder-zinc-500 outline-none transition focus:border-shield-500/50"
+                  max="100"
+                  value={formData.default_commission_rate}
+                  onChange={(e) => setFormData({ ...formData, default_commission_rate: e.target.value })}
+                  placeholder="15.00"
+                  className="w-full rounded-lg border border-white/10 bg-white/5 py-2.5 pl-4 pr-10 text-white placeholder-zinc-500 outline-none transition focus:border-shield-500/50"
                 />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500">/hr</span>
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500">%</span>
               </div>
               <p className="mt-2 text-xs text-zinc-500">
-                This is your default rate. You can set different rates per staff member.
+                Taken from each shift your staff work. You can override this per staff member.
               </p>
             </div>
           </div>
@@ -238,15 +243,15 @@ export default function AgencySettingsPage() {
                 />
               </div>
               <div>
-                <label htmlFor="region" className="mb-2 block text-sm font-medium text-zinc-300">
-                  Region
+                <label htmlFor="postcode" className="mb-2 block text-sm font-medium text-zinc-300">
+                  Postcode
                 </label>
                 <input
-                  id="region"
+                  id="postcode"
                   type="text"
-                  value={formData.region}
-                  onChange={(e) => setFormData({ ...formData, region: e.target.value })}
-                  placeholder="e.g. Greater London"
+                  value={formData.postcode}
+                  onChange={(e) => setFormData({ ...formData, postcode: e.target.value })}
+                  placeholder="e.g. SW1A 1AA"
                   className="w-full rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-white placeholder-zinc-500 outline-none transition focus:border-shield-500/50"
                 />
               </div>

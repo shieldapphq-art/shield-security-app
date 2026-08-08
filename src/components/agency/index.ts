@@ -1,7 +1,7 @@
 // Agency CRM Components
 export { AgencySidebar, AgencyMobileNav } from "./AgencySidebar";
 export { MetricsCard, QuickActionCard, ActivityItem } from "./MetricsCard";
-export { StaffCard, StaffStatusBadge, StaffRoleBadge, StaffListItem } from "./StaffCard";
+export { StaffCard, StaffStatusBadge, StaffListItem } from "./StaffCard";
 export { BookingCard, BookingStatusBadge, BookingListItem } from "./BookingCard";
 export { AssignmentPanel } from "./AssignmentPanel";
 export { BulkMessageModal } from "./BulkMessageModal";

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import { CallButton } from "@/components/calling";
 import { PersonnelAvatar } from "@/components/ui/PersonnelAvatar";
-import type { AgencyStaffWithPersonnel, AgencyStaffStatus, AgencyStaffRole } from "@/types/database";
+import type { AgencyStaffWithPersonnel } from "@/types/database";
 
 interface StaffCardProps {
   staff: AgencyStaffWithPersonnel;
@@ -35,19 +35,17 @@ export function StaffCard({ staff, onMessage, onRemove, showCallButton = true }:
             >
               {personnel.display_name}
             </Link>
-            <StaffStatusBadge status={staff.status} />
+            <StaffStatusBadge active={staff.is_active} />
           </div>
           <p className="mt-0.5 text-sm text-zinc-400">
-            <StaffRoleBadge role={staff.role} />
-            {staff.hourly_rate && (
-              <span className="ml-2 text-shield-400">
-                £{(staff.hourly_rate / 100).toFixed(2)}/hr
-              </span>
+            {personnel.hourly_rate != null && <span>£{personnel.hourly_rate.toFixed(2)}/hr</span>}
+            {staff.commission_rate != null && (
+              <span className="ml-2 text-shield-400">{staff.commission_rate}% commission</span>
             )}
           </p>
-          {personnel.certs && personnel.certs.length > 0 && (
+          {personnel.skills && personnel.skills.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1">
-              {personnel.certs.slice(0, 3).map((cert) => (
+              {personnel.skills.slice(0, 3).map((cert) => (
                 <span
                   key={cert}
                   className="inline-block rounded-md bg-white/5 px-2 py-0.5 text-xs text-zinc-400"
@@ -55,9 +53,9 @@ export function StaffCard({ staff, onMessage, onRemove, showCallButton = true }:
                   {cert}
                 </span>
               ))}
-              {personnel.certs.length > 3 && (
+              {personnel.skills.length > 3 && (
                 <span className="inline-block rounded-md bg-white/5 px-2 py-0.5 text-xs text-zinc-500">
-                  +{personnel.certs.length - 3}
+                  +{personnel.skills.length - 3}
                 </span>
               )}
             </div>
@@ -100,36 +98,16 @@ export function StaffCard({ staff, onMessage, onRemove, showCallButton = true }:
   );
 }
 
-export function StaffStatusBadge({ status }: { status: AgencyStaffStatus }) {
-  const styles: Record<AgencyStaffStatus, string> = {
-    pending: "bg-amber-500/20 text-amber-400",
-    active: "bg-emerald-500/20 text-emerald-400",
-    inactive: "bg-zinc-500/20 text-zinc-400",
-    suspended: "bg-red-500/20 text-red-400",
-  };
-
-  const labels: Record<AgencyStaffStatus, string> = {
-    pending: "Pending",
-    active: "Active",
-    inactive: "Inactive",
-    suspended: "Suspended",
-  };
-
+export function StaffStatusBadge({ active }: { active: boolean }) {
   return (
-    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${styles[status]}`}>
-      {labels[status]}
+    <span
+      className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+        active ? "bg-emerald-500/20 text-emerald-400" : "bg-zinc-500/20 text-zinc-400"
+      }`}
+    >
+      {active ? "Active" : "Inactive"}
     </span>
   );
-}
-
-export function StaffRoleBadge({ role }: { role: AgencyStaffRole }) {
-  const labels: Record<AgencyStaffRole, string> = {
-    employee: "Employee",
-    contractor: "Contractor",
-    manager: "Manager",
-  };
-
-  return <span className="text-zinc-500">{labels[role]}</span>;
 }
 
 // Compact version for lists
@@ -154,7 +132,7 @@ export function StaffListItem({ staff, selected, onSelect }: {
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-white">{personnel.display_name}</p>
         <p className="truncate text-xs text-zinc-400">
-          {personnel.certs?.slice(0, 2).join(", ")}
+          {personnel.skills?.slice(0, 2).join(", ")}
         </p>
       </div>
       {selected && (

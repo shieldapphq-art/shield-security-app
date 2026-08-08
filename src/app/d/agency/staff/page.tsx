@@ -5,17 +5,15 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { StaffCard, StaffStatusBadge } from "@/components/agency";
 import { enrichPersonnelWithAvatars } from "@/lib/db/avatarUrls";
-import type { AgencyStaffWithPersonnel, AgencyStaffStatus, AgencyStaffRole } from "@/types/database";
+import type { AgencyStaffWithPersonnel } from "@/types/database";
 
-type FilterStatus = AgencyStaffStatus | "all";
-type FilterRole = AgencyStaffRole | "all";
+type FilterStatus = "all" | "active" | "inactive";
 
 export default function StaffRosterPage() {
   const [staff, setStaff] = useState<AgencyStaffWithPersonnel[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<FilterStatus>("all");
-  const [roleFilter, setRoleFilter] = useState<FilterRole>("all");
 
   useEffect(() => {
     loadStaff();
@@ -29,29 +27,22 @@ export default function StaffRosterPage() {
       // Get current user's agency
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) {
-        console.log("No user found");
         setIsLoading(false);
         return;
       }
 
-      console.log("Fetching agency for user:", user.id);
-      const { data: agency, error: agencyError } = await supabase
+      const { data: agency } = await supabase
         .from("agencies")
         .select("id")
         .eq("user_id", user.id)
         .single();
 
-      console.log("Agency result:", { agency, agencyError });
-
       if (!agency) {
-        console.log("No agency found");
         setIsLoading(false);
         return;
       }
 
-      // Get staff with personnel details
-      console.log("Fetching staff for agency:", agency.id);
-      const { data: staffData, error: staffError } = await supabase
+      const { data: staffData } = await supabase
         .from("agency_staff")
         .select(`
           *,
@@ -59,8 +50,6 @@ export default function StaffRosterPage() {
         `)
         .eq("agency_id", agency.id)
         .order("joined_at", { ascending: false });
-
-      console.log("Staff result:", { staffData, staffError, count: staffData?.length });
 
       const rows = staffData || [];
       const personnel = rows
@@ -105,12 +94,10 @@ export default function StaffRosterPage() {
     return true;
   });
 
-  const statusCounts = {
+  const statusCounts: Record<FilterStatus, number> = {
     all: staff.length,
     active: staff.filter((s) => s.is_active).length,
-    pending: 0, // Not used anymore
     inactive: staff.filter((s) => !s.is_active).length,
-    suspended: 0, // Not used anymore
   };
 
   const handleMessage = (staffId: string) => {
@@ -162,7 +149,7 @@ export default function StaffRosterPage() {
 
         {/* Status Filter */}
         <div className="flex gap-2 overflow-x-auto pb-2 lg:pb-0">
-          {(["all", "active", "pending", "inactive"] as FilterStatus[]).map((status) => (
+          {(["all", "active", "inactive"] as FilterStatus[]).map((status) => (
             <button
               key={status}
               onClick={() => setStatusFilter(status)}
@@ -178,17 +165,6 @@ export default function StaffRosterPage() {
           ))}
         </div>
 
-        {/* Role Filter */}
-        <select
-          value={roleFilter}
-          onChange={(e) => setRoleFilter(e.target.value as FilterRole)}
-          className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none transition focus:border-shield-500/50"
-        >
-          <option value="all">All Roles</option>
-          <option value="employee">Employees</option>
-          <option value="contractor">Contractors</option>
-          <option value="manager">Managers</option>
-        </select>
       </div>
 
       {/* Staff List */}
@@ -232,7 +208,6 @@ export default function StaffRosterPage() {
                 onClick={() => {
                   setSearchQuery("");
                   setStatusFilter("all");
-                  setRoleFilter("all");
                 }}
                 className="mt-4 text-sm text-shield-400 hover:text-shield-300"
               >
