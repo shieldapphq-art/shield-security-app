@@ -15,12 +15,85 @@ import {
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { AnimatedBackground } from "../ui/AnimatedBackground";
 import { colors, typography, spacing, radius, gradients } from "../../theme";
 
 export const AGENCY_TAB_BAR_SPACE = 120;
 
 // ---------------------------------------------------------------------------
-// Screen header
+// Stack screens (push routes outside the tab shell)
+// ---------------------------------------------------------------------------
+
+export function AgencyStackShell({ children }: { children: React.ReactNode }) {
+  return (
+    <View style={chromeStyles.stackShell}>
+      <AnimatedBackground variant="subtle" watermark />
+      <View style={chromeStyles.stackContent}>{children}</View>
+    </View>
+  );
+}
+
+export function AgencyStackHeader({
+  backLabel,
+  onBack,
+  eyebrow,
+  title,
+  subtitle,
+}: {
+  backLabel: string;
+  onBack: () => void;
+  eyebrow?: string;
+  title: string;
+  subtitle?: string;
+}) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={[chromeStyles.headerWrap, { paddingTop: insets.top + spacing.sm }]}>
+      <TouchableOpacity onPress={onBack} style={chromeStyles.backBtn} hitSlop={8}>
+        <Text style={chromeStyles.backLabel}>← {backLabel}</Text>
+      </TouchableOpacity>
+      {eyebrow ? <Text style={chromeStyles.eyebrow}>{eyebrow}</Text> : null}
+      <Text style={chromeStyles.title}>{title}</Text>
+      {subtitle ? <Text style={chromeStyles.subtitle}>{subtitle}</Text> : null}
+    </View>
+  );
+}
+
+export function AgencySegmentTabs<T extends string>({
+  tabs,
+  value,
+  onChange,
+}: {
+  tabs: { key: T; label: string }[];
+  value: T;
+  onChange: (key: T) => void;
+}) {
+  return (
+    <View style={chromeStyles.segmentRow}>
+      {tabs.map((t) => {
+        const active = t.key === value;
+        return (
+          <TouchableOpacity
+            key={t.key}
+            style={[chromeStyles.segment, active && chromeStyles.segmentActive]}
+            onPress={() => onChange(t.key)}
+            activeOpacity={0.85}
+          >
+            {active ? (
+              <LinearGradient colors={gradients.accent} style={StyleSheet.absoluteFill} />
+            ) : null}
+            <Text style={[chromeStyles.segmentText, active && chromeStyles.segmentTextActive]}>
+              {t.label}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Screen header (tab screens)
 // ---------------------------------------------------------------------------
 
 export function AgencyScreenHeader({
@@ -244,16 +317,18 @@ export function AgencyFilterPills<T extends string>({
   options,
   value,
   onChange,
+  flush,
 }: {
   options: { key: T; label: string }[];
   value: T;
   onChange: (key: T) => void;
+  flush?: boolean;
 }) {
   return (
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
-      contentContainerStyle={chromeStyles.filters}
+      contentContainerStyle={[chromeStyles.filters, flush && chromeStyles.filtersFlush]}
     >
       {options.map((opt) => {
         const active = opt.key === value;
@@ -356,6 +431,32 @@ export function AgencyCountBadge({ count }: { count: number }) {
 // ---------------------------------------------------------------------------
 
 const chromeStyles = StyleSheet.create({
+  stackShell: { flex: 1, backgroundColor: colors.background },
+  stackContent: { flex: 1, backgroundColor: "transparent" },
+  backBtn: { paddingVertical: spacing.sm, alignSelf: "flex-start", marginBottom: spacing.xs },
+  backLabel: { ...typography.label, color: colors.accent, fontWeight: "600" },
+  segmentRow: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    marginTop: spacing.md,
+    marginBottom: spacing.sm,
+  },
+  segment: {
+    flex: 1,
+    paddingVertical: spacing.sm + 2,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
+    alignItems: "center",
+    overflow: "hidden",
+  },
+  segmentActive: {
+    borderColor: colors.borderActive,
+  },
+  segmentText: { ...typography.label, color: colors.textMuted, fontWeight: "600" },
+  segmentTextActive: { color: colors.textInverse, fontWeight: "700" },
   headerWrap: {
     paddingHorizontal: spacing.lg,
     marginBottom: spacing.md,
@@ -490,6 +591,11 @@ const chromeStyles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     marginTop: spacing.md,
     paddingBottom: spacing.sm,
+  },
+  filtersFlush: {
+    paddingHorizontal: 0,
+    marginTop: 0,
+    paddingBottom: 0,
   },
   chip: {
     paddingHorizontal: spacing.lg,

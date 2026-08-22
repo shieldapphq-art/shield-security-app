@@ -651,7 +651,7 @@ export function AgencyPostJobWizard({
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
+  container: { flex: 1, backgroundColor: "transparent" },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: spacing.md, paddingVertical: spacing.md },
   headerBtn: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
   headerTitle: { ...typography.title, color: colors.text },
@@ -727,7 +727,7 @@ const styles = StyleSheet.create({
   confirmCircle: { width: 100, height: 100, borderRadius: 50, alignItems: "center", justifyContent: "center", marginBottom: spacing.xl },
   confirmTitle: { ...typography.display, color: colors.text, fontSize: 28, marginBottom: spacing.md, textAlign: "center" },
   confirmText: { ...typography.body, color: colors.textMuted, textAlign: "center", lineHeight: 24 },
-  footer: { padding: spacing.lg, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.background },
+  footer: { padding: spacing.lg, borderTopWidth: 1, borderTopColor: colors.glassBorder, backgroundColor: "rgba(8,10,15,0.85)" },
   primaryBtn: { borderRadius: radius.lg, overflow: "hidden" },
   primaryBtnInner: { alignItems: "center", justifyContent: "center", paddingVertical: spacing.md },
   primaryBtnText: { ...typography.body, color: colors.text, fontWeight: "600", fontSize: 16 },

@@ -3,24 +3,30 @@ import { StyleSheet, View } from "react-native";
 import { useAgencyId } from "../../hooks/useAgencyId";
 import { AGENCY_HOME, backOr } from "../../lib/navigation";
 import { AgencyPostJobWizard } from "../../components/agency/AgencyPostJobWizard";
-import { colors } from "../../theme";
+import { AgencyStackShell } from "../../components/agency/AgencyChrome";
 
 export default function PostJob() {
   const { agencyId } = useAgencyId();
 
   if (!agencyId) {
-    return <View style={styles.container} />;
+    return (
+      <AgencyStackShell>
+        <View style={styles.container} />
+      </AgencyStackShell>
+    );
   }
 
   return (
-    <AgencyPostJobWizard
-      agencyId={agencyId}
-      onCancel={() => backOr(AGENCY_HOME)}
-      onSuccess={(bookingId) => router.replace(`/agency/booking/${bookingId}`)}
-    />
+    <AgencyStackShell>
+      <AgencyPostJobWizard
+        agencyId={agencyId}
+        onCancel={() => backOr(AGENCY_HOME)}
+        onSuccess={(bookingId) => router.replace(`/agency/booking/${bookingId}`)}
+      />
+    </AgencyStackShell>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
+  container: { flex: 1 },
 });

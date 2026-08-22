@@ -11,14 +11,18 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, typography, spacing, radius } from "../../theme";
 import { AGENCY_HOME, backOr } from "../../lib/navigation";
+import {
+  AgencyPrimaryButton,
+  AgencyStackHeader,
+  AgencyStackShell,
+  AgencySurface,
+} from "../../components/agency/AgencyChrome";
 import { useAgencyId } from "../../hooks/useAgencyId";
 import { fetchAgencyProfile, updateAgencyProfile, type AgencyProfile } from "../../lib/agency";
 
 export default function AgencySettings() {
-  const insets = useSafeAreaInsets();
   const { agencyId } = useAgencyId();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -81,36 +85,42 @@ export default function AgencySettings() {
 
   if (loading) {
     return (
-      <View style={styles.centered}>
-        <ActivityIndicator size="large" color={colors.accent} />
-      </View>
+      <AgencyStackShell>
+        <View style={styles.centered}>
+          <ActivityIndicator size="large" color={colors.accent} />
+        </View>
+      </AgencyStackShell>
     );
   }
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={{ paddingTop: insets.top + spacing.sm, paddingHorizontal: spacing.lg, paddingBottom: 48 }}
-      keyboardShouldPersistTaps="handled"
-    >
-      <TouchableOpacity onPress={() => backOr(AGENCY_HOME)} style={styles.back}>
-        <Text style={styles.link}>← Back</Text>
-      </TouchableOpacity>
-      <Text style={styles.title}>Agency settings</Text>
+    <AgencyStackShell>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: 48 }}
+        keyboardShouldPersistTaps="handled"
+      >
+        <AgencyStackHeader
+          backLabel="Back"
+          onBack={() => backOr(AGENCY_HOME)}
+          eyebrow="Configuration"
+          title="Agency settings"
+          subtitle="Profile, cover preferences, and linked services."
+        />
 
-      {profile && (
-        <View style={styles.statusRow}>
-          <View style={[styles.pill, { backgroundColor: profile.is_verified ? colors.successSoft : colors.warningSoft }]}>
-            <Text style={[styles.pillText, { color: profile.is_verified ? colors.success : colors.warning }]}>
-              {profile.is_verified ? "Verified" : "Unverified"}
-            </Text>
+        {profile && (
+          <View style={styles.statusRow}>
+            <View style={[styles.pill, { backgroundColor: profile.is_verified ? colors.successSoft : colors.warningSoft }]}>
+              <Text style={[styles.pillText, { color: profile.is_verified ? colors.success : colors.warning }]}>
+                {profile.is_verified ? "Verified" : "Unverified"}
+              </Text>
+            </View>
+            {profile.average_rating ? <Text style={styles.metaText}>★ {profile.average_rating.toFixed(1)}</Text> : null}
+            <Text style={styles.metaText}>{profile.total_staff ?? 0} staff</Text>
           </View>
-          {profile.average_rating ? <Text style={styles.metaText}>★ {profile.average_rating.toFixed(1)}</Text> : null}
-          <Text style={styles.metaText}>{profile.total_staff ?? 0} staff</Text>
-        </View>
-      )}
+        )}
 
-      <Text style={styles.section}>Profile</Text>
+        <Text style={styles.section}>Profile</Text>
       <Field label="Agency name">
         <TextInput style={styles.input} value={name} onChangeText={setName} placeholderTextColor={colors.textMuted} />
       </Field>
@@ -157,25 +167,31 @@ export default function AgencySettings() {
         <Switch value={isCritical} onValueChange={setIsCritical} trackColor={{ true: colors.accent }} />
       </View>
 
-      <TouchableOpacity style={styles.linkRow} onPress={() => router.push("/agency/saved-sites")}>
+      <AgencySurface style={styles.linkRow} onPress={() => router.push("/agency/saved-sites")}>
         <Text style={styles.linkRowLabel}>📍 Saved places</Text>
         <Text style={styles.chevron}>›</Text>
-      </TouchableOpacity>
+      </AgencySurface>
 
-      <TouchableOpacity style={styles.linkRow} onPress={() => router.push("/insurance")}>
+      <AgencySurface style={styles.linkRow} onPress={() => router.push("/insurance")}>
         <Text style={styles.linkRowLabel}>🛡️ Insurance verification</Text>
         <Text style={styles.chevron}>›</Text>
-      </TouchableOpacity>
+      </AgencySurface>
 
-      <TouchableOpacity style={styles.linkRow} onPress={() => router.push("/agency/billing")}>
+      <AgencySurface style={styles.linkRow} onPress={() => router.push("/agency/billing")}>
         <Text style={styles.linkRowLabel}>💷 Quotes & invoices</Text>
         <Text style={styles.chevron}>›</Text>
-      </TouchableOpacity>
+      </AgencySurface>
 
-      <TouchableOpacity style={[styles.save, saving && { opacity: 0.6 }]} onPress={save} disabled={saving}>
-        <Text style={styles.saveText}>{saving ? "Saving…" : "Save changes"}</Text>
-      </TouchableOpacity>
-    </ScrollView>
+      <View style={[styles.saveWrap, saving && { opacity: 0.6 }]}>
+        <AgencyPrimaryButton
+          label={saving ? "Saving…" : "Save changes"}
+          onPress={() => {
+            if (!saving) save();
+          }}
+        />
+      </View>
+      </ScrollView>
+    </AgencyStackShell>
   );
 }
 
@@ -189,26 +205,23 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  centered: { flex: 1, backgroundColor: colors.background, alignItems: "center", justifyContent: "center" },
-  back: { paddingVertical: spacing.sm, alignSelf: "flex-start" },
-  link: { ...typography.label, color: colors.accent },
-  title: { ...typography.display, color: colors.text, marginTop: spacing.sm, marginBottom: spacing.md },
+  container: { flex: 1, backgroundColor: "transparent" },
+  centered: { flex: 1, alignItems: "center", justifyContent: "center", paddingTop: 80 },
   statusRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginBottom: spacing.lg },
   pill: { paddingHorizontal: spacing.md, paddingVertical: 4, borderRadius: radius.full },
   pillText: { ...typography.captionMuted, fontWeight: "700" },
   metaText: { ...typography.caption, color: colors.textSecondary },
-  section: { ...typography.label, color: colors.textMuted, textTransform: "uppercase", letterSpacing: 1, marginTop: spacing.lg, marginBottom: spacing.sm },
+  section: { ...typography.captionMuted, color: colors.textMuted, textTransform: "uppercase", letterSpacing: 1, marginTop: spacing.lg, marginBottom: spacing.sm },
   sectionSub: { ...typography.caption, color: colors.textMuted, marginBottom: spacing.md },
   field: { marginBottom: spacing.lg },
   label: { ...typography.label, color: colors.textSecondary, marginBottom: spacing.xs },
   input: {
     paddingVertical: 14,
     paddingHorizontal: spacing.lg,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.glassBorder,
-    backgroundColor: colors.glass,
+    backgroundColor: colors.surfaceElevated,
     color: colors.text,
     ...typography.body,
   },
@@ -217,10 +230,10 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.md,
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
+    backgroundColor: colors.surfaceElevated,
+    borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.glassBorder,
     padding: spacing.md,
     marginBottom: spacing.sm,
   },
@@ -229,16 +242,10 @@ const styles = StyleSheet.create({
   linkRow: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.lg,
     marginTop: spacing.md,
-    marginBottom: spacing.lg,
+    padding: spacing.lg,
   },
-  linkRowLabel: { ...typography.body, color: colors.text, flex: 1 },
+  linkRowLabel: { ...typography.body, color: colors.text, flex: 1, fontWeight: "500" },
   chevron: { ...typography.title, color: colors.textMuted },
-  save: { backgroundColor: colors.accent, paddingVertical: 16, borderRadius: radius.md, alignItems: "center" },
-  saveText: { ...typography.body, color: colors.textInverse, fontWeight: "700" },
+  saveWrap: { marginTop: spacing.xl, marginBottom: spacing.lg },
 });

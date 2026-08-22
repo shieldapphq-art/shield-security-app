@@ -162,21 +162,23 @@ describe("recordShiftPaymentAndCompleteBooking — venue bookings", () => {
     const params = createShiftPayment.mock.calls[0][1];
     expect(params.venueId).toBe("v1");
     expect(params.venueOwnerId).toBe("u-venue");
-    expect(params.agencyId).toBe("a1");
-    expect(params.agencyCommissionRate).toBe(0.2);
+    // Venue board jobs pay the guard 100% after platform fee — no agency cut held in escrow.
+    expect(params.agencyId).toBeNull();
+    expect(params.agencyCommissionRate).toBe(0);
     expect(tables.bookings[0].status).toBe("completed");
   });
 
-  it("falls back to the agency default rate when the staff row has no override", async () => {
+  it("uses zero agency commission even when the guard is on an agency roster", async () => {
     const tables = venueTables([workedShift()]);
     tables.agency_staff[0].commission_rate = null;
 
     await recordShiftPaymentAndCompleteBooking(makeClient(tables), "s1");
 
-    expect(createShiftPayment.mock.calls[0][1].agencyCommissionRate).toBe(0.15);
+    expect(createShiftPayment.mock.calls[0][1].agencyCommissionRate).toBe(0);
+    expect(createShiftPayment.mock.calls[0][1].agencyId).toBeNull();
   });
 
-  it("pays with no agency commission when the guard is not agency staff", async () => {
+  it("uses zero agency commission when the guard is not agency staff", async () => {
     const tables = venueTables([workedShift()]);
     tables.agency_staff = [];
 
@@ -184,7 +186,7 @@ describe("recordShiftPaymentAndCompleteBooking — venue bookings", () => {
 
     const params = createShiftPayment.mock.calls[0][1];
     expect(params.agencyId).toBeNull();
-    expect(params.agencyCommissionRate).toBeUndefined();
+    expect(params.agencyCommissionRate).toBe(0);
   });
 
   it("is idempotent — a second call does not duplicate the payment", async () => {

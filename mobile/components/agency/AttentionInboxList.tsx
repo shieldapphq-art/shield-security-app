@@ -11,6 +11,11 @@ import {
 } from "react-native";
 import { colors, typography, spacing, radius } from "../../theme";
 import {
+  AgencyEmptyState,
+  AgencyFilterPills,
+  AgencySurface,
+} from "./AgencyChrome";
+import {
   fetchNotifications,
   markAllNotificationsRead,
   markNotificationRead,
@@ -95,53 +100,41 @@ export function AttentionInboxList({
       contentContainerStyle={compact ? undefined : { paddingBottom: 48 }}
     >
       <View style={styles.toolbar}>
-        <View style={styles.filterRow}>
-          <TouchableOpacity
-            style={[styles.filterBtn, filter === "unread" && styles.filterBtnActive]}
-            onPress={() => setFilter("unread")}
-          >
-            <Text style={[styles.filterText, filter === "unread" && styles.filterTextActive]}>
-              Unread{unreadCount > 0 ? ` (${unreadCount})` : ""}
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.filterBtn, filter === "all" && styles.filterBtnActive]}
-            onPress={() => setFilter("all")}
-          >
-            <Text style={[styles.filterText, filter === "all" && styles.filterTextActive]}>All</Text>
-          </TouchableOpacity>
-        </View>
+        <AgencyFilterPills
+          value={filter}
+          onChange={setFilter}
+          flush
+          options={[
+            { key: "unread", label: `Unread${unreadCount > 0 ? ` (${unreadCount})` : ""}` },
+            { key: "all", label: "All" },
+          ]}
+        />
         {unreadCount > 0 ? (
-          <TouchableOpacity onPress={markAll}>
+          <TouchableOpacity onPress={markAll} style={styles.markAllBtn}>
             <Text style={styles.markAll}>Mark all read</Text>
           </TouchableOpacity>
         ) : null}
       </View>
 
       {visible.length === 0 ? (
-        <View style={styles.emptyCard}>
-          <Text style={styles.emptyIcon}>✅</Text>
-          <Text style={styles.emptyTitle}>{filter === "unread" ? "You're all caught up" : "Nothing here yet"}</Text>
-          <Text style={styles.emptyText}>
-            {filter === "unread"
+        <AgencyEmptyState
+          title={filter === "unread" ? "You're all caught up" : "Nothing here yet"}
+          body={
+            filter === "unread"
               ? "SOS alerts, cover gaps, and attendance confirmations will appear here."
-              : "Alerts about your shifts and staff will show up as they happen."}
-          </Text>
-        </View>
+              : "Alerts about your shifts and staff will show up as they happen."
+          }
+        />
       ) : (
         visible.map((n) => {
           const sos = isSosNotification(n);
           const breach = isZoneBreachNotification(n);
           return (
-            <TouchableOpacity
+            <AgencySurface
               key={n.id}
-              style={[
-                styles.row,
-                sos && styles.rowSos,
-                breach && styles.rowBreach,
-                !n.is_read && !sos && styles.rowUnread,
-              ]}
-              activeOpacity={0.85}
+              danger={sos}
+              accent={!n.is_read && !sos && !breach}
+              style={[styles.row, breach && styles.rowBreach]}
               onPress={() => onPress(n)}
             >
               <Text style={styles.icon}>{sos ? "🆘" : TYPE_ICON[n.type ?? "system"] ?? "🔔"}</Text>
@@ -164,7 +157,7 @@ export function AttentionInboxList({
                   </Text>
                 ) : null}
               </View>
-            </TouchableOpacity>
+            </AgencySurface>
           );
         })
       )}
@@ -175,47 +168,17 @@ export function AttentionInboxList({
 const styles = StyleSheet.create({
   centered: { paddingVertical: spacing.xl, alignItems: "center" },
   toolbar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
     marginBottom: spacing.md,
+    gap: spacing.sm,
   },
-  filterRow: {
-    flexDirection: "row",
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 2,
-  },
-  filterBtn: { paddingHorizontal: spacing.md, paddingVertical: 6, borderRadius: radius.sm },
-  filterBtnActive: { backgroundColor: colors.accent },
-  filterText: { ...typography.caption, color: colors.textMuted, fontWeight: "600" },
-  filterTextActive: { color: colors.textInverse },
+  markAllBtn: { alignSelf: "flex-end" },
   markAll: { ...typography.caption, color: colors.accent, fontWeight: "600" },
-  emptyCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.xl,
-    alignItems: "center",
-  },
-  emptyIcon: { fontSize: 32, marginBottom: spacing.sm },
-  emptyTitle: { ...typography.title, color: colors.text, marginBottom: spacing.xs },
-  emptyText: { ...typography.bodySmall, color: colors.textMuted, textAlign: "center" },
   row: {
     flexDirection: "row",
     gap: spacing.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    padding: spacing.md,
     marginBottom: spacing.sm,
+    padding: spacing.md,
   },
-  rowUnread: { borderColor: colors.borderActive, backgroundColor: colors.accentSoft },
-  rowSos: { borderColor: colors.error, backgroundColor: "rgba(220,38,38,0.12)" },
   rowBreach: { borderColor: colors.warning, backgroundColor: colors.warningSoft },
   icon: { fontSize: 22, marginTop: 2 },
   titleRow: { flexDirection: "row", alignItems: "center", gap: spacing.xs },

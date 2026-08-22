@@ -10,9 +10,16 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, typography, spacing, radius } from "../../theme";
 import { AGENCY_SETTINGS, backOr } from "../../lib/navigation";
+import {
+  AgencyEmptyState,
+  AgencyPrimaryButton,
+  AgencySegmentTabs,
+  AgencyStackHeader,
+  AgencyStackShell,
+  AgencySurface,
+} from "../../components/agency/AgencyChrome";
 import {
   fetchAgencyInvoices,
   fetchAgencyQuotes,
@@ -27,22 +34,21 @@ import {
 type Tab = "invoices" | "quotes";
 
 const INVOICE_STATUS: Record<string, { label: string; color: string; bg: string }> = {
-  draft: { label: "Draft", color: colors.textMuted, bg: colors.surface },
+  draft: { label: "Draft", color: colors.textMuted, bg: colors.surfaceElevated },
   sent: { label: "Sent", color: colors.accent, bg: colors.accentSoft },
   paid: { label: "Paid", color: colors.success, bg: colors.successSoft },
   overdue: { label: "Overdue", color: colors.errorLight, bg: colors.errorSoft },
 };
 
 const QUOTE_STATUS: Record<string, { label: string; color: string; bg: string }> = {
-  draft: { label: "Draft", color: colors.textMuted, bg: colors.surface },
+  draft: { label: "Draft", color: colors.textMuted, bg: colors.surfaceElevated },
   sent: { label: "Sent", color: colors.accent, bg: colors.accentSoft },
   accepted: { label: "Accepted", color: colors.success, bg: colors.successSoft },
   rejected: { label: "Rejected", color: colors.errorLight, bg: colors.errorSoft },
-  expired: { label: "Expired", color: colors.textMuted, bg: colors.surface },
+  expired: { label: "Expired", color: colors.textMuted, bg: colors.surfaceElevated },
 };
 
 export default function AgencyBillingScreen() {
-  const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<Tab>("invoices");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -130,27 +136,23 @@ export default function AgencyBillingScreen() {
   };
 
   return (
-    <View style={styles.container}>
-      <View style={{ paddingTop: insets.top + spacing.sm, paddingHorizontal: spacing.lg }}>
-        <TouchableOpacity onPress={() => backOr(AGENCY_SETTINGS)} style={styles.back}>
-          <Text style={styles.link}>← Settings</Text>
-        </TouchableOpacity>
-        <Text style={styles.title}>Quotes & invoices</Text>
-        <Text style={styles.sub}>View status and mark documents sent or paid. Create and export on web.</Text>
-      </View>
+    <AgencyStackShell>
+      <AgencyStackHeader
+        backLabel="Settings"
+        onBack={() => backOr(AGENCY_SETTINGS)}
+        eyebrow="Finance"
+        title="Quotes & invoices"
+        subtitle="View status and mark documents sent or paid. Create and export on web."
+      />
 
-      <View style={styles.tabs}>
-        {(
-          [
-            ["invoices", `Invoices (${invoices.length})`],
-            ["quotes", `Quotes (${quotes.length})`],
-          ] as const
-        ).map(([id, label]) => (
-          <TouchableOpacity key={id} style={[styles.tab, tab === id && styles.tabActive]} onPress={() => setTab(id)}>
-            <Text style={[styles.tabText, tab === id && styles.tabTextActive]}>{label}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+      <AgencySegmentTabs
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { key: "invoices", label: `Invoices (${invoices.length})` },
+          { key: "quotes", label: `Quotes (${quotes.length})` },
+        ]}
+      />
 
       {loading ? (
         <View style={styles.centered}>
@@ -163,12 +165,12 @@ export default function AgencyBillingScreen() {
         >
           {tab === "invoices" &&
             (invoices.length === 0 ? (
-              <Empty text="No invoices yet. Create them from the web agency dashboard." />
+              <AgencyEmptyState title="No invoices yet" body="Create them from the web agency dashboard." />
             ) : (
               invoices.map((inv) => {
                 const st = INVOICE_STATUS[inv.status] ?? INVOICE_STATUS.draft;
                 return (
-                  <View key={inv.id} style={styles.card}>
+                  <AgencySurface key={inv.id} style={styles.card}>
                     <View style={styles.cardTop}>
                       <Text style={styles.cardTitle}>{inv.invoiceNumber}</Text>
                       <View style={[styles.badge, { backgroundColor: st.bg }]}>
@@ -194,19 +196,19 @@ export default function AgencyBillingScreen() {
                         </TouchableOpacity>
                       ) : null}
                     </View>
-                  </View>
+                  </AgencySurface>
                 );
               })
             ))}
 
           {tab === "quotes" &&
             (quotes.length === 0 ? (
-              <Empty text="No quotes yet. Build quotes on the web agency dashboard." />
+              <AgencyEmptyState title="No quotes yet" body="Build quotes on the web agency dashboard." />
             ) : (
               quotes.map((q) => {
                 const st = QUOTE_STATUS[q.status] ?? QUOTE_STATUS.draft;
                 return (
-                  <View key={q.id} style={styles.card}>
+                  <AgencySurface key={q.id} style={styles.card}>
                     <View style={styles.cardTop}>
                       <Text style={styles.cardTitle}>{q.quoteNumber}</Text>
                       <View style={[styles.badge, { backgroundColor: st.bg }]}>
@@ -228,21 +230,13 @@ export default function AgencyBillingScreen() {
                         </TouchableOpacity>
                       ) : null}
                     </View>
-                  </View>
+                  </AgencySurface>
                 );
               })
             ))}
         </ScrollView>
       )}
-    </View>
-  );
-}
-
-function Empty({ text }: { text: string }) {
-  return (
-    <View style={styles.emptyCard}>
-      <Text style={styles.emptyText}>{text}</Text>
-    </View>
+    </AgencyStackShell>
   );
 }
 
@@ -257,32 +251,24 @@ function ActionBtn({
   busy?: boolean;
   primary?: boolean;
 }) {
+  if (primary) {
+    return <AgencyPrimaryButton label={busy ? "…" : label} onPress={onPress} compact />;
+  }
   return (
     <TouchableOpacity
-      style={[styles.actionBtn, primary && styles.actionBtnPrimary, busy && { opacity: 0.5 }]}
+      style={[styles.actionBtn, busy && { opacity: 0.5 }]}
       onPress={onPress}
       disabled={busy}
     >
-      <Text style={[styles.actionBtnText, primary && styles.actionBtnTextPrimary]}>{busy ? "…" : label}</Text>
+      <Text style={styles.actionBtnText}>{busy ? "…" : label}</Text>
     </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  centered: { flex: 1, alignItems: "center", justifyContent: "center" },
-  back: { paddingVertical: spacing.sm, alignSelf: "flex-start" },
+  centered: { flex: 1, alignItems: "center", justifyContent: "center", paddingTop: 80 },
   link: { ...typography.label, color: colors.accent },
-  title: { ...typography.display, color: colors.text, marginTop: spacing.sm },
-  sub: { ...typography.bodySmall, color: colors.textMuted, marginTop: 4 },
-  tabs: { flexDirection: "row", gap: spacing.sm, paddingHorizontal: spacing.lg, marginTop: spacing.md },
-  tab: { paddingHorizontal: spacing.md, paddingVertical: 8, borderRadius: radius.full, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  tabActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-  tabText: { ...typography.caption, color: colors.textMuted, fontWeight: "600" },
-  tabTextActive: { color: colors.textInverse },
-  emptyCard: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.xl },
-  emptyText: { ...typography.bodySmall, color: colors.textMuted, textAlign: "center" },
-  card: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.md, marginBottom: spacing.sm },
+  card: { marginBottom: spacing.sm },
   cardTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
   cardTitle: { ...typography.titleCard, color: colors.text, flex: 1 },
   cardMeta: { ...typography.body, color: colors.text, marginTop: 4, fontWeight: "600" },
@@ -293,8 +279,13 @@ const styles = StyleSheet.create({
   badge: { paddingHorizontal: spacing.sm, paddingVertical: 4, borderRadius: radius.full },
   badgeText: { ...typography.captionMuted, fontWeight: "700" },
   actions: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginTop: spacing.sm, flexWrap: "wrap" },
-  actionBtn: { paddingHorizontal: spacing.md, paddingVertical: 8, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border },
-  actionBtnPrimary: { backgroundColor: colors.accent, borderColor: colors.accent },
+  actionBtn: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: 8,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
+    backgroundColor: colors.surfaceElevated,
+  },
   actionBtnText: { ...typography.caption, color: colors.textMuted, fontWeight: "700" },
-  actionBtnTextPrimary: { color: colors.textInverse },
 });
