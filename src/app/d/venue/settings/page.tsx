@@ -11,6 +11,9 @@ import {
   type AddressSuggestion,
 } from "@/components/forms/AddressAutocomplete";
 import { SiteGeofenceManager } from "@/components/venue/SiteGeofenceManager";
+import { VenueDirectDebitSetup } from "@/components/venue/VenueDirectDebitSetup";
+import { VenueInvoices } from "@/components/venue/VenueInvoices";
+import { VenueAgencyDocs } from "@/components/venue/VenueAgencyDocs";
 import { COUNTRIES, DEFAULT_COUNTRY_CODE } from "@/lib/countries";
 import { isMissingColumnError } from "@/lib/postgresErrors";
 
@@ -27,9 +30,9 @@ const venueTypes = [
 
 export default function SettingsPage() {
   const supabase = createClient();
-  const [activeTab, setActiveTab] = useState<"general" | "sites" | "exports">(
-    "general",
-  );
+  const [activeTab, setActiveTab] = useState<
+    "general" | "sites" | "billing" | "exports"
+  >("general");
   const [venueId, setVenueId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -149,7 +152,8 @@ export default function SettingsPage() {
     try {
       const params = new URLSearchParams({ q: query });
       if (countryCode) params.set("country", countryCode.toLowerCase());
-      const res = await fetch(`/api/geocode/suggest?${params.toString()}`);
+      // forward, not suggest: suggest returns no coordinates.
+      const res = await fetch(`/api/geocode/forward?${params.toString()}`);
       if (!res.ok) return null;
       const data = await res.json();
       const first = Array.isArray(data.results) ? data.results[0] : null;
@@ -269,7 +273,7 @@ export default function SettingsPage() {
       </div>
 
       <div className="flex gap-2 mb-6 overflow-x-auto pb-2">
-        {([{ id: "general", label: "General" }, { id: "sites", label: "Sites & Geofences" }, { id: "exports", label: "Export Reports" }] as const).map((tab) => (
+        {([{ id: "general", label: "General" }, { id: "sites", label: "Sites & Geofences" }, { id: "billing", label: "Billing" }, { id: "exports", label: "Export Reports" }] as const).map((tab) => (
           <button key={tab.id} onClick={() => setActiveTab(tab.id)} className={`px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeTab === tab.id ? "bg-[#00d4aa] text-[#0c0d10]" : "bg-white/5 text-zinc-400 hover:text-white hover:bg-white/10"}`}>
             {tab.label}
           </button>
@@ -279,6 +283,23 @@ export default function SettingsPage() {
       {activeTab === "sites" && (
         <div className="space-y-6">
           <SiteGeofenceManager venueId={venueId} />
+        </div>
+      )}
+
+      {activeTab === "billing" && (
+        <div className="space-y-6">
+          <VenueDirectDebitSetup />
+          <div className="glass rounded-xl p-6">
+            <h3 className="text-lg font-semibold text-white mb-1">Invoices</h3>
+            <p className="text-sm text-zinc-400 mb-4">
+              Your Shield invoices for shifts billed on weekly terms.
+            </p>
+            <VenueInvoices />
+          </div>
+          <div className="glass rounded-xl p-6">
+            <h3 className="text-lg font-semibold text-white mb-1">Agency quotes &amp; invoices</h3>
+            <VenueAgencyDocs />
+          </div>
         </div>
       )}
 

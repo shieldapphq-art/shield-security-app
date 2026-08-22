@@ -1634,7 +1634,7 @@ After that, your booking appears under **Bookings** (in the "Bookings & Events" 
 - When creating a booking, on the **Select Staff** step you can invite specific guards directly instead of opening it to everyone.
 
 **Use an agency:**
-- Open **Find Agencies** to browse security agencies, or **Agency Requests** to receive offers from agencies who want to cover your shifts.
+- Open **Find Agencies** to browse security agencies and book through an agency when you need managed coverage.
 - Build ongoing relationships under **Partnerships**.
 
 **Already have favourites?** Your **Preferred Staff** and **Staff Ratings** pages help you rebook the people who did a great job.`,

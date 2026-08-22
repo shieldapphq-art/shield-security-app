@@ -164,7 +164,7 @@ export function useAgencyStats() {
 
 // Search for personnel to add to agency
 export function useSearchPersonnel() {
-  return useMutation<Personnel[], string>(
+  return useMutation<(Personnel & { avatar_url: string | null })[], string>(
     async (supabase, query) => {
       return db.searchPersonnel(supabase, query);
     }

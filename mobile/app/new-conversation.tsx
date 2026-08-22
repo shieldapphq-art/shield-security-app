@@ -67,7 +67,7 @@ export default function NewConversationScreen() {
         );
 
         const { data: profiles } = await supabase
-          .from("profiles")
+          .from("profile_cards")
           .select("id, display_name, avatar_url, role")
           .in("id", otherUserIds);
 
@@ -102,7 +102,7 @@ export default function NewConversationScreen() {
     try {
       // Search profiles
       const { data: profiles } = await supabase
-        .from("profiles")
+        .from("profile_cards")
         .select("id, display_name, avatar_url, role")
         .neq("id", userId)
         .ilike("display_name", `%${query}%`)

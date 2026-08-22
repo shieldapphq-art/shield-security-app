@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { Image } from "expo-image";
 import { supabase } from "../../lib/supabase";
+import { readPickedFile } from "../../lib/uploadFile";
 import { colors, typography, spacing, radius } from "../../theme";
 
 interface DocumentUploadProps {
@@ -140,10 +141,9 @@ export function DocumentUpload({
     setJustPickedMime(mimeType);
 
     try {
-      const response = await fetch(uri);
-      const blob = await response.blob();
+      const { bytes, size } = await readPickedFile(uri);
       const maxSize = 10 * 1024 * 1024;
-      if (blob.size > maxSize) {
+      if (size > maxSize) {
         onError?.("File size too large. Maximum size is 10MB.");
         setJustPickedUri(null);
         setJustPickedMime(null);
@@ -154,7 +154,11 @@ export function DocumentUpload({
       const fileName = `${ownerType}/${ownerId}/${documentType}-${Date.now()}.${ext}`;
       const { error: uploadError } = await supabase.storage
         .from("verification-documents")
-        .upload(fileName, blob, { cacheControl: "3600", upsert: false });
+        .upload(fileName, bytes, {
+          cacheControl: "3600",
+          upsert: false,
+          contentType: mimeType,
+        });
       if (uploadError) throw uploadError;
 
       const { data: { publicUrl } } = supabase.storage
@@ -175,7 +179,7 @@ export function DocumentUpload({
           .from("verification_documents")
           .update({
             file_url: publicUrl,
-            file_size: blob.size,
+            file_size: size,
             mime_type: mimeType,
             document_name: documentName,
             status: "pending",
@@ -198,7 +202,7 @@ export function DocumentUpload({
             document_type: documentType,
             document_name: documentName,
             file_url: publicUrl,
-            file_size: blob.size,
+            file_size: size,
             mime_type: mimeType,
           })
           .select()

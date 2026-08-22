@@ -104,13 +104,36 @@ export default function TermsOfServicePage() {
           <Section title="7. Fees and payments">
             <h4 className="font-semibold text-white mb-2">For venues</h4>
             <p>
-              Using Shield HQ is <strong className="text-white">free for venues</strong>. There are no sign-up fees, subscription fees, or per-booking charges. 
-              You pay only the agreed hourly rate for the security professional.
+              Shield HQ charges venues <strong className="text-white">no platform fee</strong>. There are no sign-up, subscription, or
+              per-booking charges. You pay only the agreed hourly rate for the security professional. Depending on your account, that
+              amount is either taken by card when you post the job or billed on a <strong className="text-white">weekly invoice with 14-day
+              Direct Debit terms</strong> once agreed with us.
             </p>
             <h4 className="font-semibold text-white mt-4 mb-2">For security personnel</h4>
             <p>
-              Shield HQ charges a <strong className="text-white">10% platform fee</strong> deducted from your earnings for each completed shift. 
-              For example, if a venue pays £18/hr, you receive £16.20/hr. This fee covers the platform, matching, verification, payment processing, and support services.
+              Shield HQ charges a <strong className="text-white">10% platform fee</strong> deducted from your earnings for each completed shift on the
+              venue job board. For example, if a venue pays £18/hr, you receive £16.20/hr. This fee covers the platform, matching,
+              verification, payment processing, and support services. Shifts arranged directly by an agency are paid to you by that
+              agency through its own payroll and are not subject to this fee.
+            </p>
+            <h4 className="font-semibold text-white mt-4 mb-2">Invoicing authority</h4>
+            <p>
+              For venue job board shifts, you appoint Shield HQ to raise and collect invoices on your behalf as a self-employed
+              contractor and to remit your earnings net of the 10% platform fee. Shield HQ is not your employer and does not guarantee
+              any particular amount or volume of work.
+            </p>
+            <h4 className="font-semibold text-white mt-4 mb-2">Timesheets and confirmation</h4>
+            <p>
+              Hours are recorded automatically from your GPS check-in and check-out. After a shift is checked out, the venue may confirm
+              or dispute the recorded hours. If the venue does not raise a dispute within
+              <strong className="text-white"> 48 hours</strong>, the timesheet is <strong className="text-white">deemed approved</strong> and
+              becomes payable. Approved earnings are released to guards in a <strong className="text-white">weekly payout run</strong> once the
+              corresponding venue payment has cleared.
+            </p>
+            <h4 className="font-semibold text-white mt-4 mb-2">Direct Debit</h4>
+            <p>
+              Venues billed on invoice terms authorise a Bacs Direct Debit mandate. Invoices are due within 14 days. Late payments may
+              incur statutory interest and result in suspension of the ability to post new jobs until the account is brought up to date.
             </p>
             <h4 className="font-semibold text-white mt-4 mb-2">Payment processing</h4>
             <p>

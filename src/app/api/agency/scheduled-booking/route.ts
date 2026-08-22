@@ -47,6 +47,7 @@ export async function POST(request: NextRequest) {
       site_label,
       site_latitude,
       site_longitude,
+      venue_location_id,
       role,
       hourly_rate,
       count,
@@ -60,6 +61,7 @@ export async function POST(request: NextRequest) {
       site_label?: string;
       site_latitude?: number;
       site_longitude?: number;
+      venue_location_id?: string;
       role?: string;
       hourly_rate?: number;
       count?: number;
@@ -130,6 +132,7 @@ export async function POST(request: NextRequest) {
         site_address_text: location_text || siteLabel,
         site_latitude: siteLat,
         site_longitude: siteLng,
+        venue_location_id: venue_location_id || null,
         brief_notes: notes || null,
         staff_requirements: [{ role, count: slots, rate_pence: Math.round(rate * 100) }],
         estimated_total: estimatedTotal,

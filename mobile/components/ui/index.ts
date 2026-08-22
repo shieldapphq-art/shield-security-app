@@ -3,6 +3,8 @@
  * Premium UI components for the Shield mobile app
  */
 
+export { Avatar, initialsFor } from "./Avatar";
+export type { AvatarSize } from "./Avatar";
 export { PremiumCard, ShiftCard } from "./PremiumCard";
 export { BottomSheet, QuickActionsSheet } from "./BottomSheet";
 export type { BottomSheetRef } from "./BottomSheet";

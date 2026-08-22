@@ -15,6 +15,7 @@ import { router } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import { colors, typography, spacing, radius } from "../theme";
 import { supabase } from "../lib/supabase";
+import { readPickedFile } from "../lib/uploadFile";
 import { getProfileIdAndRole } from "../lib/auth";
 import { safeHaptic } from "../lib/haptics";
 import { SlideInView, AnimatedCard } from "../components/ui/AnimatedComponents";
@@ -190,12 +191,13 @@ function DocumentsScreenContent() {
       const fileExt = selectedFile.name.split(".").pop();
       const fileName = `${userId}/${Date.now()}.${fileExt}`;
 
-      const response = await fetch(selectedFile.uri);
-      const blob = await response.blob();
+      const { bytes, size } = await readPickedFile(selectedFile.uri);
 
       const { error: uploadError } = await supabase.storage
         .from("documents")
-        .upload(fileName, blob);
+        .upload(fileName, bytes, {
+          contentType: selectedFile.mimeType || "application/octet-stream",
+        });
 
       if (uploadError) throw uploadError;
 
@@ -211,7 +213,7 @@ function DocumentsScreenContent() {
         title,
         file_url: publicUrl,
         file_name: selectedFile.name,
-        file_size: selectedFile.size,
+        file_size: size,
         mime_type: selectedFile.mimeType,
         reference_number: referenceNumber || null,
       });

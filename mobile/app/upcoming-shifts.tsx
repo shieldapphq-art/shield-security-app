@@ -23,6 +23,7 @@ import { bookingDisplayName } from "../lib/bookingDisplay";
 import { locationSummaryOneLine } from "../lib/bookingLocation";
 import { getProfileIdAndRole, getPersonnelId } from "../lib/auth";
 import { colors, gradients, typography, spacing, radius } from "../theme";
+import { roleLabel } from "../lib/roles";
 import { AnimatedBackground } from "../components/ui/AnimatedBackground";
 import { BackButton } from "../components/ui/BackButton";
 import { GuestGate } from "../components/auth/GuestGate";
@@ -397,7 +398,7 @@ function ShiftCard({
 
           {shift.role && (
             <View style={styles.roleTag}>
-              <Text style={styles.roleTagText}>🛡️ {shift.role}</Text>
+              <Text style={styles.roleTagText}>🛡️ {roleLabel(shift.role)}</Text>
             </View>
           )}
         </LinearGradient>

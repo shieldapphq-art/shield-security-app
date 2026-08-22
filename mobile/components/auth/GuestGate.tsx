@@ -36,10 +36,9 @@ const FEED_FEATURES = new Set<GuestGateFeature>(["jobs", "shifts"]);
 export type GuestGateFeature =
   | "messages"
   | "payments"
-  | "training"
   | "cv"
-  | "trophies"
   | "documents"
+  | "expenses"
   | "availability"
   | "reviews"
   | "stats"
@@ -76,16 +75,6 @@ const FEATURE_COPY: Record<GuestGateFeature, FeatureCopy> = {
       "Full transaction history",
     ],
   },
-  training: {
-    icon: "🎓",
-    title: "Sign in to start training",
-    subtitle: "Take certified Shield modules, earn badges, and climb from Bronze to Shield Elite.",
-    bullets: [
-      "Save your quiz progress and badges",
-      "Stack points toward higher tiers",
-      "Show certifications on your digital CV",
-    ],
-  },
   cv: {
     icon: "📋",
     title: "Sign in to view your CV",
@@ -96,16 +85,6 @@ const FEATURE_COPY: Record<GuestGateFeature, FeatureCopy> = {
       "Share with new venues in one tap",
     ],
   },
-  trophies: {
-    icon: "🏆",
-    title: "Sign in to see your trophies",
-    subtitle: "Unlock trophies as you complete shifts, training, and earn 5-star reviews.",
-    bullets: [
-      "100+ trophies to collect",
-      "Auto-awarded as you work",
-      "Boost your Shield Score",
-    ],
-  },
   documents: {
     icon: "📄",
     title: "Sign in to manage documents",
@@ -114,6 +93,16 @@ const FEATURE_COPY: Record<GuestGateFeature, FeatureCopy> = {
       "Verified once, used everywhere",
       "Reminders before they expire",
       "Encrypted storage",
+    ],
+  },
+  expenses: {
+    icon: "🧾",
+    title: "Sign in to track your expenses",
+    subtitle: "Log travel, SIA licence, uniform and more — and keep more of what you earn at tax time.",
+    bullets: [
+      "Log expenses in seconds from your phone",
+      "Automatic 45p/mile mileage claims",
+      "Totals ready for your Self Assessment",
     ],
   },
   availability: {

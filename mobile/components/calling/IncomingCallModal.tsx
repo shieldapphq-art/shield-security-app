@@ -8,6 +8,7 @@ import {
   Animated,
   Dimensions 
 } from 'react-native';
+import { Image } from 'expo-image';
 import { useCall } from '../../contexts/CallContext';
 import { colors, spacing, typography } from '../../theme';
 
@@ -96,9 +97,17 @@ export function IncomingCallModal() {
               })}
             ]}
           />
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{initial}</Text>
-          </View>
+          {remoteParticipant.avatarUrl ? (
+            <Image
+              source={{ uri: remoteParticipant.avatarUrl }}
+              style={styles.avatar}
+              contentFit="cover"
+            />
+          ) : (
+            <View style={styles.avatar}>
+              <Text style={styles.avatarText}>{initial}</Text>
+            </View>
+          )}
         </View>
 
         {/* Caller info */}

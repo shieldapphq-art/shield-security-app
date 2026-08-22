@@ -1,3 +1,5 @@
+import { normaliseRole, roleLabel } from "./roles";
+
 export type PricingRole = {
   label: string;
   count: number;
@@ -34,21 +36,15 @@ function toCount(row: any): number {
 }
 
 export function normalizeRoleLabel(role: string): string {
-  if (!role) return "Security";
-  return role
-    .replace(/_/g, " ")
-    .split(" ")
-    .filter(Boolean)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-    .join(" ");
+  return roleLabel(role);
 }
 
+/**
+ * Falls back to a slug for roles we do not know, so a one-off role an agency
+ * typed still round-trips instead of being forced into one of the three.
+ */
 export function normalizeRoleId(role: string): string {
-  const lower = (role || "").trim().toLowerCase();
-  if (lower === "door supervisor") return "door_supervisor";
-  if (lower === "security guard") return "security_guard";
-  if (lower === "cctv operator") return "cctv_operator";
-  return lower.replace(/\s+/g, "_");
+  return normaliseRole(role) ?? (role || "").trim().toLowerCase().replace(/\s+/g, "_");
 }
 
 export function toCanonicalStaffRequirements(

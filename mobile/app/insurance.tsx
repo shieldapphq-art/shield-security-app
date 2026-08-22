@@ -10,12 +10,14 @@ import {
   RefreshControl,
   Alert,
   ActivityIndicator,
+  Linking,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import { colors, typography, spacing, radius } from "../theme";
 import { supabase } from "../lib/supabase";
+import { readPickedFile } from "../lib/uploadFile";
 import { getProfileIdAndRole } from "../lib/auth";
 import { safeHaptic } from "../lib/haptics";
 import { SlideInView } from "../components/ui/AnimatedComponents";
@@ -41,8 +43,50 @@ const COVERAGE_TYPES = [
   { value: "personal_accident", label: "Personal Accident" },
 ] as const;
 
+function getExpiryWarning(expiryDate: string): { text: string; urgent: boolean } | null {
+  if (!expiryDate) return null;
+  const days = Math.ceil((new Date(expiryDate).getTime() - Date.now()) / 86400000);
+  if (days < 0) return { text: "Expired", urgent: true };
+  if (days <= 7) return { text: `Expires in ${days} day${days === 1 ? "" : "s"}`, urgent: true };
+  if (days <= 30) return { text: `Expires in ${days} days`, urgent: false };
+  return null;
+}
+
+function effectiveStatus(record: InsuranceRecord): string {
+  if (record.status === "verified" && record.expiry_date && new Date(record.expiry_date) < new Date()) {
+    return "expired";
+  }
+  return record.status;
+}
+
 function coverageLabel(value: string): string {
   return COVERAGE_TYPES.find((t) => t.value === value)?.label ?? value;
+}
+
+function InsuranceStats({ records }: { records: InsuranceRecord[] }) {
+  const counts = {
+    total: records.length,
+    verified: records.filter((r) => effectiveStatus(r) === "verified").length,
+    pending: records.filter((r) => effectiveStatus(r) === "pending").length,
+    expired: records.filter((r) => effectiveStatus(r) === "expired").length,
+  };
+  return (
+    <View style={styles.statsRow}>
+      <StatChip label="Total" value={counts.total} />
+      <StatChip label="Verified" value={counts.verified} accent />
+      <StatChip label="Pending" value={counts.pending} />
+      <StatChip label="Expired" value={counts.expired} warn={counts.expired > 0} />
+    </View>
+  );
+}
+
+function StatChip({ label, value, accent, warn }: { label: string; value: number; accent?: boolean; warn?: boolean }) {
+  return (
+    <View style={[styles.statChip, warn && styles.statChipWarn, accent && styles.statChipAccent]}>
+      <Text style={[styles.statValue, accent && { color: colors.accent }, warn && { color: colors.warning }]}>{value}</Text>
+      <Text style={styles.statLabel}>{label}</Text>
+    </View>
+  );
 }
 
 export default function InsuranceScreen() {
@@ -78,21 +122,17 @@ export default function InsuranceScreen() {
         return;
       }
       const result = await getProfileIdAndRole(supabase, user.id);
-      const profileId = result?.profileId || null;
-      setUserId(profileId);
-      setUserType(result?.role ?? null);
+      const insuranceUserType = result?.role === "agency" ? "agency" : "personnel";
+      setUserId(user.id);
+      setUserType(insuranceUserType);
 
-      if (profileId) {
-        const { data } = await supabase
-          .from("insurance_records")
-          .select("*")
-          .eq("user_id", profileId)
-          .order("created_at", { ascending: false });
+      const { data } = await supabase
+        .from("insurance_records")
+        .select("*")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false });
 
-        if (data) {
-          setRecords(data);
-        }
-      }
+      if (data) setRecords(data);
     } catch (error) {
       console.error("Error loading insurance records:", error);
     } finally {
@@ -139,12 +179,13 @@ export default function InsuranceScreen() {
         const fileExt = selectedFile.name.split(".").pop();
         const fileName = `${userId}/${Date.now()}.${fileExt}`;
 
-        const response = await fetch(selectedFile.uri);
-        const blob = await response.blob();
+        const { bytes } = await readPickedFile(selectedFile.uri);
 
         const { error: uploadError } = await supabase.storage
           .from("insurance")
-          .upload(fileName, blob);
+          .upload(fileName, bytes, {
+            contentType: selectedFile.mimeType || "application/octet-stream",
+          });
 
         if (uploadError) {
           console.error("Upload error:", uploadError);
@@ -159,7 +200,6 @@ export default function InsuranceScreen() {
       // Insert record
       const { error } = await supabase.from("insurance_records").insert({
         user_id: userId,
-        // Required by the table; only guards and agencies carry insurance.
         user_type: userType ?? "personnel",
         provider_name: newRecord.provider_name,
         policy_number: newRecord.policy_number,
@@ -286,6 +326,8 @@ export default function InsuranceScreen() {
           </View>
         </SlideInView>
 
+        {records.length > 0 ? <InsuranceStats records={records} /> : null}
+
         {/* Records List */}
         {loading ? (
           <View style={styles.loadingContainer}>
@@ -301,7 +343,10 @@ export default function InsuranceScreen() {
           </View>
         ) : (
           <View style={styles.recordsList}>
-            {records.map((record, index) => (
+            {records.map((record, index) => {
+              const status = effectiveStatus(record);
+              const expiryWarn = getExpiryWarning(record.expiry_date);
+              return (
               <SlideInView key={record.id} delay={index * 100}>
                 <View style={styles.recordCard}>
                   <View style={styles.recordHeader}>
@@ -312,14 +357,20 @@ export default function InsuranceScreen() {
                     <View
                       style={[
                         styles.statusBadge,
-                        { backgroundColor: getStatusColor(record.status) + "20" },
+                        { backgroundColor: getStatusColor(status) + "20" },
                       ]}
                     >
-                      <Text style={[styles.statusText, { color: getStatusColor(record.status) }]}>
-                        {record.status}
+                      <Text style={[styles.statusText, { color: getStatusColor(status) }]}>
+                        {status}
                       </Text>
                     </View>
                   </View>
+
+                  {expiryWarn ? (
+                    <Text style={[styles.expiryWarn, expiryWarn.urgent && styles.expiryWarnUrgent]}>
+                      {expiryWarn.text}
+                    </Text>
+                  ) : null}
 
                   <View style={styles.recordDetails}>
                     <View style={styles.detailItem}>
@@ -338,7 +389,10 @@ export default function InsuranceScreen() {
 
                   <View style={styles.recordActions}>
                     {record.document_url && (
-                      <TouchableOpacity style={styles.viewBtn}>
+                      <TouchableOpacity
+                        style={styles.viewBtn}
+                        onPress={() => Linking.openURL(record.document_url!)}
+                      >
                         <Text style={styles.viewBtnText}>📄 View Document</Text>
                       </TouchableOpacity>
                     )}
@@ -351,7 +405,8 @@ export default function InsuranceScreen() {
                   </View>
                 </View>
               </SlideInView>
-            ))}
+            );
+            })}
           </View>
         )}
 
@@ -553,6 +608,22 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 20,
   },
+  statsRow: { flexDirection: "row", gap: spacing.sm, marginBottom: spacing.lg },
+  statChip: {
+    flex: 1,
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.sm,
+    alignItems: "center",
+  },
+  statChipAccent: { borderColor: colors.accent },
+  statChipWarn: { borderColor: colors.warning },
+  statValue: { ...typography.title, color: colors.text, fontSize: 18 },
+  statLabel: { ...typography.captionMuted, color: colors.textMuted, marginTop: 2 },
+  expiryWarn: { ...typography.caption, color: colors.warning, marginBottom: spacing.sm },
+  expiryWarnUrgent: { color: colors.errorLight, fontWeight: "700" },
   loadingContainer: {
     padding: spacing.xl,
     alignItems: "center",

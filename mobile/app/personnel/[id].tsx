@@ -9,10 +9,14 @@ import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 import { supabase } from "../../lib/supabase";
 import { getProfileIdAndRole, getVenueId } from "../../lib/auth";
+import { withAvatarUrls } from "../../lib/avatarUrls";
+import { Avatar } from "../../components/ui/Avatar";
 import { colors, typography, spacing, radius } from "../../theme";
 
 interface Personnel {
   id: string;
+  user_id: string | null;
+  avatar_url: string | null;
   display_name: string | null;
   first_name: string | null;
   last_name: string | null;
@@ -42,10 +46,13 @@ export default function PersonnelProfile() {
     (async () => {
       const { data } = await supabase
         .from("personnel")
-        .select("id, display_name, first_name, last_name, city, hourly_rate, shield_score, total_shifts, experience_years, bio, is_active, sia_license_number, sia_expiry_date")
+        .select("id, user_id, display_name, first_name, last_name, city, hourly_rate, shield_score, total_shifts, experience_years, bio, is_active, sia_license_number, sia_expiry_date")
         .eq("id", pid)
         .maybeSingle();
-      if (data) setPerson(data as Personnel);
+      if (data) {
+        const [withAvatar] = await withAvatarUrls([data as any]);
+        setPerson(withAvatar as Personnel);
+      }
 
       const { data: { user } } = await supabase.auth.getUser();
       if (user) {
@@ -96,7 +103,6 @@ export default function PersonnelProfile() {
   }
 
   const name = person.display_name || `${person.first_name || ""} ${person.last_name || ""}`.trim() || "Guard";
-  const initials = name.split(" ").map((w) => w.charAt(0).toUpperCase()).slice(0, 2).join("");
   const rate = person.hourly_rate ?? 16;
   const isAvailable = person.is_active;
   const isSiaVerified = !!person.sia_license_number;
@@ -115,9 +121,12 @@ export default function PersonnelProfile() {
 
         {/* Avatar + Name + Badges */}
         <View style={s.profileSection}>
-          <View style={s.avatar}>
-            <Text style={s.avatarText}>{initials}</Text>
-          </View>
+          <Avatar
+            name={name}
+            avatarUrl={person.avatar_url}
+            size={80}
+            style={{ marginBottom: spacing.md }}
+          />
           <Text style={s.name}>{name}</Text>
           <View style={s.badges}>
             {isAvailable && (

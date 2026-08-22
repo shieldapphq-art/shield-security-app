@@ -48,7 +48,7 @@ export function CallHistory() {
           const otherUserId = isOutgoing ? call.receiver_user_id : call.caller_user_id;
 
           const { data: profile } = await supabase
-            .from("profiles")
+            .from("profile_cards")
             .select("display_name, avatar_url, role")
             .eq("id", otherUserId)
             .single();

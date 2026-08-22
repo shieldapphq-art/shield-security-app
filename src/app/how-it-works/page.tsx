@@ -96,7 +96,7 @@ export default function HowItWorks() {
                 {[
                   { step: 1, title: "Sign up and verify your SIA licence", desc: "Create your profile with your SIA licence details, experience, and the hourly rate you want. Upload your licence for verification — this makes you stand out to venues.", icon: "🪪" },
                   { step: 2, title: "Set your availability", desc: "Tell Shield HQ when you're free to work. Set one-off availability or recurring weekly blocks. Update anytime from your phone.", icon: "📅" },
-                  { step: 3, title: "Get notified of matching shifts", desc: "When a venue posts a shift that matches your availability, location, and qualifications, you get an instant notification. Accept shifts Uber-style with one tap.", icon: "🔔" },
+                  { step: 3, title: "Get notified of matching shifts", desc: "When a venue posts a shift that matches your availability, location, and qualifications, you get an instant notification. Accept shifts with one tap.", icon: "🔔" },
                   { step: 4, title: "Work the shift", desc: "Check in on arrival with GPS verification. The venue sees you're on-site in real-time. Complete your shift and clock out through the app.", icon: "💼" },
                   { step: 5, title: "Get paid and build your reputation", desc: "Earnings go straight to your account with full transparency — you keep 90%, Shield HQ takes a small 10% fee. Build ratings and reviews that get you booked by top venues.", icon: "💷" },
                 ].map((item) => (

@@ -110,7 +110,6 @@ export function AppNav({ compact }: AppNavProps) {
               <div className="hidden md:flex items-center gap-0.5">
                 <NavLink href="/how-it-works">How it works</NavLink>
                 <NavLink href="/why-shield">Why Shield HQ</NavLink>
-                <NavLink href="/blog">Shield Weekly</NavLink>
                 <NavLink href="/signup/venue">For Venues</NavLink>
                 <NavLink href="/signup/personnel">For Security</NavLink>
               </div>

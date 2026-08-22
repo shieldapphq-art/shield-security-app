@@ -73,17 +73,32 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Load the assignment for this guard.
+    // Load the assignment for this guard. A shift keeps one row per guard ever
+    // rostered on it (the unique key is shift_id + personnel_id), so looking it
+    // up by shift alone returns several rows once a slot has been passed on —
+    // and maybeSingle() then yields nothing, which read as "Assignment not
+    // found". Scope to the caller and take their latest.
     let assignmentQuery = supabase
       .from("shift_assignments")
       .select("id, shift_id, personnel_id, agency_id, booking_id, status, event_name");
     assignmentQuery = assignment_id
       ? assignmentQuery.eq("id", assignment_id)
-      : assignmentQuery.eq("shift_id", shift_id as string);
+      : assignmentQuery
+          .eq("shift_id", shift_id as string)
+          .eq("personnel_id", personnel.id)
+          .order("created_at", { ascending: false })
+          .limit(1);
 
     const { data: assignment } = await assignmentQuery.maybeSingle();
     if (!assignment) {
-      return NextResponse.json({ error: "Assignment not found." }, { status: 404 });
+      return NextResponse.json(
+        {
+          error:
+            "You aren't rostered on this shift by an agency, so there's nothing to respond to. If you claimed it from the job board, cancel it instead.",
+          code: "assignment_not_found",
+        },
+        { status: 404 },
+      );
     }
     if (assignment.personnel_id !== personnel.id) {
       return NextResponse.json(

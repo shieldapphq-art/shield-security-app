@@ -1,9 +1,5 @@
-import { EventTemplates } from "@/components/venue/EventTemplates";
+import { redirect } from "next/navigation";
 
-export default function TemplatesPage() {
-  return (
-    <div className="p-4 sm:p-6 lg:p-8">
-      <EventTemplates />
-    </div>
-  );
+export default function VenueTemplatesRedirect() {
+  redirect("/d/venue/bookings");
 }

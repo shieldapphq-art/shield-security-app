@@ -6,6 +6,7 @@ import type {
   PersonnelUpdate,
   PersonnelWithAvailability 
 } from '../database.types';
+import { enrichPersonnelWithAvatars } from './avatarUrls';
 
 type TypedSupabaseClient = SupabaseClient<any>;
 
@@ -202,7 +203,7 @@ export async function searchPersonnel(
   supabase: TypedSupabaseClient,
   query: string,
   limit: number = 20
-): Promise<Personnel[]> {
+): Promise<(Personnel & { avatar_url: string | null })[]> {
   const { data, error } = await supabase
     .from('personnel')
     .select('*')
@@ -216,5 +217,5 @@ export async function searchPersonnel(
     return [];
   }
 
-  return data || [];
+  return enrichPersonnelWithAvatars(supabase, data || []);
 }

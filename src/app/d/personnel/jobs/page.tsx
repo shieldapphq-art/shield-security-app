@@ -4,6 +4,12 @@ import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { useSupabase, useUser } from "@/hooks";
 import Link from "next/link";
+import {
+  bookingDayHoldKey,
+  excludeBookingsGuardHolds,
+  groupOpenShifts,
+  type GroupedShift,
+} from "@/lib/shifts/marketplace";
 
 type Shift = {
   id: string;
@@ -18,6 +24,9 @@ type Shift = {
   attire_requirement?: string | null;
 };
 
+/** One job on the board, standing for every identical open slot behind it. */
+type AvailableJob = GroupedShift<Shift>;
+
 function extractAttireRequirement(briefNotes?: string | null): string | null {
   if (!briefNotes) return null;
   const match = briefNotes.match(/Attire requirement:\s*(.+)/i);
@@ -27,7 +36,7 @@ function extractAttireRequirement(briefNotes?: string | null): string | null {
 export default function JobsPage() {
   const supabase = useSupabase();
   const { user, loading: userLoading } = useUser();
-  const [availableShifts, setAvailableShifts] = useState<Shift[]>([]);
+  const [availableShifts, setAvailableShifts] = useState<AvailableJob[]>([]);
   const [myShifts, setMyShifts] = useState<Shift[]>([]);
   const [loading, setLoading] = useState(true);
   const [claiming, setClaiming] = useState<string | null>(null);
@@ -63,11 +72,13 @@ export default function JobsPage() {
         .is('personnel_id', null)
         .gte('scheduled_start', new Date().toISOString());
 
-      // Fetch my shifts - simple query
+      // Fetch my shifts - simple query. Slots the guard is off do not count as
+      // theirs, so they must not hide the job from the board either.
       const { data: mine } = await supabase
         .from('shifts')
-        .select('id, booking_id, role, hourly_rate, scheduled_start, scheduled_end')
+        .select('id, booking_id, role, hourly_rate, scheduled_start, scheduled_end, status')
         .eq('personnel_id', personnelData.id)
+        .not('status', 'in', '(cancelled,declined)')
         .gte('scheduled_start', new Date().toISOString());
 
       // Get all booking IDs to fetch booking details
@@ -139,8 +150,24 @@ export default function JobsPage() {
           return true;
         });
       };
-      
-      setAvailableShifts(dedup((available || []).map(formatShift)));
+
+      // One slot per booking *day* — other days of a multi-day event stay open.
+      const heldBookingDays = new Set(
+        (mine || [])
+          .filter(
+            (s) =>
+              s.booking_id &&
+              s.scheduled_start &&
+              ["pending", "accepted", "checked_in"].includes(s.status),
+          )
+          .map((s) => bookingDayHoldKey(s.booking_id, s.scheduled_start)),
+      );
+
+      setAvailableShifts(
+        groupOpenShifts(
+          excludeBookingsGuardHolds(dedup((available || []).map(formatShift)), heldBookingDays),
+        ),
+      );
       setMyShifts(dedup((mine || []).map(formatShift)));
       setLoading(false);
     }
@@ -171,7 +198,7 @@ export default function JobsPage() {
     return ((new Date(end).getTime() - new Date(start).getTime()) / 3600000).toFixed(1);
   };
 
-  const claimShift = async (shift: Shift) => {
+  const claimShift = async (shift: AvailableJob) => {
     if (!personnel) return;
 
     const isVerified =
@@ -202,24 +229,41 @@ export default function JobsPage() {
     
     try {
       // Use atomic claim function - prevents double booking!
-      const { data: result, error } = await supabase
-        .rpc('claim_shift', {
-          p_shift_id: shift.id,
-          p_personnel_id: personnel.id
-        });
-      
-      console.log('Claim result:', result, error);
-      
+      // The listing covers several identical slots, so losing the race on one
+      // just means taking the next one.
+      let result: any = null;
+      let error: any = null;
+      for (const slotId of shift.shift_ids) {
+        ({ data: result, error } = await supabase
+          .rpc('claim_shift', {
+            p_shift_id: slotId,
+            p_personnel_id: personnel.id
+          }));
+        console.log('Claim result:', result, error);
+        if (!error && result?.success) break;
+        if (result?.error !== 'ALREADY_CLAIMED') break;
+      }
+
       // Handle the result
       if (error || !result?.success) {
-        // Someone else got it first!
         if (result?.error === 'ALREADY_CLAIMED') {
-          alert("⚡ Too slow! This shift was just claimed by another guard.");
+          alert(
+            shift.positions > 1
+              ? "⚡ Too slow! Every position on this job has just been filled."
+              : "⚡ Too slow! This shift was just claimed by another guard."
+          );
+          setAvailableShifts(prev =>
+            prev.filter(s => !shift.shift_ids.includes(s.id) && s.id !== shift.id),
+          );
         } else {
           alert(result?.message || "Failed to claim. Try again.");
+          const claimedDayKey = bookingDayHoldKey(shift.booking_id, shift.scheduled_start);
+          setAvailableShifts(prev =>
+            prev.filter(
+              s => bookingDayHoldKey(s.booking_id, s.scheduled_start) !== claimedDayKey,
+            ),
+          );
         }
-        // Remove from available list since it's gone
-        setAvailableShifts(prev => prev.filter(s => s.id !== shift.id));
         setClaiming(null);
         return;
       }
@@ -258,8 +302,13 @@ export default function JobsPage() {
         console.error('Mission Control chat error (non-critical):', chatErr);
       }
 
-      // Move to my shifts
-      setAvailableShifts(prev => prev.filter(s => s.id !== shift.id));
+      // Hide only this day's remaining slots — other days stay claimable.
+      const claimedDayKey = bookingDayHoldKey(shift.booking_id, shift.scheduled_start);
+      setAvailableShifts(prev =>
+        prev.filter(
+          s => bookingDayHoldKey(s.booking_id, s.scheduled_start) !== claimedDayKey,
+        ),
+      );
       setMyShifts(prev => [...prev, shift]);
       
       alert("✅ Shift claimed! You're confirmed for this job. Mission Control is now active!");
@@ -304,7 +353,7 @@ export default function JobsPage() {
           <div className="mt-2 bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-4 py-2.5 flex items-center gap-2">
             <div className="w-2 h-2 bg-emerald-400 rounded-full animate-pulse"></div>
             <span className="text-emerald-400 font-medium">
-              {availableShifts.length} shift{availableShifts.length !== 1 ? 's' : ''} available - claim now!
+              {availableShifts.length} job{availableShifts.length !== 1 ? 's' : ''} available - claim now!
             </span>
           </div>
         )}
@@ -377,6 +426,11 @@ export default function JobsPage() {
                       <span className="bg-white/10 text-zinc-300 text-sm px-3 py-1.5 rounded-lg">
                         {shift.role}
                       </span>
+                      {shift.positions > 1 && (
+                        <span className="bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-sm px-3 py-1.5 rounded-lg">
+                          👥 {shift.positions} spots left
+                        </span>
+                      )}
                       {shift.attire_requirement && (
                         <span className="bg-blue-500/20 border border-blue-400/40 text-blue-300 text-sm px-3 py-1.5 rounded-lg">
                           👔 {shift.attire_requirement}

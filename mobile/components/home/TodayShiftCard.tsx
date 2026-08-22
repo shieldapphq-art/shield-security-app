@@ -14,6 +14,7 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 import { colors, typography, spacing, radius } from "../../theme";
+import { roleLabel } from "../../lib/roles";
 
 interface TodayShiftCardProps {
   venueName: string;
@@ -162,7 +163,7 @@ export function TodayShiftCard({
             </View>
             <View style={styles.detailItem}>
               <Text style={styles.detailIcon}>🛡️</Text>
-              <Text style={styles.detailText}>{role}</Text>
+              <Text style={styles.detailText}>{roleLabel(role)}</Text>
             </View>
           </View>
 

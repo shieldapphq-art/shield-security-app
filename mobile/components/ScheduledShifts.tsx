@@ -1,6 +1,9 @@
 /**
- * My Scheduled Shifts — roster shifts the guard's agency has placed them on.
- * Tap a card to open full shift details; decline from there if needed.
+ * My Shifts — every shift the guard is booked on, whether an agency rostered
+ * them or they claimed it off the job board. This is the only list of a guard's
+ * own shifts: splitting it by how the shift was won just meant the same shift
+ * showed up twice on one screen, or fell between the two lists and vanished.
+ * Tap a card to open full shift details; decline or cancel from there.
  */
 
 import { useState, useEffect, useCallback } from "react";
@@ -152,8 +155,10 @@ function buildAssignment(
     hourly_rate: assignment?.hourly_rate ?? shift.hourly_rate ?? null,
     scheduled_start: shift.scheduled_start ?? assignment?.scheduled_start ?? null,
     scheduled_end: shift.scheduled_end ?? assignment?.scheduled_end ?? null,
+    // Prefer the address over the site label: labels are often just the event
+    // name again, which tells a guard nothing about where to turn up.
     location_text:
-      assignment?.location_text ?? booking?.site_label ?? booking?.site_address_text ?? null,
+      assignment?.location_text ?? booking?.site_address_text ?? booking?.site_label ?? null,
     agency_name: agencyName,
     actual_start: shift.actual_start ?? null,
     actual_end: shift.actual_end ?? null,
@@ -164,24 +169,15 @@ function buildAssignment(
   };
 }
 
-function isAgencyRosterShift(
-  shift: ShiftRow,
-  booking: BookingRow | undefined,
-  assignmentByShiftId: Map<string, AssignmentRow>,
-): boolean {
-  if (assignmentByShiftId.has(shift.id)) return true;
-  if (shift.agency_id) return true;
-  if (booking?.agency_id) return true;
-  if (booking?.self_managed) return true;
-  return false;
-}
-
 export function ScheduledShifts({
   onCountChange,
   hideWhenEmpty,
+  refreshKey,
 }: {
   onCountChange?: (n: number) => void;
   hideWhenEmpty?: boolean;
+  /** Bump to reload immediately instead of waiting for the next poll. */
+  refreshKey?: number;
 }) {
   const [upcoming, setUpcoming] = useState<Assignment[]>([]);
   const [past, setPast] = useState<Assignment[]>([]);
@@ -275,13 +271,6 @@ export function ScheduledShifts({
       for (const shift of shiftRows) {
         if (seen.has(shift.id)) continue;
         const booking = shift.booking_id ? bookingsById.get(shift.booking_id) : undefined;
-        const isPastWork = shiftHasRecordedWork({
-          status: shift.status,
-          actual_start: shift.actual_start,
-        });
-        // Upcoming: agency roster only. Past: any shift this guard worked.
-        if (!isPastWork && !isAgencyRosterShift(shift, booking, assignmentByShiftId)) continue;
-
         seen.add(shift.id);
         const item = buildAssignment(shift, booking, assignmentByShiftId.get(shift.id));
         const bucket = bucketForShift(
@@ -317,7 +306,7 @@ export function ScheduledShifts({
     load();
     const interval = setInterval(load, 15000);
     return () => clearInterval(interval);
-  }, [load]);
+  }, [load, refreshKey]);
 
   const visible = filter === "upcoming" ? upcoming : past;
 
@@ -378,8 +367,8 @@ export function ScheduledShifts({
           </Text>
           <Text style={styles.emptySubtitle}>
             {filter === "upcoming"
-              ? "Agency shifts you're confirmed for will appear here."
-              : "Completed roster shifts from the last 60 days will show here."}
+              ? "Shifts you claim or get rostered onto will appear here."
+              : "Shifts you worked in the last 60 days will show here."}
           </Text>
         </View>
       ) : (

@@ -46,6 +46,8 @@ import {
 } from "../../components/home";
 import { AnimatedBackground } from "../../components/ui/AnimatedBackground";
 import { LiveIndicator } from "../../components/ui/LiveIndicator";
+import { Avatar } from "../../components/ui/Avatar";
+import { withAvatarUrls } from "../../lib/avatarUrls";
 import {
   EnhancedGreeting,
   EnhancedStats,
@@ -55,16 +57,6 @@ import {
 } from "../../components/home/EnhancedDashboard";
 import { GuestGate } from "../../components/auth/GuestGate";
 import { LocationPermissionBanner } from "../../components/auth/LocationPermissionBanner";
-
-function personnelInitials(name: string | null | undefined): string {
-  const n = (name || "?").trim();
-  if (!n) return "?";
-  const parts = n.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return `${parts[0].charAt(0)}${parts[1].charAt(0)}`.toUpperCase();
-  }
-  return n.slice(0, 2).toUpperCase();
-}
 
 function normalizeDisplayName(name: string | null | undefined): string | null {
   const raw = (name || "").trim();
@@ -78,18 +70,21 @@ function normalizeDisplayName(name: string | null | undefined): string | null {
 const { width } = Dimensions.get("window");
 
 function VenuePersonnelList() {
-  const [staff, setStaff] = useState<{ id: string; display_name: string | null; shield_score: number | null; total_shifts: number | null; hourly_rate: number | null; city: string | null }[]>([]);
+  const [staff, setStaff] = useState<{ id: string; display_name: string | null; shield_score: number | null; total_shifts: number | null; hourly_rate: number | null; city: string | null; avatar_url?: string | null }[]>([]);
 
   useEffect(() => {
     if (!supabase) return;
     (async () => {
       const { data } = await supabase
         .from("personnel")
-        .select("id, display_name, shield_score, total_shifts, hourly_rate, city")
+        .select("id, user_id, display_name, shield_score, total_shifts, hourly_rate, city")
         .eq("is_active", true)
         .order("shield_score", { ascending: false })
         .limit(6);
-      if (data) setStaff(data as any[]);
+      if (!data) return;
+
+      const rows = data as any[];
+      setStaff(await withAvatarUrls(rows));
     })();
   }, []);
 
@@ -100,7 +95,6 @@ function VenuePersonnelList() {
   return (
     <>
       {staff.map((p) => {
-        const initials = (p.display_name || "?").split(" ").map(w => w.charAt(0).toUpperCase()).slice(0, 2).join("");
         return (
           <TouchableOpacity
             key={p.id}
@@ -108,9 +102,12 @@ function VenuePersonnelList() {
             onPress={() => router.push(`/personnel/${p.id}`)}
             activeOpacity={0.75}
           >
-            <View style={personnelStyles.avatar}>
-              <Text style={personnelStyles.avatarText}>{initials}</Text>
-            </View>
+            <Avatar
+              name={p.display_name}
+              avatarUrl={p.avatar_url}
+              size={40}
+              style={{ marginRight: spacing.md }}
+            />
             <View style={personnelStyles.info}>
               <Text style={personnelStyles.name}>{p.display_name || "Guard"}</Text>
               <View style={personnelStyles.metaRow}>
@@ -257,6 +254,7 @@ function AccountTabContent() {
   const [refreshing, setRefreshing] = useState(false);
   const [unreadMessages, setUnreadMessages] = useState(0);
   const [personnelId, setPersonnelId] = useState<string | null>(null);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [activeVenueTab, setActiveVenueTab] = useState("overview");
   const skipFocusReloadRef = useRef(true);
   const [personnelMeta, setPersonnelMeta] = useState<{
@@ -312,6 +310,13 @@ function AccountTabContent() {
     
     const effectiveRole = profileData.role || metaRole;
     setRole(effectiveRole || null);
+
+    const { data: profileRow } = await supabase
+      .from("profiles")
+      .select("avatar_url")
+      .or(`id.eq.${profileData.profileId},user_id.eq.${session.user.id}`)
+      .maybeSingle();
+    setAvatarUrl((profileRow as { avatar_url?: string | null } | null)?.avatar_url ?? null);
 
     if (effectiveRole === "personnel") {
       const pid = await getPersonnelId(supabase, profileData.profileId);
@@ -731,12 +736,6 @@ function AccountTabContent() {
       onPress: () => router.push("/cv"),
     },
     {
-      id: "training",
-      icon: "🎓",
-      label: "Training",
-      onPress: () => router.push("/training"),
-    },
-    {
       id: "documents",
       icon: "📄",
       label: "Documents",
@@ -747,12 +746,6 @@ function AccountTabContent() {
       icon: "⭐",
       label: "Reviews",
       onPress: () => router.push("/reviews"),
-    },
-    {
-      id: "trophies",
-      icon: "🏆",
-      label: "Trophies",
-      onPress: () => router.push("/trophies"),
     },
     {
       id: "profile",
@@ -994,11 +987,7 @@ function AccountTabContent() {
               activeOpacity={0.85}
             >
               <LinearGradient colors={gradients.card} style={styles.profileHeaderInner}>
-                <View style={styles.profileAvatar}>
-                  <Text style={styles.profileAvatarText}>
-                    {personnelInitials(displayName)}
-                  </Text>
-                </View>
+                <Avatar name={displayName} avatarUrl={avatarUrl} size={56} />
                 <View style={styles.profileHeaderBody}>
                   <Text style={styles.profileHeaderName} numberOfLines={1}>
                     {displayName || "Guard"}
@@ -1186,8 +1175,7 @@ function AccountTabContent() {
               />
               <AccountSettingsRow icon="📋" label="My digital CV" onPress={() => router.push("/cv")} />
               <AccountSettingsRow icon="📄" label="Documents" onPress={() => router.push("/documents")} />
-              <AccountSettingsRow icon="🎓" label="Training" onPress={() => router.push("/training")} />
-              <AccountSettingsRow icon="🏆" label="Trophies" onPress={() => router.push("/trophies")} />
+              <AccountSettingsRow icon="🧾" label="Expenses" onPress={() => router.push("/expenses")} />
             </View>
 
             <Text style={styles.accountSectionHeading}>Work preferences</Text>

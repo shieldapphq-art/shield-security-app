@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { useSupabase, useUser } from "@/hooks/useSupabase";
 import { ProfileAvatarUpload } from "@/components/personnel/ProfileAvatarUpload";
+import { roleLabel } from "@/lib/roles";
 
 export default function ProfilePage() {
   const supabase = useSupabase();
@@ -257,7 +258,7 @@ export default function ProfilePage() {
           <div className="flex flex-wrap gap-2">
             {profile.skills.map(skill => (
               <span key={skill} className="bg-white/10 text-white px-3 py-1.5 rounded-lg text-sm">
-                {skill}
+                {roleLabel(skill)}
               </span>
             ))}
             <button className="bg-white/5 text-zinc-400 hover:text-white px-3 py-1.5 rounded-lg text-sm border border-dashed border-white/20 hover:border-white/40 transition">

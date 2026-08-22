@@ -17,10 +17,7 @@ import { router } from "expo-router";
 import { colors, typography, spacing, radius } from "../theme";
 import { supabase } from "../lib/supabase";
 import { getProfileIdAndRole, getPersonnelId } from "../lib/auth";
-import { getTrainingCompletions } from "../lib/trainingProgress";
 import { GuestGate } from "../components/auth/GuestGate";
-import { TROPHY_DEFS } from "../data/trophies";
-import { dayKey, splitTrophies, type TrophyStats } from "../lib/trophyEngine";
 import { BackButton } from "../components/ui/BackButton";
 
 type VenueSummary = {
@@ -48,8 +45,6 @@ type CvData = {
   avgRating: number;
   reviewCount: number;
   topVenues: VenueSummary[];
-  trainingBadges: string[];
-  earnedTrophies: { id: string; name: string; icon: string }[];
   certificates: Certificate[];
 };
 
@@ -74,7 +69,6 @@ function buildCvSummary(data: CvData): string {
     `${data.displayName} is a ${data.isVerified ? "verified" : "actively verifying"} security professional on Shield.`,
     `Completed ${data.totalShifts} shifts (${data.totalHours} hours) across trusted venues with Shield Score ${data.shieldScore}.`,
     `${ratingPart}.`,
-    `Holds ${data.trainingBadges.length} training badge${data.trainingBadges.length === 1 ? "" : "s"} and ${data.earnedTrophies.length} earned trophies.`,
   ].join(" ");
 }
 
@@ -82,8 +76,6 @@ function buildCvHtml(data: CvData): string {
   const topVenues = data.topVenues
     .map((v) => `<li><strong>${htmlEscape(v.name)}</strong> - ${v.shifts} shifts, ${Math.round(v.hours)} hours</li>`)
     .join("");
-  const badges = data.trainingBadges.map((b) => `<li>${htmlEscape(b)}</li>`).join("");
-  const trophies = data.earnedTrophies.map((t) => `<li>${htmlEscape(`${t.icon} ${t.name}`)}</li>`).join("");
   const certs = data.certificates
     .map((c) => {
       const status = c.status === "verified" ? "Verified" : "Pending";
@@ -120,12 +112,6 @@ function buildCvHtml(data: CvData): string {
 
       <h2>Work History (Top Venues)</h2>
       <ul>${topVenues || "<li>No completed shifts yet</li>"}</ul>
-
-      <h2>Training Badges</h2>
-      <ul>${badges || "<li>No training badges yet</li>"}</ul>
-
-      <h2>Trophies Earned</h2>
-      <ul>${trophies || "<li>No trophies yet</li>"}</ul>
 
       <h2>Certifications & Documents</h2>
       <ul>${certs || "<li>No documents uploaded yet</li>"}</ul>
@@ -166,7 +152,7 @@ function DigitalCVScreenContent() {
         return;
       }
 
-      const [personnelRes, shiftsRes, reviewsRes, completions, docsRes] = await Promise.all([
+      const [personnelRes, shiftsRes, reviewsRes, docsRes] = await Promise.all([
         supabase
           .from("personnel")
           .select("display_name,sia_license_number,sia_verified,created_at,shield_score")
@@ -179,7 +165,6 @@ function DigitalCVScreenContent() {
           .eq("status", "completed")
           .order("scheduled_start", { ascending: false }),
         supabase.from("reviews").select("overall_rating").eq("reviewee_id", personnelId),
-        getTrainingCompletions(supabase, personnelId),
         supabase
           .from("user_documents")
           .select("id,title,document_type,verification_status,expiry_date,created_at")
@@ -193,9 +178,6 @@ function DigitalCVScreenContent() {
       const docs = (docsRes.data || []) as any[];
 
       const byVenue = new Map<string, VenueSummary>();
-      const byDay = new Map<string, number>();
-      let night = 0;
-      let morning = 0;
       let totalHours = 0;
 
       shifts.forEach((s) => {
@@ -204,12 +186,7 @@ function DigitalCVScreenContent() {
         const start = new Date(s.scheduled_start);
         const end = s.scheduled_end ? new Date(s.scheduled_end) : null;
         const hours = end ? Math.max(0, (end.getTime() - start.getTime()) / 3600000) : 8;
-        const key = dayKey(s.scheduled_start);
-        byDay.set(key, (byDay.get(key) || 0) + 1);
         totalHours += hours;
-        const hour = start.getHours();
-        if (hour >= 21 || hour <= 5) night += 1;
-        if (hour >= 5 && hour <= 9) morning += 1;
 
         const existing = byVenue.get(venue) || { name: venue, shifts: 0, hours: 0 };
         existing.shifts += 1;
@@ -219,33 +196,18 @@ function DigitalCVScreenContent() {
 
       const ratings = reviews.map((r) => Number(r.overall_rating || 0)).filter((n) => n > 0);
       const avgRating = ratings.length ? ratings.reduce((a, b) => a + b, 0) / ratings.length : 0;
-      const maxShiftsSingleDay = Array.from(byDay.values()).reduce((m, n) => Math.max(m, n), 0);
-      const stats: TrophyStats = {
-        completedShifts: shifts.length,
-        shieldScore: Number(personnel?.shield_score || 0),
-        trainingCount: completions.length,
-        reviewCount: ratings.length,
-        avgRating,
-        activeDays: byDay.size,
-        nightShifts: night,
-        morningShifts: morning,
-        maxShiftsSingleDay,
-      };
-      const { earned } = splitTrophies(TROPHY_DEFS, stats);
 
       setData({
         displayName: personnel?.display_name || user.user_metadata?.display_name || "Shield Personnel",
         memberSince: formatMonthYear(personnel?.created_at),
         siaNumber: personnel?.sia_license_number || null,
         isVerified: Boolean(personnel?.sia_verified),
-        shieldScore: stats.shieldScore,
-        totalShifts: stats.completedShifts,
+        shieldScore: Number(personnel?.shield_score || 0),
+        totalShifts: shifts.length,
         totalHours: Math.round(totalHours),
-        avgRating: stats.avgRating,
-        reviewCount: stats.reviewCount,
+        avgRating,
+        reviewCount: ratings.length,
         topVenues: Array.from(byVenue.values()).sort((a, b) => b.shifts - a.shifts).slice(0, 8),
-        trainingBadges: completions.map((c) => c.badge_name).filter(Boolean).slice(0, 12),
-        earnedTrophies: earned.slice(0, 20).map((t) => ({ id: t.id, name: t.name, icon: t.icon })),
         certificates: docs.slice(0, 10).map((d: any) => ({
           id: d.id,
           name: d.title || d.document_type || "Certification",
@@ -397,30 +359,6 @@ function DigitalCVScreenContent() {
           </View>
 
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Training Badges</Text>
-            <View style={styles.chipsWrap}>
-              {(data?.trainingBadges || []).map((badge) => (
-                <View key={badge} style={styles.chip}>
-                  <Text style={styles.chipText}>🎓 {badge}</Text>
-                </View>
-              ))}
-              {(data?.trainingBadges || []).length === 0 && <Text style={styles.emptyText}>No training badges yet.</Text>}
-            </View>
-          </View>
-
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Trophies Earned</Text>
-            <View style={styles.chipsWrap}>
-              {(data?.earnedTrophies || []).slice(0, 12).map((t) => (
-                <View key={t.id} style={styles.chip}>
-                  <Text style={styles.chipText}>{t.icon} {t.name}</Text>
-                </View>
-              ))}
-              {(data?.earnedTrophies || []).length === 0 && <Text style={styles.emptyText}>No trophies yet.</Text>}
-            </View>
-          </View>
-
-          <View style={styles.section}>
             <Text style={styles.sectionTitle}>SIA Certification & Documents</Text>
             {(data?.certificates || []).length === 0 ? (
               <Text style={styles.emptyText}>No uploaded certifications yet.</Text>
@@ -535,16 +473,6 @@ const styles = StyleSheet.create({
   },
   itemTitle: { ...typography.body, color: colors.text, fontWeight: "600" },
   itemSub: { ...typography.caption, color: colors.textMuted, marginTop: 4 },
-  chipsWrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
-  chip: {
-    backgroundColor: colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-  },
-  chipText: { ...typography.caption, color: colors.text },
   linkText: { ...typography.caption, color: colors.accent, marginTop: spacing.sm, fontWeight: "600" },
   emptyText: { ...typography.caption, color: colors.textMuted },
   loadingText: { ...typography.caption, color: colors.textMuted, textAlign: "center", marginTop: spacing.md },

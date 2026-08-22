@@ -110,11 +110,11 @@ export default function HelpCentrePage() {
             </div>
           </Link>
 
+          {dashboardRole === "personnel" && (
           <button
             type="button"
             onClick={() => window.dispatchEvent(new CustomEvent("shield-ai:open"))}
-            disabled={!dashboardRole}
-            className="glass-strong group rounded-2xl p-5 text-left transition hover:bg-white/[0.04] disabled:cursor-not-allowed disabled:opacity-50"
+            className="glass-strong group rounded-2xl p-5 text-left transition hover:bg-white/[0.04]"
           >
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-purple-500/15 text-purple-400">
@@ -127,11 +127,12 @@ export default function HelpCentrePage() {
                   Ask Shield AI
                 </div>
                 <div className="text-sm text-zinc-400">
-                  {dashboardRole ? "Instant answers, any time" : "Log in to use the assistant"}
+                  Instant answers, any time
                 </div>
               </div>
             </div>
           </button>
+          )}
         </div>
 
         {/* Search */}
@@ -220,7 +221,7 @@ export default function HelpCentrePage() {
       </main>
 
       {/* Floating assistant so "Ask Shield AI" works on this page too */}
-      {dashboardRole && (
+      {dashboardRole === "personnel" && (
         <ShieldAIFloating
           userRole={dashboardRole}
           userName={user?.email ?? undefined}

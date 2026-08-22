@@ -75,7 +75,7 @@ export function VenueDashboardTabs({
     <div className="min-h-0 flex-1 flex flex-col">
       <div className="shrink-0 px-4 pt-4 sm:px-6">
         <div className="flex rounded-xl bg-white/[0.04] p-1">
-          {(["live", "personnel", "agencies", "bookings"] as const).map((t) => (
+          {(["live", "personnel", "bookings"] as const).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -147,7 +147,7 @@ export function VenueDashboardTabs({
             </div>
             <h2 className="font-display text-xl font-semibold text-white">Agencies Coming Soon</h2>
             <p className="mt-2 max-w-sm text-sm text-zinc-400">
-              We&apos;re building agency partnerships so you can book entire teams. Stay tuned for updates.
+              We&apos;re focused on letting you book individual guards first. Agency team booking will come later.
             </p>
             <span className="mt-4 inline-flex items-center rounded-full bg-blue-500/10 border border-blue-500/20 px-4 py-1.5 text-xs font-medium text-blue-400">
               Coming Soon

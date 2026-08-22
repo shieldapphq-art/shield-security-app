@@ -28,6 +28,8 @@ import {
   type ShiftMissionSummary,
 } from "@/lib/mission-control/chatBuckets";
 import { CallButton } from "@/components/calling/CallButton";
+import { VoiceRoom } from "@/components/mission-control/VoiceRoom";
+import { useLiveVoiceChats } from "@/hooks/useLiveVoiceChats";
 
 type ShiftForChat = {
   id: string;
@@ -54,6 +56,7 @@ export default function PersonnelMissionControlPage() {
   const [personnelPid, setPersonnelPid] = useState<string | null>(null);
   const didPickInitialChat = useRef(false);
   const [activeChat, setActiveChat] = useState<GroupChat | null>(null);
+  const liveVoiceChatIds = useLiveVoiceChats(chats.map((c) => c.id));
   const [members, setMembers] = useState<GroupChatMember[]>([]);
   const [messages, setMessages] = useState<GroupChatMessage[]>([]);
   const [newMessage, setNewMessage] = useState("");
@@ -565,6 +568,12 @@ export default function PersonnelMissionControlPage() {
                           ) : null}
                         </p>
                       </div>
+                      {liveVoiceChatIds.has(chat.id) && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                          Live
+                        </span>
+                      )}
                     </div>
                   </button>
                 );
@@ -649,6 +658,15 @@ export default function PersonnelMissionControlPage() {
                 )}
               </div>
             </div>
+          </div>
+
+          <div className="px-4 pt-2">
+            <VoiceRoom
+              chatId={activeChat.id}
+              userId={userId}
+              isOwner={members.find((m) => m.user_id === userId)?.role === "owner"}
+              members={members}
+            />
           </div>
 
           {/* ── Shift Status Bar ── */}

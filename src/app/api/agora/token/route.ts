@@ -1,9 +1,16 @@
 /**
  * Agora Token Server
  * Generates RTC tokens for secure voice/video calls
- * 
+ *
  * POST /api/agora/token
- * Body: { channelName: string, uid: number, role?: 'publisher' | 'subscriber' }
+ * Body: {
+ *   channelName: string,
+ *   uid: number,
+ *   role?: 'publisher' | 'subscriber',
+ *   sessionId?: string   // group voice room: the requested role is ignored and
+ *                        // derived from group_call_participants so a listener
+ *                        // can never obtain a publisher token
+ * }
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -16,6 +23,28 @@ const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
 
 const TOKEN_EXPIRATION_SECONDS = 3600;
+
+/**
+ * For a voice room, the source of truth for whether someone may publish is
+ * their participant row, not whatever the client asked for. Returns "publisher"
+ * for host/speaker, "subscriber" for a listener, and null if they are not in
+ * the room (which the caller treats as forbidden).
+ */
+async function resolveGroupRole(
+  sessionId: string,
+  userId: string,
+): Promise<"publisher" | "subscriber" | null> {
+  const admin = createClient(supabaseUrl, supabaseServiceKey);
+  const { data } = await admin
+    .from("group_call_participants")
+    .select("role")
+    .eq("session_id", sessionId)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (!data) return null;
+  return data.role === "host" || data.role === "speaker" ? "publisher" : "subscriber";
+}
 
 async function getAuthUserId(request: NextRequest): Promise<string | null> {
   const authHeader = request.headers.get("authorization");
@@ -50,7 +79,7 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const { channelName, uid, role = "publisher" } = body;
+    const { channelName, uid, role = "publisher", sessionId } = body;
 
     // Validate required fields
     if (!channelName) {
@@ -67,8 +96,22 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // For a group voice room the grant is decided by the participant row, so a
+    // listener cannot mint themselves a publisher token by asking for one.
+    let effectiveRole: "publisher" | "subscriber" = role === "subscriber" ? "subscriber" : "publisher";
+    if (sessionId) {
+      const resolved = await resolveGroupRole(sessionId, userId);
+      if (!resolved) {
+        return NextResponse.json(
+          { error: "You are not in this voice room" },
+          { status: 403 }
+        );
+      }
+      effectiveRole = resolved;
+    }
+
     // Determine Agora role
-    const agoraRole = role === "subscriber" ? RtcRole.SUBSCRIBER : RtcRole.PUBLISHER;
+    const agoraRole = effectiveRole === "subscriber" ? RtcRole.SUBSCRIBER : RtcRole.PUBLISHER;
 
     // Calculate expiration time
     const currentTime = Math.floor(Date.now() / 1000);
@@ -89,6 +132,7 @@ export async function POST(request: NextRequest) {
       appId: APP_ID,
       channelName,
       uid,
+      role: effectiveRole,
       expiresAt: privilegeExpireTime,
     });
   } catch (error: any) {

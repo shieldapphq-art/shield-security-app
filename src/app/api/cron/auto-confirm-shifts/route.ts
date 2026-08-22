@@ -12,17 +12,12 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import Stripe from "stripe";
-import { executeGuardPayoutTransfer } from "@/lib/shifts/guardPayoutRelease";
 import { analyzeShiftAttendance } from "@/lib/shifts/attendanceAnalysis";
 import { sendPushNotification } from "@/lib/notifications/push-service";
 import { requireCronAuth } from "@/lib/auth/cronAuth";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const stripeSecretKey = process.env.STRIPE_SECRET_KEY!;
-
-const stripe = new Stripe(stripeSecretKey, { apiVersion: "2026-01-28.clover" });
 
 export async function GET(request: NextRequest) {
   const denied = requireCronAuth(request);
@@ -180,90 +175,15 @@ export async function GET(request: NextRequest) {
 
     console.log(`[AUTO-CONFIRM] Auto-confirmed ${count || 0} shifts`);
 
-    const { data: pendingEscrows, error: escrowErr } = await supabase
-      .from("escrow_transactions")
-      .select("id, shift_id, amount, booking_id")
-      .eq("transaction_type", "guard_payout")
-      .eq("status", "pending")
-      .limit(50);
-
-    if (escrowErr) {
-      console.error("[AUTO-CONFIRM] Escrow query error:", escrowErr);
-    }
-
-    let payoutsProcessed = 0;
-    let payoutsFailed = 0;
-
-    for (const escrow of pendingEscrows || []) {
-      if (!escrow.shift_id) continue;
-
-      const { data: shift } = await supabase
-        .from("shifts")
-        .select("personnel_id, booking_id")
-        .eq("id", escrow.shift_id)
-        .single();
-
-      if (!shift?.personnel_id) continue;
-
-      const { data: personnel } = await supabase
-        .from("personnel")
-        .select("user_id")
-        .eq("id", shift.personnel_id)
-        .single();
-
-      if (!personnel?.user_id) continue;
-
-      const { data: sp } = await supabase
-        .from("shift_payments")
-        .select("id, personnel_net")
-        .eq("shift_id", escrow.shift_id)
-        .maybeSingle();
-
-      if (!sp?.id) continue;
-
-      const result = await executeGuardPayoutTransfer({
-        supabase,
-        stripe,
-        shiftId: escrow.shift_id,
-        bookingId: escrow.booking_id,
-        escrowTransactionId: escrow.id,
-        personnelAuthUserId: personnel.user_id,
-        payment: {
-          id: sp.id,
-          personnel_net: sp.personnel_net ?? escrow.amount ?? 0,
-        },
-      });
-
-      if (result.ok) {
-        if (personnel.user_id) {
-          await supabase.from("notifications").insert({
-            user_id: personnel.user_id,
-            type: "payment",
-            title: "💰 Payment Released!",
-            body: `Your shift payment of £${((sp.personnel_net ?? escrow.amount ?? 0) / 100).toFixed(2)} has been auto-released.`,
-            data: {
-              shift_id: escrow.shift_id,
-              amount: sp.personnel_net ?? escrow.amount,
-              auto_confirmed: true,
-            },
-          });
-        }
-        payoutsProcessed++;
-      } else if (!result.skipped) {
-        console.error(
-          `[AUTO-CONFIRM] Stripe error for escrow ${escrow.id}:`,
-          result.error,
-        );
-        payoutsFailed++;
-      }
-    }
+    // Payouts are no longer released here. Auto-confirm only APPROVES shifts and
+    // leaves a pending guard_payout escrow row; the weekly guard-payout batch
+    // (/api/cron/weekly-guard-payouts) releases the money once the venue's
+    // payment has cleared and the guard's Connect account can receive it.
 
     return NextResponse.json({
       success: true,
       shifts_auto_confirmed: count || 0,
       shifts_flagged_for_review: flagged,
-      payouts_processed: payoutsProcessed,
-      payouts_failed: payoutsFailed,
       timestamp: new Date().toISOString(),
     });
   } catch (error: unknown) {

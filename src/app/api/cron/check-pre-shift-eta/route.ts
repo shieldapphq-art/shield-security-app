@@ -120,11 +120,18 @@ export async function GET(request: NextRequest) {
       // as the fallback. This matches what the check-in API does.
       const { data: booking } = await supabase
         .from("bookings")
-        .select("id, venue_id, event_name, venue_location_id, site_latitude, site_longitude")
+        .select(
+          "id, venue_id, agency_id, event_name, site_label, venue_location_id, site_latitude, site_longitude",
+        )
         .eq("id", shift.booking_id)
         .single();
 
-      if (!booking?.venue_id) continue;
+      // Venue-owned or agency-owned bookings both get travel-risk evaluation.
+      if (!booking?.venue_id && !(booking as { agency_id?: string | null } | null)?.agency_id) {
+        continue;
+      }
+
+      const bookingAgencyId = (booking as { agency_id?: string | null }).agency_id ?? null;
 
       // Drawn geofence (optional): booking snapshot/override → linked saved
       // site → none. Fetched tolerantly so a pre-0057 schema still runs.
@@ -160,9 +167,13 @@ export async function GET(request: NextRequest) {
         typeof booking.site_latitude === "number" ? booking.site_latitude : null;
       let siteLng: number | null =
         typeof booking.site_longitude === "number" ? booking.site_longitude : null;
-      let venueName = "the venue";
+      let venueName =
+        ((booking as { site_label?: string | null }).site_label?.trim() ||
+          booking.event_name ||
+          "the site") as string;
       let venueIsRural = false;
       let venueIsCritical = false;
+      let ownerUserId: string | null = null;
 
       // Try to read the rural/critical flags; fall back gracefully if the
       // migration hasn't run yet.
@@ -174,30 +185,66 @@ export async function GET(request: NextRequest) {
         is_rural?: boolean | null;
         is_critical?: boolean | null;
       };
-      const venueResp = await supabase
-        .from("venues")
-        .select("name, latitude, longitude, user_id, is_rural, is_critical")
-        .eq("id", booking.venue_id)
-        .single();
       let venueRow: VenueRowLite | null = null;
-      if (venueResp.error) {
-        if (isMissingColumnError(venueResp.error)) {
-          const fb = await supabase
-            .from("venues")
-            .select("name, latitude, longitude, user_id")
-            .eq("id", booking.venue_id)
-            .single();
-          venueRow = (fb.data as unknown as VenueRowLite | null) ?? null;
+
+      if (booking.venue_id) {
+        const venueResp = await supabase
+          .from("venues")
+          .select("name, latitude, longitude, user_id, is_rural, is_critical")
+          .eq("id", booking.venue_id)
+          .single();
+        if (venueResp.error) {
+          if (isMissingColumnError(venueResp.error)) {
+            const fb = await supabase
+              .from("venues")
+              .select("name, latitude, longitude, user_id")
+              .eq("id", booking.venue_id)
+              .single();
+            venueRow = (fb.data as unknown as VenueRowLite | null) ?? null;
+          }
+        } else {
+          venueRow = venueResp.data as unknown as VenueRowLite | null;
         }
-      } else {
-        venueRow = venueResp.data as unknown as VenueRowLite | null;
+
+        if (venueRow?.name) venueName = venueRow.name;
+        if (siteLat == null && typeof venueRow?.latitude === "number") siteLat = venueRow.latitude;
+        if (siteLng == null && typeof venueRow?.longitude === "number") siteLng = venueRow.longitude;
+        venueIsRural = venueRow?.is_rural === true;
+        venueIsCritical = venueRow?.is_critical === true;
+        ownerUserId = venueRow?.user_id ?? null;
       }
 
-      if (venueRow?.name) venueName = venueRow.name;
-      if (siteLat == null && typeof venueRow?.latitude === "number") siteLat = venueRow.latitude;
-      if (siteLng == null && typeof venueRow?.longitude === "number") siteLng = venueRow.longitude;
-      venueIsRural = venueRow?.is_rural === true;
-      venueIsCritical = venueRow?.is_critical === true;
+      // Agency-posted jobs: same cover prefs live on the agency profile.
+      if (bookingAgencyId && (!venueIsRural || !venueIsCritical || !ownerUserId)) {
+        type AgencyRowLite = {
+          name: string | null;
+          user_id: string | null;
+          is_rural?: boolean | null;
+          is_critical?: boolean | null;
+        };
+        const agencyResp = await supabase
+          .from("agencies")
+          .select("name, user_id, is_rural, is_critical")
+          .eq("id", bookingAgencyId)
+          .maybeSingle();
+        let agencyRow: AgencyRowLite | null = null;
+        if (agencyResp.error && isMissingColumnError(agencyResp.error)) {
+          const fb = await supabase
+            .from("agencies")
+            .select("name, user_id")
+            .eq("id", bookingAgencyId)
+            .maybeSingle();
+          agencyRow = (fb.data as unknown as AgencyRowLite | null) ?? null;
+        } else if (!agencyResp.error) {
+          agencyRow = (agencyResp.data as unknown as AgencyRowLite | null) ?? null;
+        }
+        if (agencyRow) {
+          if (!booking.venue_id && agencyRow.name) venueName = agencyRow.name;
+          if (agencyRow.is_rural === true) venueIsRural = true;
+          if (agencyRow.is_critical === true) venueIsCritical = true;
+          if (!ownerUserId) ownerUserId = agencyRow.user_id ?? null;
+        }
+      }
 
       // Latest GPS sample for this shift, if any.
       const { data: gpsRow } = await supabase
@@ -314,9 +361,10 @@ export async function GET(request: NextRequest) {
         errors.push(`audit ${shift.id}: ${auditErr.message}`);
       }
 
-      const venueUserId = venueRow?.user_id ?? null;
+      const venueUserId = ownerUserId;
       const groupChatId = gc?.id ?? null;
       const ringCopy = buildRingCopy(result.ring, guardLabel, venueName, result);
+      const livePath = booking.venue_id ? "/d/venue/live" : "/d/agency/live";
 
       if (venueUserId && groupChatId && ringCopy.venueMessage) {
         await insertMissionControlSystemMessage({
@@ -331,7 +379,7 @@ export async function GET(request: NextRequest) {
             booking_id: shift.booking_id,
             distance_m: result.distanceM,
             minutes_to_start: result.minutesToStart,
-            live_check_in_path: "/d/venue/live",
+            live_check_in_path: livePath,
           },
         });
       }

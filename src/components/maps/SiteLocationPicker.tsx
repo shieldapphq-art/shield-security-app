@@ -82,7 +82,9 @@ export function SiteLocationPicker({ value, onChange, className = "", compact = 
     setGeocodeError(null);
     try {
       const params = new URLSearchParams({ q, country: DEFAULT_COUNTRY_CODE.toLowerCase() });
-      const res = await fetch(`/api/geocode/suggest?${params.toString()}`);
+      // forward, not suggest: there is no dropdown here, and suggest returns
+      // no coordinates.
+      const res = await fetch(`/api/geocode/forward?${params.toString()}`);
       const data = await res.json();
       if (!res.ok) {
         onChange(null);

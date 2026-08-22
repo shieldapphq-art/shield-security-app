@@ -22,9 +22,9 @@ When given an event description, analyze it and return a JSON object with:
 - name: A short, descriptive template name
 - eventType: One of "Regular Night", "Special Event", "Private Hire", "Concert/Live Music", "Corporate Event"
 - staffRequirements: An array of staff requirements, each with:
-  - role: One of "Door Security", "Floor Security", "VIP Security", "Event Security", "CCTV Operator", "Supervisor"
+  - role: One of "door_supervisor", "security_guard", "cctv_operator"
   - quantity: Number of staff needed (be realistic based on event size)
-  - rate: Hourly rate in GBP (Door: 18, Floor: 16, VIP: 22, Event: 16, CCTV: 17, Supervisor: 25)
+  - rate: Hourly rate in GBP (door_supervisor: 18, security_guard: 16, cctv_operator: 17)
 - briefNotes: Professional briefing notes for security staff (2-3 sentences covering dress code, special requirements, key focus areas)
 
 Consider:

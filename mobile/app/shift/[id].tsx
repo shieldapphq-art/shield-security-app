@@ -23,6 +23,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 import * as Location from "expo-location";
 import { colors, gradients, spacing, radius, typography } from "../../theme";
+import { roleLabel } from "../../lib/roles";
 import { useLocationTracking } from "../../hooks/useLocationTracking";
 import { getLocationState } from "../../services/location";
 import { supabase } from "../../lib/supabase";
@@ -156,7 +157,7 @@ const SHIFT_SELECT_LEGACY = `
         `;
 
 export default function ShiftScreen() {
-  const { id, from } = useLocalSearchParams<{ id: string; from?: string }>();
+  const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   /** back() crashes LogBox when this screen is the first in the stack
@@ -172,6 +173,8 @@ export default function ShiftScreen() {
   const [breakLoading, setBreakLoading] = useState(false);
   const [checkinActionLoading, setCheckinActionLoading] = useState(false);
   const [rosterBusy, setRosterBusy] = useState(false);
+  /** Set once we know whether an agency actually rostered this guard here. */
+  const [hasRosterAssignment, setHasRosterAssignment] = useState(false);
 
   const extractAttireRequirement = (briefNotes?: string | null): string | null => {
     if (!briefNotes) return null;
@@ -270,6 +273,36 @@ export default function ShiftScreen() {
             : { id: '', event_name: '', event_date: '', start_time: '', end_time: '', venue: emptyVenue },
         };
         setShift(transformedData);
+      }
+
+      // The roster controls talk to /api/shifts/respond-assignment, which needs
+      // a shift_assignments row. A guard who claimed this shift off the board
+      // has no such row, so offering them "Can't make it" only produces
+      // "Assignment not found" — show it only when the assignment is real.
+      if (data?.id) {
+        try {
+          const { data: { user } } = await supabase.auth.getUser();
+          const profile = user ? await getProfileIdAndRole(supabase, user.id) : null;
+          const personnelId = profile
+            ? await getPersonnelId(supabase, profile.profileId)
+            : null;
+          if (personnelId) {
+            const { data: assignment } = await supabase
+              .from("shift_assignments")
+              .select("id")
+              .eq("shift_id", data.id)
+              .eq("personnel_id", personnelId)
+              .in("status", ["pending", "accepted"])
+              .maybeSingle();
+            setHasRosterAssignment(!!assignment);
+          } else {
+            setHasRosterAssignment(false);
+          }
+        } catch {
+          // Table missing or unreadable — fall back to the marketplace controls,
+          // which work for any shift the guard holds.
+          setHasRosterAssignment(false);
+        }
       }
 
       // Try to load geofences but don't fail if it doesn't work
@@ -861,7 +894,7 @@ export default function ShiftScreen() {
   const shiftDurationHours = (endTime.getTime() - startTime.getTime()) / 3600000;
   const estimatedEarnings = shiftDurationHours * (shift.hourly_rate || 0);
   const attireRequirement = extractAttireRequirement(shift.booking?.brief_notes);
-  const isRosterShift = from === "roster" || shift.booking?.self_managed === true;
+  const isRosterShift = hasRosterAssignment;
   const shiftBrief =
     shift.booking?.brief_notes?.replace(/Attire requirement:.*$/im, "").trim() || null;
 
@@ -1007,7 +1040,7 @@ export default function ShiftScreen() {
             <View style={styles.shiftMeta}>
               <View style={styles.metaItem}>
                 <Text style={styles.metaIcon}>👤</Text>
-                <Text style={styles.metaText}>{shift.role}</Text>
+                <Text style={styles.metaText}>{roleLabel(shift.role)}</Text>
               </View>
               <View style={styles.metaItem}>
                 <Text style={styles.metaIcon}>💷</Text>

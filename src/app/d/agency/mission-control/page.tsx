@@ -27,6 +27,10 @@ import {
   type ShiftMissionSummary,
 } from "@/lib/mission-control/chatBuckets";
 import { CallButton } from "@/components/calling/CallButton";
+import { VoiceRoom } from "@/components/mission-control/VoiceRoom";
+import { useLiveVoiceChats } from "@/hooks/useLiveVoiceChats";
+import { requestIncidentReport } from "@/lib/shifts/requestIncidentReport";
+import { shiftHasRecordedWork } from "@/lib/shifts/shiftPay";
 
 export default function AgencyMissionControlPage() {
   const supabase = useSupabase();
@@ -41,6 +45,7 @@ export default function AgencyMissionControlPage() {
   const [passedSubFilter, setPassedSubFilter] = useState<PassedSubFilter>("all");
   const didPickInitialChat = useRef(false);
   const [activeChat, setActiveChat] = useState<GroupChat | null>(null);
+  const liveVoiceChatIds = useLiveVoiceChats(chats.map((c) => c.id));
   const [members, setMembers] = useState<GroupChatMember[]>([]);
   const [messages, setMessages] = useState<GroupChatMessage[]>([]);
   const [newMessage, setNewMessage] = useState("");
@@ -49,6 +54,7 @@ export default function AgencyMissionControlPage() {
   const [showQuickActions, setShowQuickActions] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const [userId, setUserId] = useState<string | null>(null);
+  const [requestingReport, setRequestingReport] = useState(false);
 
   // Get current user
   useEffect(() => {
@@ -238,6 +244,52 @@ export default function AgencyMissionControlPage() {
     setSending(false);
   };
 
+  const handleRequestIncidentReport = async () => {
+    if (!activeChat?.booking_id || requestingReport) return;
+
+    setRequestingReport(true);
+    try {
+      // Only shifts someone actually worked can owe a report, and one already
+      // filed does not need chasing again.
+      const { data: shifts } = await supabase
+        .from("shifts")
+        .select("id, status, actual_start")
+        .eq("booking_id", activeChat.booking_id)
+        .not("personnel_id", "is", null)
+        .not("incident_report_submitted", "is", true);
+
+      const worked = (shifts ?? []).filter((shift: any) =>
+        shiftHasRecordedWork({ status: shift.status, actual_start: shift.actual_start }),
+      );
+
+      if (worked.length === 0) {
+        alert("No worked shifts on this booking are waiting on a report.");
+        return;
+      }
+
+      // One request per shift: the guard's app ties a submitted report back to
+      // its request by a single shift id.
+      for (const shift of worked) {
+        await requestIncidentReport(supabase, {
+          shiftId: shift.id,
+          bookingId: activeChat.booking_id,
+          venueId: activeChat.venue_id ?? null,
+        });
+      }
+
+      alert(
+        worked.length === 1
+          ? "Incident report requested. The guard will see it in their messages."
+          : `Incident report requested from ${worked.length} guards.`,
+      );
+    } catch (error) {
+      console.error("Error requesting incident report:", error);
+      alert("Failed to request incident report. Please try again.");
+    } finally {
+      setRequestingReport(false);
+    }
+  };
+
   const formatTime = (dateStr: string) => {
     const date = new Date(dateStr);
     return date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -372,9 +424,14 @@ export default function AgencyMissionControlPage() {
                           ) : null}
                         </p>
                       </div>
-                      {rowMeta.bucket === "live" && chat.is_active && (
+                      {liveVoiceChatIds.has(chat.id) ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                          Live
+                        </span>
+                      ) : rowMeta.bucket === "live" && chat.is_active ? (
                         <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                      )}
+                      ) : null}
                     </div>
                   </button>
                 );
@@ -417,6 +474,21 @@ export default function AgencyMissionControlPage() {
                 </p>
               </div>
               <div className="flex items-center gap-3">
+                {activeChat.booking_id && (
+                  <button
+                    onClick={handleRequestIncidentReport}
+                    disabled={requestingReport}
+                    className="flex items-center gap-2 px-3 py-2 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 text-purple-400 transition disabled:opacity-50"
+                    title="Request Incident Report"
+                  >
+                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                    </svg>
+                    <span className="text-sm font-medium hidden sm:inline">
+                      {requestingReport ? "Sending..." : "Request Report"}
+                    </span>
+                  </button>
+                )}
                 {/* Team Members with Call Buttons */}
                 <div className="flex items-center gap-2">
                   {members
@@ -451,6 +523,14 @@ export default function AgencyMissionControlPage() {
                   </span>
                 )}
               </div>
+            </div>
+            <div className="mt-1">
+              <VoiceRoom
+                chatId={activeChat.id}
+                userId={userId}
+                isOwner={members.find((m) => m.user_id === userId)?.role === "owner"}
+                members={members}
+              />
             </div>
           </div>
 

@@ -16,6 +16,7 @@ import { CoverActivityTimeline } from "@/components/venue/CoverActivityTimeline"
 import { exportShiftEvidencePDF } from "@/lib/reports";
 import { HelpHint } from "@/components/ui/HelpHint";
 import { isGpsPointLiveForShift, isShiftLiveTrackable } from "@/lib/shifts/gpsTracking";
+import { avatarUrlsByOwnerId } from "@/lib/db/avatarUrls";
 
 const StaffTrackingMap = dynamic(
   () => import("@/components/maps/StaffTrackingMap").then((m) => m.StaffTrackingMap),
@@ -72,9 +73,8 @@ type LiveShift = {
     display_name: string | null;
     first_name: string | null;
     last_name: string | null;
-    profiles: {
-      avatar_url: string | null;
-    } | null;
+    /** Filled in after the fetch — see fetchBookings. */
+    avatar_url?: string | null;
   } | null;
 };
 
@@ -282,10 +282,7 @@ export function LiveCheckIn({ ownerType = "venue" }: { ownerType?: "venue" | "ag
             user_id,
             display_name,
             first_name,
-            last_name,
-            profiles:user_id (
-              avatar_url
-            )
+            last_name
           )
         )
       `);
@@ -322,7 +319,23 @@ export function LiveCheckIn({ ownerType = "venue" }: { ownerType?: "venue" | "ag
       .order('event_date', { ascending: true });
 
     if (!error && data) {
-      setBookings(data as unknown as LiveBooking[]);
+      const loaded = data as unknown as LiveBooking[];
+
+      // Photos come from a separate lookup rather than an embed: they live on
+      // the profile_cards view, which PostgREST has no relationship to follow.
+      const avatars = await avatarUrlsByOwnerId(
+        supabase,
+        loaded.flatMap((b) => (b.shifts ?? []).map((s) => s.personnel?.user_id)),
+      );
+      for (const booking of loaded) {
+        for (const shift of booking.shifts ?? []) {
+          if (!shift.personnel?.user_id) continue;
+          shift.personnel.avatar_url =
+            avatars.get(shift.personnel.user_id) ?? null;
+        }
+      }
+
+      setBookings(loaded);
 
       // Tolerant lookup of the self_managed flag (migration 0068). If the
       // column isn't present yet, treat everything as escrow-managed.
@@ -1093,8 +1106,8 @@ export function LiveCheckIn({ ownerType = "venue" }: { ownerType?: "venue" | "ag
     const pay = hours && shift.hourly_rate ? (hours * shift.hourly_rate).toFixed(2) : null;
     
     const confirmMsg = pay 
-      ? `Confirm ${staffName}'s shift?\n\nHours worked: ${hours}h\nPayment: £${pay}\n\nThis will release the payment from escrow.`
-      : `Confirm ${staffName}'s shift?\n\nThis will release the payment from escrow.`;
+      ? `Approve ${staffName}'s hours?\n\nHours worked: ${hours}h\nPayment: £${pay}\n\nThis approves the timesheet. The guard is paid in the next weekly payout run.`
+      : `Approve ${staffName}'s hours?\n\nThis approves the timesheet. The guard is paid in the next weekly payout run.`;
     
     if (!confirm(confirmMsg)) {
       return;
@@ -1114,7 +1127,7 @@ export function LiveCheckIn({ ownerType = "venue" }: { ownerType?: "venue" | "ag
       if (!res.ok) {
         alert(data.error || 'Failed to confirm shift');
       } else {
-        alert('✅ Shift confirmed! Payment has been released.');
+        alert('✅ Hours approved. The guard will be paid in the next weekly payout run.');
         fetchBookings(); // Refresh data
       }
     } catch (err) {
@@ -1539,7 +1552,7 @@ export function LiveCheckIn({ ownerType = "venue" }: { ownerType?: "venue" | "ag
                 <div className="px-5 py-3 border-t border-white/[0.06] flex gap-2">
                   {!isSelfManaged && (
                     <button onClick={() => handleConfirmShift(shift)} disabled={actionLoading === shift.id} className="flex-1 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white text-xs font-semibold py-2.5 rounded-xl transition">
-                      {actionLoading === shift.id ? "..." : "Confirm & Release Payment"}
+                      {actionLoading === shift.id ? "..." : "Approve Hours"}
                     </button>
                   )}
                   <button onClick={() => handleDownloadEvidence(shift)} disabled={actionLoading === shift.id} className="bg-white/[0.06] hover:bg-white/[0.1] disabled:opacity-50 text-zinc-300 text-xs font-medium px-4 py-2.5 rounded-xl transition" title="Download attendance evidence PDF">Evidence PDF</button>
@@ -1602,6 +1615,7 @@ export function LiveCheckIn({ ownerType = "venue" }: { ownerType?: "venue" | "ag
                   const displayStatus = getShiftDisplayStatus(shift);
                   const staffName = shift.personnel?.display_name || (shift.personnel?.first_name ? `${shift.personnel.first_name} ${shift.personnel.last_name || ''}`.trim() : null) || 'Unassigned';
                   const staffInitial = staffName.charAt(0).toUpperCase();
+                  const staffAvatar = shift.personnel?.avatar_url ?? null;
                   const dist = getDistanceFromVenue(shift.id);
                   const lastSeen = getLastSeenAgo(shift.id);
                   const hasLiveGps = !!gpsPoints.get(shift.id);
@@ -1613,11 +1627,21 @@ export function LiveCheckIn({ ownerType = "venue" }: { ownerType?: "venue" | "ag
                     <motion.div key={shift.id} layout className={`rounded-xl border ${borderColor} bg-white/[0.02] p-4 transition-colors`}>
                       {/* Top row: avatar, name, badge */}
                       <div className="flex items-center gap-3">
-                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-sm font-bold shrink-0 ${
-                          displayStatus === "checked_in" ? "bg-emerald-500/20 text-emerald-400" : displayStatus === "late" || displayStatus === "no_show" ? "bg-red-500/20 text-red-400" : "bg-white/[0.06] text-zinc-500"
-                        }`}>
-                          {staffInitial}
-                        </div>
+                        {staffAvatar ? (
+                          <img
+                            src={staffAvatar}
+                            alt=""
+                            className={`w-10 h-10 rounded-xl object-cover shrink-0 ring-2 ${
+                              displayStatus === "checked_in" ? "ring-emerald-500/40" : displayStatus === "late" || displayStatus === "no_show" ? "ring-red-500/40" : "ring-white/10"
+                            }`}
+                          />
+                        ) : (
+                          <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-sm font-bold shrink-0 ${
+                            displayStatus === "checked_in" ? "bg-emerald-500/20 text-emerald-400" : displayStatus === "late" || displayStatus === "no_show" ? "bg-red-500/20 text-red-400" : "bg-white/[0.06] text-zinc-500"
+                          }`}>
+                            {staffInitial}
+                          </div>
+                        )}
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2">
                             <h4 className="font-medium text-white text-sm truncate">{staffName}</h4>
@@ -1748,12 +1772,12 @@ export function LiveCheckIn({ ownerType = "venue" }: { ownerType?: "venue" | "ag
                       {!isSelfManaged && shift.status === "checked_out" && !shift.venue_confirmed && !shift.dispute_status && (
                         <div className="mt-3 pt-3 border-t border-white/[0.05]">
                           <div className="flex items-center justify-between mb-2">
-                            <span className="text-xs text-amber-400 font-medium">Payment Pending</span>
-                            <span className="text-[10px] text-zinc-600">Auto-confirms 48h</span>
+                            <span className="text-xs text-amber-400 font-medium">Hours to approve</span>
+                            <span className="text-[10px] text-zinc-600">Auto-confirms in 48h · paid weekly</span>
                           </div>
                           <div className="flex gap-2">
                             <button onClick={() => handleConfirmShift(shift)} disabled={actionLoading === shift.id} className="flex-1 text-xs bg-emerald-500 hover:bg-emerald-600 text-white disabled:opacity-50 px-3 py-2 rounded-lg transition font-medium">
-                              {actionLoading === shift.id ? "..." : "Confirm & Pay"}
+                              {actionLoading === shift.id ? "..." : "Approve Hours"}
                             </button>
                             <button onClick={() => handleOpenDispute(shift)} disabled={actionLoading === shift.id} className="text-xs bg-white/[0.05] text-red-400 hover:bg-red-500/10 disabled:opacity-50 px-3 py-2 rounded-lg transition">Dispute</button>
                           </div>

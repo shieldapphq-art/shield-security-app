@@ -26,6 +26,7 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 import { colors, gradients, radius, spacing, typography } from "../../theme";
+import { roleLabel } from "../../lib/roles";
 import {
   SAMPLE_SHIFTS,
   type SampleShift,
@@ -187,7 +188,7 @@ function ShiftCard({
 
       <View style={styles.cardTopRow}>
         <View style={styles.cardLeft}>
-          <Text style={styles.cardRole}>{shift.role}</Text>
+          <Text style={styles.cardRole}>{roleLabel(shift.role)}</Text>
           <View style={styles.venueLineRow}>
             {shift.confidential ? (
               <View style={styles.confidentialRow}>

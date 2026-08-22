@@ -13,7 +13,7 @@ import { ShiftOfferProvider } from "../contexts/ShiftOfferContext";
 import { TabBarProvider } from "../contexts/TabBarContext";
 import { ThemeProvider, useTheme } from "../contexts/ThemeContext";
 import { UnreadMessagesProvider } from "../contexts/UnreadMessagesContext";
-import { IncomingCallModal, ActiveCallScreen } from "../components/calling";
+import { IncomingCallModal, ActiveCallScreen, GroupRoomBar } from "../components/calling";
 import { ShiftOfferPopup } from "../components/shifts/ShiftOfferPopup";
 import { ShiftAttendanceConfirmPopup } from "../components/shifts/ShiftAttendanceConfirmPopup";
 import { PreShiftTracker } from "../components/tracking/PreShiftTracker";
@@ -191,21 +191,21 @@ function AppContent() {
           <Stack.Screen name="marketplace" options={{ headerShown: false }} />
           <Stack.Screen name="accept-shift" options={{ headerShown: false, presentation: 'fullScreenModal' }} />
           <Stack.Screen name="documents" options={{ headerShown: false }} />
+          <Stack.Screen name="expenses" options={{ headerShown: false }} />
+          <Stack.Screen name="shield-score" options={{ headerShown: false }} />
+          <Stack.Screen name="venue-bookings" options={{ headerShown: false }} />
+          <Stack.Screen name="post-shift-summary" options={{ headerShown: false }} />
           <Stack.Screen name="ai-assistant" options={{ headerShown: false }} />
           <Stack.Screen name="reviews" options={{ headerShown: false }} />
           <Stack.Screen name="profile-edit" options={{ headerShown: false }} />
           <Stack.Screen name="booking-manage" options={{ headerShown: false }} />
           <Stack.Screen name="insurance" options={{ headerShown: false }} />
-          <Stack.Screen name="referrals" options={{ headerShown: false }} />
           <Stack.Screen name="notification-settings" options={{ headerShown: false }} />
           <Stack.Screen name="calendar" options={{ headerShown: false }} />
           <Stack.Screen name="cv" options={{ headerShown: false }} />
           <Stack.Screen name="stats" options={{ headerShown: false }} />
           <Stack.Screen name="jobs" options={{ headerShown: false }} />
           <Stack.Screen name="job/[id]" options={{ headerShown: false }} />
-          <Stack.Screen name="training/index" options={{ headerShown: false }} />
-          <Stack.Screen name="training/[courseId]" options={{ headerShown: false }} />
-          <Stack.Screen name="trophies" options={{ headerShown: false }} />
           <Stack.Screen name="shift/[id]" options={{ headerShown: false }} />
           <Stack.Screen name="upcoming-shifts" options={{ headerShown: false }} />
           <Stack.Screen name="new-conversation" options={{ headerShown: false }} />
@@ -217,6 +217,7 @@ function AppContent() {
             {/* Global overlays */}
             <IncomingCallModal />
             <ActiveCallScreen />
+            <GroupRoomBar />
             <ShiftOfferPopup />
             <ShiftAttendanceConfirmPopup />
             <PreShiftTracker />

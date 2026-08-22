@@ -110,11 +110,14 @@ export async function GET(request: NextRequest) {
       autoCheckedOut++;
     }
 
+    const staleVoiceRooms = await autoEndStaleVoiceRooms(supabase);
+
     return NextResponse.json({
       success: true,
       checked: candidates?.length ?? 0,
       auto_checked_out: autoCheckedOut,
       failed,
+      stale_voice_rooms_ended: staleVoiceRooms,
       grace_minutes: graceMinutes,
       timestamp: new Date().toISOString(),
     });
@@ -126,6 +129,43 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   return GET(request);
+}
+
+/**
+ * Safety net for voice rooms. leave_group_call ends a room when the last person
+ * leaves, but a crashed client can leave a session stuck "live" (its
+ * participant row never gets left_at). Close any room still live well past a
+ * plausible duration so it stops blocking a fresh start.
+ */
+const STALE_VOICE_ROOM_HOURS = 6;
+
+async function autoEndStaleVoiceRooms(supabase: SupabaseClient<any>): Promise<number> {
+  try {
+    const cutoff = new Date(Date.now() - STALE_VOICE_ROOM_HOURS * 60 * 60_000).toISOString();
+    const { data, error } = await supabase
+      .from("group_call_sessions")
+      .update({ status: "ended", ended_at: new Date().toISOString() })
+      .eq("status", "live")
+      .lt("started_at", cutoff)
+      .select("id");
+
+    if (error) {
+      // Table may not exist yet if 0088 has not been applied — ignore.
+      return 0;
+    }
+
+    const ended = data ?? [];
+    for (const s of ended) {
+      await supabase
+        .from("group_call_participants")
+        .update({ left_at: new Date().toISOString() })
+        .eq("session_id", s.id)
+        .is("left_at", null);
+    }
+    return ended.length;
+  } catch {
+    return 0;
+  }
 }
 
 async function getPersonnelName(

@@ -55,6 +55,36 @@ export async function POST(request: NextRequest) {
           })
           .eq("stripe_payment_intent_id", paymentIntent.id);
 
+        // Direct Debit collection for a weekly platform invoice cleared.
+        // Mark the invoice paid and flip every booking it billed to 'paid' so
+        // the weekly guard-payout batch can release those shifts.
+        if (paymentIntent.metadata.platform_invoice_id) {
+          const invoiceId = paymentIntent.metadata.platform_invoice_id;
+          await supabaseAdmin
+            .from("platform_invoices")
+            .update({ status: "paid", paid_at: new Date().toISOString() })
+            .eq("id", invoiceId);
+
+          const { data: invoicedPayments } = await supabaseAdmin
+            .from("shift_payments")
+            .select("booking_id")
+            .eq("platform_invoice_id", invoiceId);
+
+          const bookingIds = [
+            ...new Set(
+              ((invoicedPayments as { booking_id: string }[] | null) ?? [])
+                .map((p) => p.booking_id)
+                .filter(Boolean),
+            ),
+          ];
+          if (bookingIds.length) {
+            await supabaseAdmin
+              .from("bookings")
+              .update({ payment_status: "paid" })
+              .in("id", bookingIds);
+          }
+        }
+
         // Update booking status and mark venue escrow as completed
         if (paymentIntent.metadata.booking_id) {
           const bookingId = paymentIntent.metadata.booking_id;
@@ -82,6 +112,49 @@ export async function POST(request: NextRequest) {
         break;
       }
 
+      // ========================================
+      // VENUE BACS DIRECT DEBIT MANDATE
+      // ========================================
+
+      case "setup_intent.succeeded": {
+        const si = event.data.object as Stripe.SetupIntent;
+        const venueId = si.metadata?.venue_id;
+        const paymentMethod = si.payment_method as string | null;
+
+        if (venueId) {
+          await supabaseAdmin
+            .from("venues")
+            .update({ dd_mandate_status: "active" })
+            .eq("id", venueId);
+
+          // Make the mandate the customer's default so the weekly invoice cron
+          // can charge it off-session without re-specifying the payment method.
+          if (si.customer && paymentMethod) {
+            try {
+              const stripe = await getStripe();
+              await stripe.customers.update(si.customer as string, {
+                invoice_settings: { default_payment_method: paymentMethod },
+              });
+            } catch (e) {
+              console.error("[Stripe webhook] set default PM failed:", e);
+            }
+          }
+        }
+        break;
+      }
+
+      case "setup_intent.setup_failed": {
+        const si = event.data.object as Stripe.SetupIntent;
+        const venueId = si.metadata?.venue_id;
+        if (venueId) {
+          await supabaseAdmin
+            .from("venues")
+            .update({ dd_mandate_status: "failed" })
+            .eq("id", venueId);
+        }
+        break;
+      }
+
       case "payment_intent.payment_failed": {
         const paymentIntent = event.data.object as Stripe.PaymentIntent;
         console.log("Payment failed:", paymentIntent.id);
@@ -93,6 +166,15 @@ export async function POST(request: NextRequest) {
             failure_reason: paymentIntent.last_payment_error?.message,
           })
           .eq("stripe_payment_intent_id", paymentIntent.id);
+
+        // A Direct Debit collection for a platform invoice bounced — mark the
+        // invoice overdue so it shows in the admin queue and dunning picks it up.
+        if (paymentIntent.metadata.platform_invoice_id) {
+          await supabaseAdmin
+            .from("platform_invoices")
+            .update({ status: "overdue" })
+            .eq("id", paymentIntent.metadata.platform_invoice_id);
+        }
 
         break;
       }

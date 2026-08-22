@@ -1,4 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { formatFileSize, readPickedFile } from "./uploadFile";
+
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 
 export async function uploadProfileAvatar(
   supabase: SupabaseClient,
@@ -11,10 +14,11 @@ export async function uploadProfileAvatar(
 ): Promise<string> {
   const { userId, profileId, uri, mimeType = "image/jpeg" } = params;
 
-  const response = await fetch(uri);
-  const blob = await response.blob();
-  if (blob.size > 5 * 1024 * 1024) {
-    throw new Error("Image must be under 5 MB.");
+  const { bytes, size } = await readPickedFile(uri);
+  if (size > MAX_AVATAR_BYTES) {
+    throw new Error(
+      `Image must be under ${formatFileSize(MAX_AVATAR_BYTES)} — that one is ${formatFileSize(size)}.`,
+    );
   }
 
   const ext =
@@ -23,7 +27,7 @@ export async function uploadProfileAvatar(
 
   const { error: uploadError } = await supabase.storage
     .from("avatars")
-    .upload(path, blob, { cacheControl: "3600", upsert: true, contentType: mimeType });
+    .upload(path, bytes, { cacheControl: "3600", upsert: true, contentType: mimeType });
   if (uploadError) throw uploadError;
 
   const {

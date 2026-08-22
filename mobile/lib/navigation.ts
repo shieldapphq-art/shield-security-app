@@ -15,6 +15,7 @@ export const AGENCY_HOME = "/(agency)/home";
 export const AGENCY_TEAM = "/(agency)/team";
 export const AGENCY_BOOKINGS = "/(agency)/bookings";
 export const AGENCY_LIVE = "/(agency)/live";
+export const AGENCY_SETTINGS = "/agency/settings";
 
 export function backOr(fallback: string) {
   if (router.canGoBack()) router.back();

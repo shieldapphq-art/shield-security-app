@@ -18,6 +18,7 @@ import {
   type AvailabilityCheckResult,
 } from "@/lib/db/availability";
 import { toCanonicalStaffRequirements } from "@/lib/pricing";
+import { SECURITY_ROLES, roleLabel } from "@/lib/roles";
 import type { Personnel } from "@/lib/database.types";
 import { appendPostcodeIfMissing } from "@/lib/addressFormat";
 import {
@@ -33,6 +34,9 @@ import {
 import dynamic from "next/dynamic";
 import { polygonCentroid, type GeoJsonPolygon } from "@/lib/geo/polygon";
 import { HelpHint } from "@/components/ui/HelpHint";
+import { PersonnelAvatar } from "@/components/ui/PersonnelAvatar";
+import { enrichPersonnelWithAvatars } from "@/lib/db/avatarUrls";
+import type { PromoteArea } from "@/lib/shifts/promoteAreas";
 
 const GeofenceEditor = dynamic(
   () => import("@/components/maps/GeofenceEditor").then((m) => m.GeofenceEditor),
@@ -102,14 +106,115 @@ function formatShortDateTime(d: Date): string {
   });
 }
 
+const MAX_BOOKING_DAYS = 31;
+
+function todayISODate(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+/** Inclusive list of YYYY-MM-DD dates from start to end (capped). */
+function eachDateISO(start: string, end?: string | null): string[] {
+  if (!start) return [];
+  const to = end && end >= start ? end : start;
+  const [sy, sm, sd] = start.split("-").map(Number);
+  const [ey, em, ed] = to.split("-").map(Number);
+  if (![sy, sm, sd, ey, em, ed].every((n) => Number.isFinite(n))) return [start];
+  const dates: string[] = [];
+  const cur = new Date(sy, sm - 1, sd);
+  const last = new Date(ey, em - 1, ed);
+  while (cur <= last && dates.length < MAX_BOOKING_DAYS) {
+    const y = cur.getFullYear();
+    const m = String(cur.getMonth() + 1).padStart(2, "0");
+    const d = String(cur.getDate()).padStart(2, "0");
+    dates.push(`${y}-${m}-${d}`);
+    cur.setDate(cur.getDate() + 1);
+  }
+  return dates;
+}
+
+function formatDateRangeLabel(start: string, end?: string | null): string {
+  const dates = eachDateISO(start, end);
+  if (dates.length === 0) return "";
+  const fmt = (iso: string, withYear = false) => {
+    const [y, m, d] = iso.split("-").map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString("en-GB", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      ...(withYear ? { year: "numeric" as const } : {}),
+    });
+  };
+  if (dates.length === 1) return fmt(dates[0], true);
+  return `${fmt(dates[0])} – ${fmt(dates[dates.length - 1], true)} (${dates.length} days)`;
+}
+
+function formatTimeLabel(t: string): string {
+  if (!t) return "";
+  const [h, m] = t.split(":").map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return t;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+/** Compact weekday chip, e.g. "Thu 20". */
+function formatDayChip(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("en-GB", {
+    weekday: "short",
+    day: "numeric",
+  });
+}
+
+function ShiftDaysGrid({
+  dates,
+  hoursPerDay,
+  startTime,
+  endTime,
+  title = "Shifts being posted",
+}: {
+  dates: string[];
+  hoursPerDay: number;
+  startTime: string;
+  endTime: string;
+  title?: string;
+}) {
+  if (dates.length === 0 || hoursPerDay <= 0) return null;
+  const slot = `${formatTimeLabel(startTime)} – ${formatTimeLabel(endTime)}`;
+  return (
+    <div>
+      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+        <p className="text-sm text-zinc-400">{title}</p>
+        <p className="text-xs text-zinc-500">
+          {dates.length} {dates.length === 1 ? "day" : "days"} · {slot} · {hoursPerDay} hr
+          {hoursPerDay === 1 ? "" : "s"} each
+        </p>
+      </div>
+      <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
+        {dates.map((iso) => (
+          <div
+            key={iso}
+            className="rounded-lg border border-white/10 bg-white/[0.03] px-2 py-2 text-center"
+          >
+            <p className="text-[11px] font-medium text-white leading-tight">{formatDayChip(iso)}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 const stripePromise = loadStripe(
   process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || "",
 );
 
 type StaffRequirement = {
   role: string;
-  quantity: number;
-  rate: number;
+  /** Empty string while the user is clearing the field so backspace works. */
+  quantity: number | "";
+  rate: number | "";
 };
 
 type PersonnelWithAvailability = Personnel & {
@@ -120,11 +225,11 @@ type PersonnelWithAvailability = Personnel & {
   };
 };
 
-const roleOptions = [
-  { value: "Door Supervisor", defaultRate: 18 },
-  { value: "Security Guard", defaultRate: 16 },
-  { value: "CCTV Operator", defaultRate: 17 },
-];
+const roleOptions = SECURITY_ROLES.map((role) => ({
+  value: role.id,
+  label: role.label,
+  defaultRate: role.defaultRate,
+}));
 
 const attireOptions = [
   { value: "Smart black uniform", note: "Black shirt/trousers, polished footwear, SIA displayed." },
@@ -134,6 +239,8 @@ const attireOptions = [
   { value: "Tactical / PPE", note: "Boots, utility belt, and role-appropriate PPE." },
   { value: "Smart casual", note: "Clean smart-casual attire as agreed by venue." },
 ];
+const ATTIRE_NONE = "";
+const ATTIRE_CUSTOM = "__custom__";
 
 /* ─── Stripe Checkout Form (rendered inside <Elements>) ─── */
 function CheckoutForm({
@@ -248,10 +355,9 @@ export type BookingOwnerType = "venue" | "agency";
 /**
  * The full "Book Security" wizard, shared by the venue and agency dashboards.
  *
- * For agencies the venue-only concepts simply fall away: there is no profile
- * map pin and no saved-sites library, so the location step always uses the
- * "new place" search, and the booking row is owned via `agency_id` instead of
- * `venue_id`.
+ * Agencies own the booking via `agency_id` (venues via `venue_id`). Both can
+ * pick a saved site or add a new place. Venues also have a "this venue" pin
+ * on their profile; agencies typically do not, so they start on saved/new.
  */
 export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
   const isAgency = ownerType === "agency";
@@ -265,6 +371,10 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
   // fall through to the "new place" flow.
   const venue = (isAgency ? agencyProfile : venueProfile) as any;
   const venueLoading = isAgency ? agencyProfileLoading : venueProfileLoading;
+  // Venues on the invoice + Direct Debit rail post jobs without paying by card:
+  // the weekly invoice is the money-in, so they behave like agencies at posting.
+  const isInvoiceVenue = !isAgency && venue?.billing_method === "invoice_dd";
+  const postsWithoutCard = isAgency || isInvoiceVenue;
   const { mutate: createBooking, loading: submitting } = useCreateBooking();
 
   const [step, setStep] = useState(1);
@@ -279,6 +389,9 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
   // Payment state
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [paymentIntentId, setPaymentIntentId] = useState<string | null>(null);
+  // True when the venue is billed via a card hold (manual capture). The booking
+  // is then created as "authorized" and captured once actual hours are known.
+  const [paymentHold, setPaymentHold] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [creatingIntent, setCreatingIntent] = useState(false);
   const [postingJob, setPostingJob] = useState(false);
@@ -286,10 +399,12 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
   const [formData, setFormData] = useState({
     eventName: "",
     date: "",
+    endDate: "",
     startTime: "",
     endTime: "",
-    staffRequirements: [{ role: "Door Supervisor", quantity: 2, rate: 18 }] as StaffRequirement[],
-    attireRequirement: "Smart black uniform",
+    staffRequirements: [{ role: SECURITY_ROLES[0].id, quantity: 2, rate: 18 }] as StaffRequirement[],
+    attireRequirement: ATTIRE_NONE,
+    customAttire: "",
     briefNotes: "",
   });
 
@@ -339,9 +454,12 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
       geofence_polygon?: GeoJsonPolygon | null;
     }[]
   >([]);
+  // Agencies have no HQ map pin, so start on saved-site (falls back to new
+  // place once we know the library is empty).
   const [locationSource, setLocationSource] = useState<LocationSource>(
-    isAgency ? "new" : "profile",
+    isAgency ? "saved" : "profile",
   );
+  const [savedLocationsReady, setSavedLocationsReady] = useState(false);
   const [selectedSavedLocationId, setSelectedSavedLocationId] = useState<string | null>(null);
   // Drawn on-site boundary for this booking (snapshot / override). Null = the
   // pin + radius fallback (or the saved site's own geofence) is used.
@@ -350,6 +468,8 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
   // The boundary map is hidden by default so the optional, more advanced step
   // doesn't intimidate or block users. They opt in only if they want it.
   const [showBoundaryEditor, setShowBoundaryEditor] = useState(false);
+  /** Extra towns/cities to shout out to guards (rural sites). */
+  const [promoteAreas, setPromoteAreas] = useState<PromoteArea[]>([]);
   const [newSite, setNewSite] = useState({
     label: "",
     address_line1: "",
@@ -373,8 +493,7 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
   } | null>(null);
   const [geocodeLoading, setGeocodeLoading] = useState(false);
   const [geocodeError, setGeocodeError] = useState<string | null>(null);
-  // Agencies have no venue_locations library, so never offer to save there.
-  const [saveNewSiteToLibrary, setSaveNewSiteToLibrary] = useState(!isAgency);
+  const [saveNewSiteToLibrary, setSaveNewSiteToLibrary] = useState(true);
   /** Manual address fields start collapsed — most users only need the search. */
   const [newSiteManualOpen, setNewSiteManualOpen] = useState(false);
 
@@ -452,7 +571,9 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
       if (newSite.country_code) {
         params.set("country", newSite.country_code.toLowerCase());
       }
-      const res = await fetch(`/api/geocode/suggest?${params.toString()}`);
+      // forward, not suggest: this path geocodes the typed fields directly, and
+      // suggest returns no coordinates.
+      const res = await fetch(`/api/geocode/forward?${params.toString()}`);
       const data = await res.json();
       if (!res.ok) {
         setNewSiteGeocoded(null);
@@ -503,29 +624,34 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
   }, [venue]);
 
   useEffect(() => {
-    if (isAgency || !venue?.id || !supabase) return;
+    if (!venue?.id || !supabase) return;
     let cancelled = false;
     (async () => {
+      const ownerCol = isAgency ? "agency_id" : "venue_id";
       const { data, error } = await supabase
         .from("venue_locations")
         .select(
           "id, label, address_line1, city, postcode, country_code, latitude, longitude, geofence_polygon",
         )
-        .eq("venue_id", venue.id)
+        .eq(ownerCol, venue.id)
         .order("label");
       if (error && isMissingColumnError(error)) {
-        // Schema predates migration 0057 — load without the geofence column.
+        // Schema predates agency saved sites (0093) or geofence (0057).
         const fb = await supabase
           .from("venue_locations")
           .select(
             "id, label, address_line1, city, postcode, country_code, latitude, longitude",
           )
-          .eq("venue_id", venue.id)
+          .eq(ownerCol, venue.id)
           .order("label");
         if (!cancelled && !fb.error && fb.data) setSavedLocations(fb.data);
+        else if (!cancelled && isAgency) setSavedLocations([]);
       } else if (!cancelled && !error && data) {
         setSavedLocations(data);
+      } else if (!cancelled && error && isAgency) {
+        setSavedLocations([]);
       }
+      if (!cancelled) setSavedLocationsReady(true);
     })();
     return () => {
       cancelled = true;
@@ -550,17 +676,22 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
     }
   }, [newSite.address_line1, newSite.city, newSite.postcode, newSiteGeocoded]);
 
-  /** If the venue profile has no map pin, move off "Main venue address" once options are known. */
+  /** If the chosen source isn't usable yet, fall through to a working option. */
   useEffect(() => {
-    if (!venue || hasProfileCoords) return;
-    if (locationSource !== "profile") return;
-    if (savedLocations.length > 0) {
-      setLocationSource("saved");
-      setSelectedSavedLocationId(savedLocations[0].id);
-    } else {
+    if (!venue || !savedLocationsReady) return;
+    if (locationSource === "profile" && !hasProfileCoords) {
+      if (savedLocations.length > 0) {
+        setLocationSource("saved");
+        setSelectedSavedLocationId(savedLocations[0].id);
+      } else {
+        setLocationSource("new");
+      }
+      return;
+    }
+    if (locationSource === "saved" && savedLocations.length === 0) {
       setLocationSource("new");
     }
-  }, [venue, hasProfileCoords, savedLocations, locationSource]);
+  }, [venue, hasProfileCoords, savedLocations, locationSource, savedLocationsReady]);
 
   const siteReady = useMemo(() => {
     if (!venue) return false;
@@ -718,7 +849,6 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
     let venueLocationId: string | null = null;
     if (saveNewSiteToLibrary) {
       const basePayload: Record<string, unknown> = {
-        venue_id: venue.id,
         label: newSite.label.trim(),
         address_line1: newSite.address_line1.trim() || null,
         city: newSite.city.trim() || null,
@@ -726,6 +856,11 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
         latitude: lat,
         longitude: lng,
       };
+      if (isAgency) {
+        basePayload.agency_id = venue.id;
+      } else {
+        basePayload.venue_id = venue.id;
+      }
       const payload: Record<string, unknown> = {
         ...basePayload,
         country_code: (
@@ -741,7 +876,7 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
       // without the new column so existing venues aren't blocked from booking.
       if (locErr && isMissingColumnError(locErr)) {
         console.warn(
-          "[Booking] venue_locations missing country_code column — retrying without it. Apply migration 0053_venue_country_code.sql.",
+          "[Booking] venue_locations missing a column — retrying without country_code. Apply latest migrations.",
         );
         ({ data: inserted, error: locErr } = await supabase
           .from("venue_locations")
@@ -749,8 +884,17 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
           .select("id")
           .single());
       }
-      if (locErr) throw locErr;
-      venueLocationId = inserted!.id;
+      if (locErr) {
+        // Agencies can still post with a snapshot pin if the saved-site
+        // library isn't migrated yet.
+        if (isAgency) {
+          console.warn("[Booking] could not save agency site:", locErr);
+        } else {
+          throw locErr;
+        }
+      } else {
+        venueLocationId = inserted!.id;
+      }
     }
     const typed = buildAddressQuery(newSite).trim();
     let site_address_text =
@@ -779,6 +923,7 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
     newSite.country_code,
     newSiteGeocoded,
     saveNewSiteToLibrary,
+    isAgency,
     supabase,
   ]);
 
@@ -796,6 +941,7 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
           .order("shield_score", { ascending: false });
 
         if (!error && data) {
+          const withAvatars = await enrichPersonnelWithAvatars(supabase, data);
           const personnelIds = data.map((p) => p.id);
           const { data: reviewRows } =
             personnelIds.length > 0
@@ -818,7 +964,7 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
           let availableCount = 0;
           let unavailableCount = 0;
 
-          for (const person of data) {
+          for (const person of withAvatars) {
             const availabilityInfo = await checkPersonnelAvailabilityDetailed(
               supabase,
               person.id,
@@ -868,21 +1014,21 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
   const addStaffRequirement = () => {
     setFormData((prev) => ({
       ...prev,
-      staffRequirements: [...prev.staffRequirements, { role: "Security Guard", quantity: 1, rate: 18 }],
+      staffRequirements: [...prev.staffRequirements, { role: "security_guard", quantity: 1, rate: 18 }],
     }));
   };
 
-  const updateStaffRequirement = (index: number, field: keyof StaffRequirement, value: string | number) => {
+  const updateStaffRequirement = (
+    index: number,
+    field: keyof StaffRequirement,
+    value: string | number | "",
+  ) => {
     setFormData((prev) => ({
       ...prev,
       staffRequirements: prev.staffRequirements.map((req, i) => {
-        if (i === index) {
-          if (field === "role") {
-            return { ...req, role: value as string };
-          }
-          return { ...req, [field]: value };
-        }
-        return req;
+        if (i !== index) return req;
+        if (field === "role") return { ...req, role: String(value) };
+        return { ...req, [field]: value };
       }),
     }));
   };
@@ -893,6 +1039,13 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
       staffRequirements: prev.staffRequirements.filter((_, i) => i !== index),
     }));
   };
+
+  const qtyNumber = (q: number | "") => (q === "" || !Number.isFinite(Number(q)) ? 0 : Number(q));
+  const rateNumber = (r: number | "") => (r === "" || !Number.isFinite(Number(r)) ? 0 : Number(r));
+  const resolvedAttire =
+    formData.attireRequirement === ATTIRE_CUSTOM
+      ? formData.customAttire.trim()
+      : formData.attireRequirement.trim();
 
   const toggleStaffSelection = (staffId: string) => {
     setSelectedStaff((prev) => (prev.includes(staffId) ? prev.filter((id) => id !== staffId) : [...prev, staffId]));
@@ -923,27 +1076,48 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
     return { scheduledStart, scheduledEnd };
   };
 
+  const bookingDates = eachDateISO(formData.date, formData.endDate || formData.date);
+  const dayCount = bookingDates.length || 1;
+  const hoursPerDay = calculateHours();
+  const totalHoursPerGuard = hoursPerDay * dayCount;
+
   const calculateTotal = () => {
     const hours = calculateHours();
-    return formData.staffRequirements.reduce((sum, req) => sum + req.quantity * req.rate * hours, 0);
+    const perDay = formData.staffRequirements.reduce(
+      (sum, req) => sum + qtyNumber(req.quantity) * rateNumber(req.rate) * hours,
+      0,
+    );
+    return perDay * dayCount;
   };
 
-  const totalStaff = formData.staffRequirements.reduce((sum, req) => sum + req.quantity, 0);
+  const totalStaff = formData.staffRequirements.reduce((sum, req) => sum + qtyNumber(req.quantity), 0);
 
   const estimatedTotalPounds = calculateTotal();
-  const platformFeePounds = estimatedTotalPounds * 0.05;
+  // Venues pay no platform fee (per Terms). Shield's 10% fee is deducted from
+  // the guard's earnings at payout time, not added on top of the venue's bill.
+  const platformFeePounds = 0;
   const grandTotalPounds = estimatedTotalPounds + platformFeePounds;
   const totalPence = Math.round(grandTotalPounds * 100);
 
   /** Guards only see shifts that are still open — catch a booking whose end
    *  time has already passed before any money or posting happens. */
   const validateScheduleStillOpen = (): boolean => {
-    const { scheduledEnd } = getScheduledRange();
-    const now = Date.now();
-    if (scheduledEnd.getTime() <= now) {
+    const dates = eachDateISO(formData.date, formData.endDate || formData.date);
+    const remaining = dates.filter((d) => {
+      const range = scheduledRangeFromFormParts(d, formData.startTime, formData.endTime);
+      return range != null && range.scheduledEnd.getTime() > Date.now();
+    });
+    if (remaining.length === 0) {
+      const last = dates[dates.length - 1] ?? formData.date;
+      const { scheduledEnd } = scheduledRangeFromFormParts(last, formData.startTime, formData.endTime)
+        ?? getScheduledRange();
       setPaymentError(
-        `That shift ends on ${formatShortDateTime(scheduledEnd)}, which is already before now (${formatShortDateTime(new Date(now))}). Guards only see shifts that are still ongoing or in the future. For an early-morning slot, choose tomorrow's date (or pick an end time later tonight).`,
+        `That shift ends on ${formatShortDateTime(scheduledEnd)}, which is already before now (${formatShortDateTime(new Date())}). Guards only see shifts that are still ongoing or in the future. For an early-morning slot, choose tomorrow's date (or pick an end time later tonight).`,
       );
+      return false;
+    }
+    if (dates.length > MAX_BOOKING_DAYS) {
+      setPaymentError(`Please keep the date range to ${MAX_BOOKING_DAYS} days or fewer.`);
       return false;
     }
     return true;
@@ -1000,6 +1174,14 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
         return;
       }
 
+      // invoice_dd venues are billed weekly, not by card — post straight to the
+      // board (server tells us via skip_payment so a stale profile can't charge).
+      if (data?.skip_payment) {
+        setCreatingIntent(false);
+        await createBookingAndPost(null);
+        return;
+      }
+
       if (!data || !data.client_secret || !data.payment_intent_id) {
         setPaymentError("Payment API returned an invalid response. Please try again.");
         setCreatingIntent(false);
@@ -1008,6 +1190,7 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
 
       setClientSecret(data.client_secret);
       setPaymentIntentId(data.payment_intent_id);
+      setPaymentHold(data.billing_method === "card_hold");
       setStep(5);
     } catch (e: any) {
       setPaymentError(e.message || "Something went wrong");
@@ -1051,9 +1234,14 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
       return;
     }
 
-    const hours = calculateHours();
-    const canonicalStaffRequirements = toCanonicalStaffRequirements(formData.staffRequirements);
-    const attireLine = `Attire requirement: ${formData.attireRequirement}`;
+    const canonicalStaffRequirements = toCanonicalStaffRequirements(
+      formData.staffRequirements.map((r) => ({
+        role: r.role,
+        quantity: Math.max(1, qtyNumber(r.quantity)),
+        rate: rateNumber(r.rate),
+      })),
+    );
+    const attireLine = resolvedAttire ? `Attire requirement: ${resolvedAttire}` : "";
     const bookingNotes = [formData.briefNotes?.trim(), attireLine].filter(Boolean).join("\n");
 
     const baseBookingPayload: Record<string, unknown> = {
@@ -1075,28 +1263,37 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
       auto_assign: postToBoard,
       // Venue money is escrowed via Stripe before posting; agency jobs go
       // live unpaid and are settled through the agency's own payroll terms.
+      // Card-hold venues authorize funds now and are captured at true-up, so the
+      // booking starts "authorized" rather than "paid".
       ...(piId
-        ? { payment_status: "paid", stripe_payment_intent_id: piId }
+        ? {
+            payment_status: paymentHold ? "authorized" : "paid",
+            stripe_payment_intent_id: piId,
+          }
         : { payment_status: "unpaid" }),
     };
-    const bookingPayload: Record<string, unknown> = {
-      ...baseBookingPayload,
-      site_country_code: siteSnap.site_country_code,
-    };
-    let { data: booking, error: bookingError } = await supabase
-      .from("bookings")
-      .insert(bookingPayload)
-      .select()
-      .single();
-    if (bookingError && isMissingColumnError(bookingError)) {
-      console.warn(
-        "[Booking] bookings missing site_country_code column — retrying without it. Apply migration 0053_venue_country_code.sql.",
-      );
+    const bookingAttempts: Record<string, unknown>[] = [
+      {
+        ...baseBookingPayload,
+        site_country_code: siteSnap.site_country_code,
+        promote_areas: promoteAreas,
+      },
+      {
+        ...baseBookingPayload,
+        site_country_code: siteSnap.site_country_code,
+      },
+      baseBookingPayload,
+    ];
+    let booking: { id: string } | null = null;
+    let bookingError: unknown = null;
+    for (const payload of bookingAttempts) {
       ({ data: booking, error: bookingError } = await supabase
         .from("bookings")
-        .insert(baseBookingPayload)
+        .insert(payload)
         .select()
         .single());
+      if (!bookingError) break;
+      if (!isMissingColumnError(bookingError)) break;
     }
 
     if (bookingError || !booking) {
@@ -1147,12 +1344,16 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
       }
     }
 
-    // Create shifts — assign specific staff first, then post remaining to board
+    // Create shifts — one set of slots per day in the range. Assign specific
+    // staff first on each day, then post remaining slots to the board.
     const shiftsToCreate: any[] = [];
-    const { scheduledStart, scheduledEnd } = getScheduledRange();
-    if (scheduledEnd.getTime() <= Date.now()) {
+    const datesToBook = eachDateISO(formData.date, formData.endDate || formData.date).filter((d) => {
+      const range = scheduledRangeFromFormParts(d, formData.startTime, formData.endTime);
+      return range != null && range.scheduledEnd.getTime() > Date.now();
+    });
+    if (datesToBook.length === 0) {
       alert(
-        `This shift ends at ${formatShortDateTime(scheduledEnd)} — that time has already passed. Adjust the date or times and try again.`,
+        "Every selected day has already ended. Adjust the dates or times and try again.",
       );
       setPostingJob(false);
       return;
@@ -1162,39 +1363,45 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
       Array.from({ length: req.count }, () => ({ role: req.role, rate: req.rate_pence / 100 })),
     );
 
-    let assigned = 0;
+    for (const dateStr of datesToBook) {
+      const range = scheduledRangeFromFormParts(dateStr, formData.startTime, formData.endTime);
+      if (!range) continue;
+      const { scheduledStart, scheduledEnd } = range;
 
-    if (selectSpecific && selectedStaff.length > 0) {
-      for (const personnelId of selectedStaff) {
-        if (assigned >= roleSlots.length) break;
-        const slot = roleSlots[assigned];
-        const person = availablePersonnel.find((p) => p.id === personnelId);
-        shiftsToCreate.push({
-          booking_id: booking.id,
-          personnel_id: personnelId,
-          role: slot.role,
-          hourly_rate: person?.hourly_rate || slot.rate,
-          scheduled_start: scheduledStart.toISOString(),
-          scheduled_end: scheduledEnd.toISOString(),
-          status: "pending",
-        });
-        assigned += 1;
+      let assigned = 0;
+
+      if (selectSpecific && selectedStaff.length > 0) {
+        for (const personnelId of selectedStaff) {
+          if (assigned >= roleSlots.length) break;
+          const slot = roleSlots[assigned];
+          const person = availablePersonnel.find((p) => p.id === personnelId);
+          shiftsToCreate.push({
+            booking_id: booking.id,
+            personnel_id: personnelId,
+            role: slot.role,
+            hourly_rate: person?.hourly_rate || slot.rate,
+            scheduled_start: scheduledStart.toISOString(),
+            scheduled_end: scheduledEnd.toISOString(),
+            status: "pending",
+          });
+          assigned += 1;
+        }
       }
-    }
 
-    const shouldPostRemainder = postToBoard || assigned < roleSlots.length;
-    if (shouldPostRemainder) {
-      for (let i = assigned; i < roleSlots.length; i++) {
-        const slot = roleSlots[i];
-        shiftsToCreate.push({
-          booking_id: booking.id,
-          personnel_id: null,
-          role: slot.role,
-          hourly_rate: slot.rate,
-          scheduled_start: scheduledStart.toISOString(),
-          scheduled_end: scheduledEnd.toISOString(),
-          status: "pending",
-        });
+      const shouldPostRemainder = postToBoard || assigned < roleSlots.length;
+      if (shouldPostRemainder) {
+        for (let i = assigned; i < roleSlots.length; i++) {
+          const slot = roleSlots[i];
+          shiftsToCreate.push({
+            booking_id: booking.id,
+            personnel_id: null,
+            role: slot.role,
+            hourly_rate: slot.rate,
+            scheduled_start: scheduledStart.toISOString(),
+            scheduled_end: scheduledEnd.toISOString(),
+            status: "pending",
+          });
+        }
       }
     }
 
@@ -1225,18 +1432,14 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
       if (!notifyData?.success || offersCreated <= 0 || guardsNotified <= 0) {
         const { data: allPersonnel } = await supabase.from("personnel").select("user_id").eq("is_active", true);
         if (allPersonnel && allPersonnel.length > 0) {
-          const eventDateStr = new Date(formData.date).toLocaleDateString("en-GB", {
-            weekday: "short",
-            day: "numeric",
-            month: "short",
-          });
+          const eventDateStr = formatDateRangeLabel(formData.date, formData.endDate || formData.date);
           const notifications = allPersonnel
             .filter((p) => p.user_id)
             .map((p) => ({
               user_id: p.user_id,
               type: "shift" as const,
               title: "New Shifts Available!",
-              body: `${shiftsToCreate.length} shift${shiftsToCreate.length > 1 ? "s" : ""} at ${siteSnap.site_label} on ${eventDateStr}. Attire: ${formData.attireRequirement}. Tap to claim!`,
+              body: `${shiftsToCreate.length} shift${shiftsToCreate.length > 1 ? "s" : ""} at ${siteSnap.site_label} on ${eventDateStr}.${resolvedAttire ? ` Attire: ${resolvedAttire}.` : ""} Tap to claim!`,
               data: { booking_id: booking.id },
             }));
           if (notifications.length > 0) {
@@ -1253,8 +1456,8 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
       user_id: venue.user_id,
       type: "booking",
       title: "Job Posted!",
-      body: `Your booking for "${formData.eventName}" is now live. Attire set: ${formData.attireRequirement}. ${shiftsToCreate.length} shift${shiftsToCreate.length > 1 ? "s" : ""} available for guards to claim.`,
-      data: { booking_id: booking.id, attire_requirement: formData.attireRequirement },
+      body: `Your booking for "${formData.eventName}" is now live.${resolvedAttire ? ` Attire: ${resolvedAttire}.` : ""} ${shiftsToCreate.length} shift${shiftsToCreate.length > 1 ? "s" : ""} available for guards to claim.`,
+      data: { booking_id: booking.id, attire_requirement: resolvedAttire || null },
     });
 
     setStep(6); // success step
@@ -1283,7 +1486,13 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
   // inline next to the Next button so users never wonder why it's disabled.
   const step1Issues: string[] = [];
   if (!formData.eventName) step1Issues.push("Add an event name");
-  if (!formData.date) step1Issues.push("Pick a date");
+  if (!formData.date) step1Issues.push("Pick the first day you need cover");
+  if (formData.date && formData.endDate && formData.endDate < formData.date) {
+    step1Issues.push("Last day must be on or after the first day");
+  }
+  if (dayCount > MAX_BOOKING_DAYS) {
+    step1Issues.push(`Keep the range to ${MAX_BOOKING_DAYS} days or fewer`);
+  }
   if (!formData.startTime) step1Issues.push("Set a start time");
   if (!formData.endTime) step1Issues.push("Set an end time");
   if (!siteReady) step1Issues.push("Choose where the event is");
@@ -1292,11 +1501,14 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
   if (formData.staffRequirements.length === 0) {
     step2Issues.push("Add at least one role");
   }
-  if (formData.staffRequirements.some((r) => !r.quantity || r.quantity < 1)) {
+  if (formData.staffRequirements.some((r) => qtyNumber(r.quantity) < 1)) {
     step2Issues.push("Each role needs at least 1 guard");
   }
-  if (formData.staffRequirements.some((r) => !r.rate || r.rate <= 0)) {
+  if (formData.staffRequirements.some((r) => rateNumber(r.rate) <= 0)) {
     step2Issues.push("Set an hourly rate for every role");
+  }
+  if (formData.attireRequirement === ATTIRE_CUSTOM && !formData.customAttire.trim()) {
+    step2Issues.push("Write the custom dress code, or pick a listed option");
   }
 
   return (
@@ -1357,10 +1569,15 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
             </svg>
           </div>
           <h2 className="text-2xl font-bold text-white mb-2">
-            {isAgency ? "Job Posted!" : "Payment Successful & Job Posted!"}
+            {postsWithoutCard ? "Job Posted!" : "Payment Successful & Job Posted!"}
           </h2>
           <p className="text-zinc-400 mb-6">
-            {isAgency ? (
+            {isInvoiceVenue ? (
+              <>
+                Your job is live on the board. Guards have been notified and can claim shifts
+                now — these hours are added to your next weekly Shield invoice.
+              </>
+            ) : isAgency ? (
               <>
                 Your job is live on the board. Guards have been notified and can
                 claim shifts now — pay is settled through your own payroll terms.
@@ -1407,41 +1624,110 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                 />
               </div>
 
-              <div>
-                <label className="block text-sm font-medium text-zinc-400 mb-1">Date</label>
-                <input
-                  type="date"
-                  value={formData.date}
-                  onChange={(e) => setFormData((prev) => ({ ...prev, date: e.target.value }))}
-                  className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-2 text-white focus:border-purple-500 focus:outline-none transition"
-                />
+              <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4 space-y-4">
+                <div>
+                  <h3 className="text-sm font-semibold text-white">Which days need cover?</h3>
+                  <p className="text-xs text-zinc-500 mt-1">
+                    Pick the first and last calendar day. Each day in between gets the same shift — not one long shift split across days.
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-zinc-400 mb-1">First day</label>
+                    <input
+                      type="date"
+                      value={formData.date}
+                      min={todayISODate()}
+                      onChange={(e) => {
+                        const date = e.target.value;
+                        setFormData((prev) => ({
+                          ...prev,
+                          date,
+                          endDate: !prev.endDate || prev.endDate < date ? date : prev.endDate,
+                        }));
+                      }}
+                      className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-2 text-white focus:border-purple-500 focus:outline-none transition"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-zinc-400 mb-1">Last day</label>
+                    <input
+                      type="date"
+                      value={formData.endDate || formData.date}
+                      min={formData.date || todayISODate()}
+                      onChange={(e) => {
+                        const endDate = e.target.value;
+                        setFormData((prev) => ({
+                          ...prev,
+                          endDate,
+                          date: prev.date && endDate && endDate < prev.date ? endDate : prev.date,
+                        }));
+                      }}
+                      className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-2 text-white focus:border-purple-500 focus:outline-none transition"
+                    />
+                  </div>
+                </div>
+                {dayCount === 1 && (
+                  <p className="text-xs text-zinc-500">One-day booking — set the same date in both fields, or extend the last day for a multi-day event.</p>
+                )}
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4 space-y-4">
                 <div>
-                  <label className="block text-sm font-medium text-zinc-400 mb-1">Start Time</label>
-                  <input
-                    type="time"
-                    value={formData.startTime}
-                    onChange={(e) => setFormData((prev) => ({ ...prev, startTime: e.target.value }))}
-                    className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-2 text-white focus:border-purple-500 focus:outline-none transition"
-                  />
+                  <h3 className="text-sm font-semibold text-white">Daily shift times</h3>
+                  <p className="text-xs text-zinc-500 mt-1">
+                    The same clock times repeat on every day above — e.g. 13:00–18:00 means five hours on each day, not five hours total.
+                  </p>
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-zinc-400 mb-1">End Time</label>
-                  <input
-                    type="time"
-                    value={formData.endTime}
-                    onChange={(e) => setFormData((prev) => ({ ...prev, endTime: e.target.value }))}
-                    className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-2 text-white focus:border-purple-500 focus:outline-none transition"
-                  />
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-zinc-400 mb-1">From</label>
+                    <input
+                      type="time"
+                      value={formData.startTime}
+                      onChange={(e) => setFormData((prev) => ({ ...prev, startTime: e.target.value }))}
+                      className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-2 text-white focus:border-purple-500 focus:outline-none transition"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-zinc-400 mb-1">Until</label>
+                    <input
+                      type="time"
+                      value={formData.endTime}
+                      onChange={(e) => setFormData((prev) => ({ ...prev, endTime: e.target.value }))}
+                      className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-2 text-white focus:border-purple-500 focus:outline-none transition"
+                    />
+                  </div>
                 </div>
+                {hoursPerDay > 0 && (
+                  <p className="text-sm text-zinc-400">
+                    <span className="text-white font-medium">{hoursPerDay} hours per shift</span>
+                    {dayCount > 1 ? (
+                      <>
+                        {" "}
+                        · {dayCount} shifts ·{" "}
+                        <span className="text-purple-300 font-medium">{totalHoursPerGuard} hours total per guard</span>
+                      </>
+                    ) : null}
+                  </p>
+                )}
               </div>
 
-              {calculateHours() > 0 && (
-                <p className="text-sm text-zinc-400">
-                  Duration: <span className="text-white font-medium">{calculateHours()} hours</span>
-                </p>
+              {bookingDates.length > 0 && hoursPerDay > 0 && (
+                <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                  <ShiftDaysGrid
+                    dates={bookingDates}
+                    hoursPerDay={hoursPerDay}
+                    startTime={formData.startTime}
+                    endTime={formData.endTime}
+                    title="Rota preview"
+                  />
+                  {dayCount > 1 && (
+                    <p className="text-xs text-zinc-500 mt-3 pt-3 border-t border-white/10">
+                      Same hours every day. Guards can claim each day separately.
+                    </p>
+                  )}
+                </div>
               )}
 
               <div className="border border-white/10 rounded-2xl p-5 space-y-5 bg-white/[0.02]">
@@ -1449,15 +1735,12 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                   <h3 className="text-base font-semibold text-white">Where is this shift?</h3>
                   <p className="text-xs text-zinc-500 mt-0.5">
                     {isAgency
-                      ? "This is where guards will check in. Search for the client site's address."
+                      ? "Pick a saved client site, or add a new one and keep it for next time. This is where guards will check in."
                       : "This is where guards will check in. Pick one of your venues or search for somewhere new."}
                   </p>
                 </div>
 
-                {/* 3-way chooser as proper cards (venues only — agencies always
-                    enter the site address directly) */}
-                {!isAgency && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className={`grid grid-cols-1 ${isAgency ? "sm:grid-cols-2" : "sm:grid-cols-3"} gap-2`}>
                   {(() => {
                     const selectedClasses =
                       "border-purple-500/60 bg-purple-500/10 ring-1 ring-purple-500/40";
@@ -1468,6 +1751,7 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
 
                     return (
                       <>
+                        {!isAgency && (
                         <button
                           type="button"
                           onClick={() => setLocationSource("profile")}
@@ -1492,6 +1776,7 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                               : "Profile needs an address"}
                           </p>
                         </button>
+                        )}
 
                         <button
                           type="button"
@@ -1539,7 +1824,6 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                     );
                   })()}
                 </div>
-                )}
 
                 {/* ── Panel: main venue ── */}
                 {locationSource === "profile" && (
@@ -1848,19 +2132,17 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                       </div>
                     )}
 
-                    {!isAgency && (
-                      <label className="flex items-center gap-2 cursor-pointer text-sm text-zinc-300 pt-1">
-                        <input
-                          type="checkbox"
-                          checked={saveNewSiteToLibrary}
-                          onChange={(e) => setSaveNewSiteToLibrary(e.target.checked)}
-                          className="rounded border-white/20"
-                        />
-                        <span className="text-xs text-zinc-300">
-                          Save this place for next time
-                        </span>
-                      </label>
-                    )}
+                    <label className="flex items-center gap-2 cursor-pointer text-sm text-zinc-300 pt-1">
+                      <input
+                        type="checkbox"
+                        checked={saveNewSiteToLibrary}
+                        onChange={(e) => setSaveNewSiteToLibrary(e.target.checked)}
+                        className="rounded border-white/20"
+                      />
+                      <span className="text-xs text-zinc-300">
+                        Save this place for next time
+                      </span>
+                    </label>
                   </div>
                 )}
 
@@ -1960,6 +2242,76 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                 )}
               </div>
 
+              <div className="border border-white/10 rounded-2xl p-5 space-y-4 bg-white/[0.02]">
+                <div>
+                  <h3 className="text-base font-semibold text-white">
+                    Also shout out to guards in…
+                  </h3>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Optional. Useful for rural or village sites — add nearby towns or cities
+                    (e.g. Oxford) so guards willing to travel get notified, not just people
+                    right next to the pin.
+                  </p>
+                </div>
+
+                {promoteAreas.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {promoteAreas.map((area) => (
+                      <span
+                        key={`${area.label}-${area.latitude}`}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-purple-500/30 bg-purple-500/10 px-3 py-1 text-sm text-purple-200"
+                      >
+                        {area.label}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPromoteAreas((prev) =>
+                              prev.filter(
+                                (a) =>
+                                  !(
+                                    a.label === area.label &&
+                                    a.latitude === area.latitude &&
+                                    a.longitude === area.longitude
+                                  ),
+                              ),
+                            )
+                          }
+                          className="text-purple-300/80 hover:text-white"
+                          aria-label={`Remove ${area.label}`}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {promoteAreas.length < 5 ? (
+                  <AddressAutocomplete
+                    label="Add a town or city"
+                    placeholder="Search e.g. Oxford, Banbury, Witney…"
+                    country="gb"
+                    areasOnly
+                    clearOnSelect
+                    onSelect={(s) => {
+                      const label =
+                        s.city.trim() ||
+                        s.place_name.split(",")[0]?.trim() ||
+                        s.place_name;
+                      const [lng, lat] = s.center;
+                      setPromoteAreas((prev) => {
+                        if (prev.some((a) => a.label.toLowerCase() === label.toLowerCase())) {
+                          return prev;
+                        }
+                        return [...prev, { label, latitude: lat, longitude: lng }];
+                      });
+                    }}
+                  />
+                ) : (
+                  <p className="text-xs text-zinc-500">Up to 5 areas — remove one to add another.</p>
+                )}
+              </div>
+
               <div className="flex flex-col items-end gap-2">
                 {step1Issues.length > 0 && (
                   <p className="text-xs text-amber-300/90 text-right">
@@ -1988,6 +2340,9 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                   + Add Role
                 </button>
               </div>
+              <p className="text-sm text-zinc-400 -mt-3">
+                Pick the types you need — Door Supervisor, Security Guard, or CCTV — and how many of each.
+              </p>
 
               <div className="space-y-3">
                 {formData.staffRequirements.map((req, index) => (
@@ -1999,15 +2354,31 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                     >
                       {roleOptions.map((role) => (
                         <option key={role.value} value={role.value}>
-                          {role.value}
+                          {role.label}
                         </option>
                       ))}
                     </select>
                     <div className="col-span-3 flex items-center gap-2">
                       <input
                         type="number"
+                        inputMode="numeric"
                         value={req.quantity}
-                        onChange={(e) => updateStaffRequirement(index, "quantity", parseInt(e.target.value) || 1)}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw === "") {
+                            updateStaffRequirement(index, "quantity", "");
+                            return;
+                          }
+                          const n = parseInt(raw, 10);
+                          if (!Number.isNaN(n) && n >= 0) {
+                            updateStaffRequirement(index, "quantity", n);
+                          }
+                        }}
+                        onBlur={() => {
+                          if (qtyNumber(req.quantity) < 1) {
+                            updateStaffRequirement(index, "quantity", 1);
+                          }
+                        }}
                         className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-white text-sm focus:border-purple-500 focus:outline-none transition text-center"
                         min="1"
                       />
@@ -2017,8 +2388,24 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                       <span className="text-emerald-400 font-medium">£</span>
                       <input
                         type="number"
+                        inputMode="decimal"
                         value={req.rate}
-                        onChange={(e) => updateStaffRequirement(index, "rate", parseFloat(e.target.value) || 0)}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw === "") {
+                            updateStaffRequirement(index, "rate", "");
+                            return;
+                          }
+                          const n = parseFloat(raw);
+                          if (!Number.isNaN(n) && n >= 0) {
+                            updateStaffRequirement(index, "rate", n);
+                          }
+                        }}
+                        onBlur={() => {
+                          if (rateNumber(req.rate) <= 0) {
+                            updateStaffRequirement(index, "rate", 1);
+                          }
+                        }}
                         className="w-16 bg-white/5 border border-white/10 rounded-lg px-2 py-2 text-emerald-400 text-sm font-medium focus:border-purple-500 focus:outline-none transition text-center"
                         min="1"
                         step="0.50"
@@ -2027,7 +2414,7 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                     </div>
                     <button
                       onClick={() => removeStaffRequirement(index)}
-                      className="col-span-1 text-red-400 hover:text-red-300 transition p-2"
+                      className="col-span-1 text-red-400 hover:text-red-300 transition p-2 disabled:opacity-30"
                       disabled={formData.staffRequirements.length === 1}
                     >
                       <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -2054,11 +2441,10 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
               </div>
               <div>
                 <label className="text-sm font-medium text-zinc-400 mb-1 inline-flex items-center gap-1.5">
-                  Required Attire
-                  <HelpHint label="What is required attire?">
-                    This is the dress code guards must turn up in &mdash; for example a smart black uniform,
-                    hi-vis, or smart casual. We include it in the job alert so every guard knows exactly what
-                    to wear before they accept the shift.
+                  Attire (optional)
+                  <HelpHint label="What is attire?">
+                    If you have a dress code, pick one of the usual options or write your own. Leave it blank
+                    if you don&apos;t mind what guards wear. We include whatever you set in the job alert.
                   </HelpHint>
                 </label>
                 <select
@@ -2066,15 +2452,30 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                   onChange={(e) => setFormData((prev) => ({ ...prev, attireRequirement: e.target.value }))}
                   className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-2 text-white focus:border-purple-500 focus:outline-none transition"
                 >
+                  <option value={ATTIRE_NONE}>No specific dress code</option>
                   {attireOptions.map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       {opt.value}
                     </option>
                   ))}
+                  <option value={ATTIRE_CUSTOM}>Other — write your own</option>
                 </select>
-                <p className="text-xs text-blue-300 mt-2">
-                  Notification preview: Guards will be alerted with &quot;{formData.attireRequirement}&quot;.
-                </p>
+                {formData.attireRequirement === ATTIRE_CUSTOM && (
+                  <input
+                    type="text"
+                    value={formData.customAttire}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, customAttire: e.target.value }))}
+                    className="mt-2 w-full bg-white/5 border border-white/10 rounded-lg px-4 py-2 text-white focus:border-purple-500 focus:outline-none transition"
+                    placeholder="e.g. Black polo, venue lanyard, no trainers"
+                  />
+                )}
+                {resolvedAttire ? (
+                  <p className="text-xs text-blue-300 mt-2">
+                    Notification preview: Guards will be told &quot;{resolvedAttire}&quot;.
+                  </p>
+                ) : (
+                  <p className="text-xs text-zinc-500 mt-2">No dress code will be sent with the job alert.</p>
+                )}
               </div>
 
               <div className="flex items-end justify-between gap-3">
@@ -2119,7 +2520,7 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                 <span className="text-3xl shrink-0">🚀</span>
                 <div className="flex-1 min-w-0">
                   <p className="font-semibold text-white">Post to Job Board</p>
-                  <p className="text-sm text-zinc-400 mt-1">All security guards get notified instantly. First to claim gets the shift — like Uber.</p>
+                  <p className="text-sm text-zinc-400 mt-1">All security guards get notified instantly. First to claim gets the shift.</p>
                 </div>
                 <div
                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 transition ${
@@ -2180,7 +2581,7 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                     <span className="text-2xl">🚀</span>
                     <div>
                       <p className="font-medium text-white">How Job Board Works</p>
-                      <p className="text-sm text-zinc-400 mt-1">Like Uber or DoorDash — guards claim shifts instantly</p>
+                      <p className="text-sm text-zinc-400 mt-1">Guards nearby get notified and can claim the shift instantly</p>
                       <ul className="text-sm text-zinc-400 mt-2 space-y-1">
                         <li className="flex items-center gap-2">
                           <span className="text-emerald-400">1.</span> All guards get notified instantly
@@ -2220,7 +2621,7 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                     </div>
 
                     <p className="text-xs text-zinc-400">
-                      Showing availability for {formData.date} &bull; {formData.startTime} - {formData.endTime}
+                      Showing availability for {formatDateRangeLabel(formData.date, formData.endDate || formData.date)} &bull; {formData.startTime} - {formData.endTime}
                     </p>
 
                     <div className="flex gap-2">
@@ -2267,16 +2668,22 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                               whileTap={isAvailable ? { scale: 0.99 } : {}}
                             >
                               <div className="flex items-center gap-4">
-                                <div
-                                  className={`w-12 h-12 rounded-full flex items-center justify-center font-bold text-lg ${
-                                    !isAvailable
-                                      ? "bg-red-500/20 text-red-400"
-                                      : isSelected
-                                        ? "bg-purple-500 text-white"
-                                        : "bg-gradient-to-br from-shield-500 to-emerald-500 text-white"
-                                  }`}
-                                >
-                                  {!isAvailable ? "✗" : isSelected ? "✓" : staff.display_name?.charAt(0) || "?"}
+                                <div className="relative shrink-0">
+                                  <PersonnelAvatar
+                                    name={staff.display_name ?? ""}
+                                    avatarUrl={(staff as { avatar_url?: string | null }).avatar_url}
+                                    size="md"
+                                    className={`rounded-full ${!isAvailable ? "grayscale" : ""}`}
+                                  />
+                                  {(!isAvailable || isSelected) && (
+                                    <span
+                                      className={`absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ring-2 ring-zinc-900 ${
+                                        !isAvailable ? "bg-red-500 text-white" : "bg-purple-500 text-white"
+                                      }`}
+                                    >
+                                      {!isAvailable ? "✗" : "✓"}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="flex-1 min-w-0">
                                   <div className="flex items-center gap-2">
@@ -2314,7 +2721,7 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                                     <div className="flex gap-1 mt-1">
                                       {(staff.skills as string[]).slice(0, 3).map((skill: string) => (
                                         <span key={skill} className="text-[10px] bg-white/10 text-zinc-300 px-1.5 py-0.5 rounded">
-                                          {skill}
+                                          {roleLabel(skill)}
                                         </span>
                                       ))}
                                     </div>
@@ -2379,28 +2786,50 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <p className="text-sm text-zinc-400">Date</p>
+                    <p className="text-sm text-zinc-400">Cover period</p>
                     <p className="text-white">
-                      {new Date(formData.date).toLocaleDateString("en-GB", {
-                        weekday: "long",
-                        day: "numeric",
-                        month: "long",
-                        year: "numeric",
-                      })}
+                      {formatDateRangeLabel(formData.date, formData.endDate || formData.date)}
                     </p>
                   </div>
                   <div>
-                    <p className="text-sm text-zinc-400">Time</p>
+                    <p className="text-sm text-zinc-400">Daily shift</p>
                     <p className="text-white">
-                      {formData.startTime} - {formData.endTime} ({calculateHours()}hrs)
+                      {formatTimeLabel(formData.startTime)} – {formatTimeLabel(formData.endTime)} ({hoursPerDay} hrs
+                      {dayCount > 1 ? " each day" : ""})
                     </p>
+                    {dayCount > 1 && (
+                      <p className="text-xs text-purple-300 mt-1">
+                        {dayCount} shifts · {totalHoursPerGuard} hrs total per guard
+                      </p>
+                    )}
                   </div>
                 </div>
+
+                {dayCount > 1 && bookingDates.length > 0 && hoursPerDay > 0 && (
+                  <ShiftDaysGrid
+                    dates={bookingDates}
+                    hoursPerDay={hoursPerDay}
+                    startTime={formData.startTime}
+                    endTime={formData.endTime}
+                  />
+                )}
 
                 {siteSummaryLine && (
                   <div>
                     <p className="text-sm text-zinc-400">Shift location (check-in)</p>
                     <p className="text-white text-sm">{siteSummaryLine}</p>
+                  </div>
+                )}
+
+                {promoteAreas.length > 0 && (
+                  <div>
+                    <p className="text-sm text-zinc-400">Also promoting in</p>
+                    <p className="text-white text-sm">
+                      {promoteAreas.map((a) => a.label).join(", ")}
+                    </p>
+                    <p className="text-xs text-zinc-500 mt-0.5">
+                      Guards near these areas will get a shout-out as well as those near the site.
+                    </p>
                   </div>
                 )}
 
@@ -2413,7 +2842,7 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                         <div className="mt-2 space-y-1">
                           {formData.staffRequirements.map((req, idx) => (
                             <div key={idx} className="text-sm text-zinc-300">
-                              {req.quantity}x {req.role} @ £{req.rate}/hr
+                              {qtyNumber(req.quantity)}x {roleLabel(req.role)} @ £{rateNumber(req.rate)}/hr
                             </div>
                           ))}
                         </div>
@@ -2432,9 +2861,12 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                           .map((staff) => (
                             <div key={staff.id} className="flex items-center justify-between bg-purple-500/10 border border-purple-500/30 rounded-lg p-2">
                               <div className="flex items-center gap-2">
-                                <div className="w-8 h-8 rounded-full bg-gradient-to-br from-shield-500 to-emerald-500 flex items-center justify-center text-white text-sm font-bold">
-                                  {staff.display_name.charAt(0)}
-                                </div>
+                                <PersonnelAvatar
+                                  name={staff.display_name ?? ""}
+                                  avatarUrl={(staff as { avatar_url?: string | null }).avatar_url}
+                                  size="xs"
+                                  className="rounded-full"
+                                />
                                 <div>
                                   <p className="text-white text-sm font-medium">{staff.display_name}</p>
                                   <p className="text-xs text-zinc-400">Shield: {staff.shield_score}</p>
@@ -2454,43 +2886,74 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                     <p className="text-white text-sm">{formData.briefNotes}</p>
                   </div>
                 )}
-                <div>
-                  <p className="text-sm text-zinc-400">Required attire</p>
-                  <p className="text-white text-sm">{formData.attireRequirement}</p>
-                </div>
+                {resolvedAttire ? (
+                  <div>
+                    <p className="text-sm text-zinc-400">Attire</p>
+                    <p className="text-white text-sm">{resolvedAttire}</p>
+                  </div>
+                ) : null}
               </div>
 
-              {/* Payment Breakdown */}
+              {/* Cost summary */}
               <div className="bg-white/5 rounded-lg p-4 space-y-2">
                 <h3 className="text-sm text-zinc-500 font-medium mb-3">
-                  {isAgency ? "ESTIMATED COST" : "PAYMENT BREAKDOWN"}
+                  {isAgency ? "STAFF COST (YOUR PAYROLL)" : isInvoiceVenue ? "ON YOUR NEXT INVOICE" : "PAYMENT BREAKDOWN"}
                 </h3>
                 <div className="flex justify-between">
                   <span className="text-zinc-300">
-                    {totalStaff} staff &times; {calculateHours()}hrs
+                    {totalStaff} staff &times; {hoursPerDay}hrs per shift
+                    {dayCount > 1 ? ` &times; ${dayCount} shifts` : ""}
                   </span>
                   <span className="text-white font-medium">£{estimatedTotalPounds.toFixed(2)}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-zinc-400 text-sm">Platform fee (5%)</span>
-                  <span className="text-zinc-400 text-sm">£{platformFeePounds.toFixed(2)}</span>
-                </div>
-                <div className="border-t border-white/10 pt-2 mt-2">
+                {!isAgency && (
                   <div className="flex justify-between">
-                    <span className="text-white font-bold">
-                      {isAgency ? "Estimated total" : "Total to pay"}
+                    <span className="text-zinc-400 text-sm">Platform fee</span>
+                    <span className="text-zinc-400 text-sm">£0.00</span>
+                  </div>
+                )}
+                <div className="border-t border-white/10 pt-2 mt-2">
+                  <div className="flex justify-between items-end gap-4">
+                    <div>
+                      <p className="text-white font-bold">
+                        {isAgency
+                          ? "Estimated payroll"
+                          : isInvoiceVenue
+                            ? "Amount on invoice"
+                            : "Total to pay"}
+                      </p>
+                      {isAgency && (
+                        <p className="text-xs text-zinc-500 mt-1">
+                          Guide only — Shield does not charge this. You pay your guards as usual.
+                        </p>
+                      )}
+                      {isInvoiceVenue && (
+                        <p className="text-xs text-zinc-500 mt-1">
+                          Added to your weekly Shield invoice. Not taken from a card today.
+                        </p>
+                      )}
+                    </div>
+                    <span className="text-emerald-400 font-bold text-2xl shrink-0">
+                      £{(totalPence / 100).toFixed(2)}
                     </span>
-                    <span className="text-emerald-400 font-bold text-2xl">£{(totalPence / 100).toFixed(2)}</span>
                   </div>
                 </div>
               </div>
 
               {isAgency && (
+                <div className="flex items-start gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-4 py-3 text-xs text-zinc-400">
+                  <p>
+                    Posting is free. Guard pay is settled through your own payroll and invoicing terms — this figure is so you can budget the cover, not a payment to Shield.
+                  </p>
+                </div>
+              )}
+
+              {isInvoiceVenue && (
                 <div className="flex items-start gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-4 py-3 text-xs text-emerald-200/90">
                   <span className="text-sm leading-none">ℹ️</span>
                   <p>
-                    No card payment needed — your job goes live on the board as soon as you post it.
-                    Guard pay is settled through your own payroll and invoicing terms.
+                    No card needed — your account is on weekly invoicing. This shift is added to
+                    your next Shield invoice and collected by Direct Debit on your agreed terms.
                   </p>
                 </div>
               )}
@@ -2506,7 +2969,7 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                   &larr; Back
                 </button>
                 <motion.button
-                  onClick={isAgency ? postWithoutPayment : initiatePayment}
+                  onClick={postsWithoutCard ? postWithoutPayment : initiatePayment}
                   disabled={creatingIntent || postingJob}
                   className="bg-emerald-500 hover:bg-emerald-600 disabled:bg-emerald-500/50 text-white px-8 py-3 rounded-xl font-bold text-lg transition"
                   whileHover={{ scale: 1.02 }}
@@ -2522,9 +2985,9 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                           d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
                         />
                       </svg>
-                      {isAgency ? "Posting Job..." : "Preparing Payment..."}
+                      {postsWithoutCard ? "Posting Job..." : "Preparing Payment..."}
                     </span>
-                  ) : isAgency ? (
+                  ) : postsWithoutCard ? (
                     <>Post Job to Board</>
                   ) : (
                     <>Confirm &amp; Pay £{(totalPence / 100).toFixed(2)}</>
@@ -2556,9 +3019,10 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                 <div>
                   <p className="text-white font-medium">{formData.eventName}</p>
                   <p className="text-xs text-zinc-400">
-                    {new Date(formData.date).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}
+                    {formatDateRangeLabel(formData.date, formData.endDate || formData.date)}
                     {" · "}
                     {formData.startTime} - {formData.endTime} · {totalStaff} staff
+                    {dayCount > 1 ? ` · ${dayCount} days` : ""}
                   </p>
                 </div>
                 <p className="text-emerald-400 font-bold text-xl">£{(totalPence / 100).toFixed(2)}</p>

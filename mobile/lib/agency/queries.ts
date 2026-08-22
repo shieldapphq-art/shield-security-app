@@ -12,6 +12,7 @@
  */
 
 import { supabase } from "../supabase";
+import { avatarUrlsByOwnerId } from "../avatarUrls";
 import { outerRing, polygonCentroid } from "../geo/polygon";
 
 export type AgencyBooking = {
@@ -23,6 +24,9 @@ export type AgencyBooking = {
   status: string;
   site_label: string | null;
   site_address_text: string | null;
+  site_latitude: number | null;
+  site_longitude: number | null;
+  brief_notes: string | null;
   estimated_total: number | null;
   self_managed: boolean | null;
   agency_id: string | null;
@@ -47,6 +51,8 @@ export type AgencyShift = {
   actual_start: string | null;
   actual_end: string | null;
   guardName: string | null;
+  guardUserId: string | null;
+  guardAvatarUrl: string | null;
 };
 
 export type RosterGuard = {
@@ -67,7 +73,10 @@ export type AgencyInvitation = {
   hourly_rate: number | null;
   status: string;
   created_at: string | null;
+  expires_at: string | null;
   guardName: string | null;
+  city: string | null;
+  skills: string[];
 };
 
 export type AgencyNotification = {
@@ -98,7 +107,7 @@ function isMissingTable(err: { code?: string; message?: string } | null): boolea
 export async function fetchAgencyBookings(agencyId: string): Promise<AgencyBooking[]> {
   const sb = client();
   const cols =
-    "id, event_name, event_date, start_time, end_time, status, site_label, site_address_text, estimated_total, self_managed, agency_id, venue_id, payment_status, created_at";
+    "id, event_name, event_date, start_time, end_time, status, site_label, site_address_text, site_latitude, site_longitude, brief_notes, estimated_total, self_managed, agency_id, venue_id, payment_status, created_at";
 
   const [ownedRes, staffedShiftRes] = await Promise.all([
     sb.from("bookings").select(cols).eq("agency_id", agencyId),
@@ -160,12 +169,13 @@ export async function fetchAgencyBookings(agencyId: string): Promise<AgencyBooki
 
 export async function fetchBookingDetail(
   bookingId: string,
+  agencyId?: string | null,
 ): Promise<{ booking: AgencyBooking | null; shifts: AgencyShift[] }> {
   const sb = client();
   const { data: booking } = await sb
     .from("bookings")
     .select(
-      "id, event_name, event_date, start_time, end_time, status, site_label, site_address_text, estimated_total, self_managed, agency_id, venue_id, payment_status, created_at",
+      "id, event_name, event_date, start_time, end_time, status, site_label, site_address_text, site_latitude, site_longitude, brief_notes, estimated_total, self_managed, agency_id, venue_id, payment_status, created_at",
     )
     .eq("id", bookingId)
     .maybeSingle();
@@ -173,13 +183,22 @@ export async function fetchBookingDetail(
   const { data: shiftRows } = await sb
     .from("shifts")
     .select(
-      "id, booking_id, personnel_id, role, hourly_rate, scheduled_start, scheduled_end, status, actual_start, actual_end, personnel:personnel_id(display_name)",
+      "id, booking_id, personnel_id, role, hourly_rate, scheduled_start, scheduled_end, status, actual_start, actual_end, personnel:personnel_id(display_name, user_id)",
     )
     .eq("booking_id", bookingId)
     .order("scheduled_start", { ascending: true });
 
+  const userIds = ((shiftRows as any[] | null) ?? [])
+    .map((s) => {
+      const p = Array.isArray(s.personnel) ? s.personnel[0] : s.personnel;
+      return p?.user_id ?? null;
+    })
+    .filter(Boolean) as string[];
+  const avatars = await avatarsByUserId(userIds);
+
   const shifts: AgencyShift[] = ((shiftRows as any[] | null) ?? []).map((s) => {
     const p = Array.isArray(s.personnel) ? s.personnel[0] : s.personnel;
+    const guardUserId = p?.user_id ?? null;
     return {
       id: s.id,
       booking_id: s.booking_id,
@@ -192,15 +211,20 @@ export async function fetchBookingDetail(
       actual_start: s.actual_start,
       actual_end: s.actual_end,
       guardName: p?.display_name ?? null,
+      guardUserId,
+      guardAvatarUrl: guardUserId ? avatars.get(guardUserId) ?? null : null,
     };
   });
+
+  const source: "owned" | "staffed" =
+    booking && agencyId && booking.agency_id === agencyId ? "owned" : "staffed";
 
   const detail = booking
     ? ({
         ...(booking as any),
         totalShifts: shifts.filter((s) => s.status !== "cancelled").length,
         filledShifts: shifts.filter((s) => s.personnel_id && s.status !== "cancelled").length,
-        source: "owned" as const,
+        source,
       } as AgencyBooking)
     : null;
 
@@ -209,31 +233,9 @@ export async function fetchBookingDetail(
 
 // ── Roster / staff ────────────────────────────────────────────────────────
 
-/**
- * Avatars keyed by the personnel row's `user_id`.
- *
- * Portraits live on `profiles`, not `personnel` — asking PostgREST for
- * `personnel.avatar_url` fails the whole request rather than returning null for
- * that one field, so the join has to be done here.
- */
+/** Avatars keyed by the personnel row's `user_id`. */
 async function avatarsByUserId(userIds: (string | null)[]): Promise<Map<string, string>> {
-  const ids = [...new Set(userIds.filter((id): id is string => Boolean(id)))];
-  const map = new Map<string, string>();
-  if (ids.length === 0) return map;
-
-  const sb = client();
-  // Older rows key the profile by `id`, newer ones by `user_id`; check both.
-  const [byId, byUserId] = await Promise.all([
-    sb.from("profiles").select("id, user_id, avatar_url").in("id", ids),
-    sb.from("profiles").select("id, user_id, avatar_url").in("user_id", ids),
-  ]);
-
-  for (const row of [...((byId.data as any[]) ?? []), ...((byUserId.data as any[]) ?? [])]) {
-    if (!row?.avatar_url) continue;
-    if (row.id) map.set(row.id, row.avatar_url);
-    if (row.user_id) map.set(row.user_id, row.avatar_url);
-  }
-  return map;
+  return avatarUrlsByOwnerId(client(), userIds);
 }
 
 export async function fetchRoster(agencyId: string): Promise<RosterGuard[]> {
@@ -275,7 +277,7 @@ export async function fetchInvitations(agencyId: string): Promise<AgencyInvitati
   const sb = client();
   const { data, error } = await sb
     .from("agency_invitations")
-    .select("id, personnel_id, role, hourly_rate, status, created_at, personnel:personnel_id(display_name)")
+    .select("id, personnel_id, role, hourly_rate, status, created_at, expires_at, personnel:personnel_id(display_name, city, skills)")
     .eq("agency_id", agencyId)
     .eq("status", "pending")
     .order("created_at", { ascending: false });
@@ -291,12 +293,24 @@ export async function fetchInvitations(agencyId: string): Promise<AgencyInvitati
       hourly_rate: r.hourly_rate,
       status: r.status,
       created_at: r.created_at,
+      expires_at: r.expires_at ?? null,
       guardName: p?.display_name ?? null,
+      city: p?.city ?? null,
+      skills: Array.isArray(p?.skills) ? p.skills : [],
     };
   });
 }
 
+export async function cancelInvitation(invitationId: string): Promise<void> {
+  const sb = client();
+  const { error } = await sb.from("agency_invitations").delete().eq("id", invitationId).eq("status", "pending");
+  if (error) throw new Error(error.message);
+}
+
 export type StaffDetail = {
+  agencyStaffId: string | null;
+  commissionRate: number | null;
+  isActive: boolean;
   guard: RosterGuard | null;
   role: string | null;
   status: string | null;
@@ -320,7 +334,7 @@ export async function fetchStaffMember(agencyId: string, personnelId: string): P
       .maybeSingle(),
     sb
       .from("agency_staff")
-      .select("commission_rate, is_active")
+      .select("id, commission_rate, is_active")
       .eq("agency_id", agencyId)
       .eq("personnel_id", personnelId)
       .maybeSingle(),
@@ -365,12 +379,30 @@ export async function fetchStaffMember(agencyId: string, personnelId: string): P
   });
 
   return {
+    agencyStaffId: staff?.id ?? null,
+    commissionRate: staff?.commission_rate != null ? Number(staff.commission_rate) : null,
+    isActive: staff?.is_active !== false,
     guard,
     // agency_staff carries no role — the guard's role is per-shift, not per-agency.
     role: null,
     status: staff?.is_active === false ? "inactive" : "active",
     recentShifts,
   };
+}
+
+export async function updateStaffMember(
+  agencyStaffId: string,
+  updates: { is_active?: boolean; commission_rate?: number | null },
+): Promise<void> {
+  const sb = client();
+  const { error } = await sb.from("agency_staff").update(updates).eq("id", agencyStaffId);
+  if (error) throw new Error(error.message);
+}
+
+export async function removeStaffMember(agencyStaffId: string): Promise<void> {
+  const sb = client();
+  const { error } = await sb.from("agency_staff").delete().eq("id", agencyStaffId);
+  if (error) throw new Error(error.message);
 }
 
 /** Search marketplace guards to invite. Excludes nobody server-side — the
@@ -1029,20 +1061,37 @@ export type AgencyProfile = {
   id: string;
   name: string;
   city: string | null;
+  postcode: string | null;
   phone: string | null;
   email: string | null;
   website: string | null;
   description: string | null;
+  default_commission_rate: number | null;
+  is_rural: boolean | null;
+  is_critical: boolean | null;
   is_verified: boolean | null;
   average_rating: number | null;
   total_staff: number | null;
+};
+
+export type SavedSite = {
+  id: string;
+  label: string;
+  address_line1: string | null;
+  city: string | null;
+  postcode: string | null;
+  latitude: number;
+  longitude: number;
+  geofence_polygon: unknown;
 };
 
 export async function fetchAgencyProfile(agencyId: string): Promise<AgencyProfile | null> {
   const sb = client();
   const { data } = await sb
     .from("agencies")
-    .select("id, name, city, phone, email, website, description, is_verified, average_rating, total_staff")
+    .select(
+      "id, name, city, postcode, phone, email, website, description, default_commission_rate, is_rural, is_critical, is_verified, average_rating, total_staff",
+    )
     .eq("id", agencyId)
     .maybeSingle();
   return (data as AgencyProfile | null) ?? null;
@@ -1050,7 +1099,20 @@ export async function fetchAgencyProfile(agencyId: string): Promise<AgencyProfil
 
 export async function updateAgencyProfile(
   agencyId: string,
-  updates: Partial<Pick<AgencyProfile, "name" | "city" | "phone" | "website" | "description">>,
+  updates: Partial<
+    Pick<
+      AgencyProfile,
+      | "name"
+      | "city"
+      | "postcode"
+      | "phone"
+      | "website"
+      | "description"
+      | "default_commission_rate"
+      | "is_rural"
+      | "is_critical"
+    >
+  >,
 ): Promise<{ error: string | null }> {
   const sb = client();
   const { error } = await sb
@@ -1060,9 +1122,141 @@ export async function updateAgencyProfile(
   return { error: error?.message ?? null };
 }
 
+export async function fetchSavedSites(agencyId: string): Promise<SavedSite[]> {
+  const sb = client();
+  const { data, error } = await sb
+    .from("venue_locations")
+    .select("id, label, address_line1, city, postcode, latitude, longitude, geofence_polygon")
+    .eq("agency_id", agencyId)
+    .order("label");
+  if (error) throw error;
+  return (data as SavedSite[] | null) ?? [];
+}
+
+export async function updateSavedSite(
+  siteId: string,
+  updates: Partial<Pick<SavedSite, "label" | "address_line1" | "city" | "postcode">>,
+): Promise<void> {
+  const sb = client();
+  const { error } = await sb.from("venue_locations").update(updates).eq("id", siteId);
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteSavedSite(siteId: string): Promise<void> {
+  const sb = client();
+  const { error } = await sb.from("venue_locations").delete().eq("id", siteId);
+  if (error) throw new Error(error.message);
+}
+
+export async function updateSavedSiteGeofence(siteId: string, polygon: unknown | null): Promise<void> {
+  const sb = client();
+  const { error } = await sb.from("venue_locations").update({ geofence_polygon: polygon }).eq("id", siteId);
+  if (error) throw new Error(error.message);
+}
+
+// ── Quotes & invoices (read + status) ────────────────────────────────────────
+
+export type AgencyInvoiceStatus = "draft" | "sent" | "paid" | "overdue";
+export type AgencyQuoteStatus = "draft" | "sent" | "accepted" | "rejected" | "expired";
+
+export type AgencyInvoice = {
+  id: string;
+  invoiceNumber: string;
+  clientName: string;
+  total: number;
+  status: AgencyInvoiceStatus;
+  issueDate: string;
+  dueDate: string;
+  requestedByVenue: boolean;
+  bookingId: string | null;
+};
+
+export type AgencyQuote = {
+  id: string;
+  quoteNumber: string;
+  clientName: string;
+  eventName: string;
+  status: AgencyQuoteStatus;
+  validUntil: string;
+  requestedByVenue: boolean;
+  bookingId: string | null;
+  lineTotal: number;
+};
+
+function num(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+export async function fetchAgencyInvoices(): Promise<AgencyInvoice[]> {
+  const sb = client();
+  const { data, error } = await sb
+    .from("agency_invoices")
+    .select("id, invoice_number, client_name, total, status, issue_date, due_date, requested_by_venue, booking_id")
+    .order("issue_date", { ascending: false });
+  if (error && isMissingTable(error)) return [];
+  if (error) throw error;
+  return ((data as any[] | null) ?? []).map((row) => ({
+    id: row.id,
+    invoiceNumber: row.invoice_number ?? "",
+    clientName: row.client_name ?? "",
+    total: num(row.total),
+    status: (row.status ?? "draft") as AgencyInvoiceStatus,
+    issueDate: row.issue_date ?? "",
+    dueDate: row.due_date ?? "",
+    requestedByVenue: Boolean(row.requested_by_venue),
+    bookingId: row.booking_id ?? null,
+  }));
+}
+
+export async function fetchAgencyQuotes(): Promise<AgencyQuote[]> {
+  const sb = client();
+  const { data, error } = await sb
+    .from("agency_quotes")
+    .select("id, quote_number, client_name, event_name, status, valid_until, requested_by_venue, booking_id, line_items")
+    .order("created_at", { ascending: false });
+  if (error && isMissingTable(error)) return [];
+  if (error) throw error;
+  return ((data as any[] | null) ?? []).map((row) => {
+    const items = Array.isArray(row.line_items) ? row.line_items : [];
+    const lineTotal = items.reduce(
+      (sum: number, item: any) => sum + num(item.quantity) * num(item.hours) * num(item.rate),
+      0,
+    );
+    return {
+      id: row.id,
+      quoteNumber: row.quote_number ?? "",
+      clientName: row.client_name ?? "",
+      eventName: row.event_name ?? "",
+      status: (row.status ?? "draft") as AgencyQuoteStatus,
+      validUntil: row.valid_until ?? "",
+      requestedByVenue: Boolean(row.requested_by_venue),
+      bookingId: row.booking_id ?? null,
+      lineTotal,
+    };
+  });
+}
+
+export async function updateAgencyInvoiceStatus(id: string, status: AgencyInvoiceStatus): Promise<void> {
+  const sb = client();
+  const payload: Record<string, unknown> = { status, updated_at: new Date().toISOString() };
+  if (status === "paid") payload.paid_date = new Date().toISOString().split("T")[0];
+  const { error } = await sb.from("agency_invoices").update(payload).eq("id", id);
+  if (error) throw new Error(error.message);
+}
+
+export async function updateAgencyQuoteStatus(id: string, status: AgencyQuoteStatus): Promise<void> {
+  const sb = client();
+  const { error } = await sb
+    .from("agency_quotes")
+    .update({ status, updated_at: new Date().toISOString() })
+    .eq("id", id);
+  if (error) throw new Error(error.message);
+}
+
 // ── Notifications (attention inbox) ─────────────────────────────────────────
 
-export async function fetchNotifications(userId: string, limit = 40): Promise<AgencyNotification[]> {
+export async function fetchNotifications(userId: string, limit = 80): Promise<AgencyNotification[]> {
   const sb = client();
   const { data } = await sb
     .from("notifications")
@@ -1076,6 +1270,271 @@ export async function fetchNotifications(userId: string, limit = 40): Promise<Ag
 export async function markNotificationRead(id: string): Promise<void> {
   const sb = client();
   await sb.from("notifications").update({ is_read: true }).eq("id", id);
+}
+
+export async function markAllNotificationsRead(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const sb = client();
+  await sb.from("notifications").update({ is_read: true }).in("id", ids);
+}
+
+// ── Scheduler ───────────────────────────────────────────────────────────────
+
+export type SchedulerShift = {
+  id: string;
+  personnel_id: string | null;
+  role: string;
+  hourly_rate: number;
+  scheduled_start: string;
+  scheduled_end: string;
+  status: string;
+};
+
+export type SchedulerBooking = {
+  id: string;
+  event_name: string;
+  event_date: string;
+  start_time: string;
+  end_time: string;
+  self_managed: boolean | null;
+  status: string;
+  shifts: SchedulerShift[];
+};
+
+export type ShiftAssignmentRow = {
+  shift_id: string;
+  personnel_id: string;
+  status: string;
+  decline_reason: string | null;
+};
+
+function toDateStr(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export async function fetchSchedulerBookings(agencyId: string): Promise<SchedulerBooking[]> {
+  const sb = client();
+  const today = new Date();
+  const rangeStart = new Date(today);
+  rangeStart.setDate(rangeStart.getDate() - 1);
+  const rangeEnd = new Date(today);
+  rangeEnd.setDate(rangeEnd.getDate() + 30);
+
+  const { data, error } = await sb
+    .from("bookings")
+    .select(
+      `id, event_name, event_date, start_time, end_time, self_managed, status,
+       shifts ( id, personnel_id, role, hourly_rate, scheduled_start, scheduled_end, status )`,
+    )
+    .eq("agency_id", agencyId)
+    .gte("event_date", toDateStr(rangeStart))
+    .lte("event_date", toDateStr(rangeEnd))
+    .order("event_date", { ascending: true });
+
+  if (error) throw error;
+  return ((data as SchedulerBooking[] | null) ?? []).map((b) => ({
+    ...b,
+    shifts: b.shifts ?? [],
+  }));
+}
+
+export async function fetchShiftAssignments(shiftIds: string[]): Promise<Map<string, ShiftAssignmentRow[]>> {
+  const map = new Map<string, ShiftAssignmentRow[]>();
+  if (shiftIds.length === 0) return map;
+  const sb = client();
+  const { data, error } = await sb
+    .from("shift_assignments")
+    .select("shift_id, personnel_id, status, decline_reason")
+    .in("shift_id", shiftIds);
+  if (error && isMissingTable(error)) return map;
+  for (const row of (data as ShiftAssignmentRow[] | null) ?? []) {
+    const arr = map.get(row.shift_id) ?? [];
+    arr.push(row);
+    map.set(row.shift_id, arr);
+  }
+  return map;
+}
+
+// ── Incidents ───────────────────────────────────────────────────────────────
+
+export type AgencyIncident = {
+  id: string;
+  reference: string;
+  eventName: string;
+  eventDate: string;
+  reportedBy: string;
+  occurredAt: string;
+  type: string;
+  severity: string;
+  location: string;
+  description: string;
+  actionsTaken: string;
+  policeInvolved: boolean;
+  acknowledged: boolean;
+};
+
+export type AgencyPostShiftSummary = {
+  id: string;
+  created_at: string;
+  personnel_name: string;
+  total_incidents: number;
+  summary_text: string | null;
+  shift_notes: string | null;
+  event_name: string;
+  event_date: string;
+};
+
+export type PendingIncidentReport = {
+  id: string;
+  bookingId: string | null;
+  eventName: string;
+  date: string;
+  staffName: string;
+  requested: boolean;
+};
+
+export async function fetchAgencyPostShiftSummaries(): Promise<AgencyPostShiftSummary[]> {
+  const sb = client();
+  const { data, error } = await sb
+    .from("post_shift_summaries")
+    .select(`
+      id, created_at, total_incidents, summary_text, shift_notes,
+      personnel:personnel_id(display_name),
+      shift:shift_id(booking:booking_id(event_name, event_date))
+    `)
+    .order("created_at", { ascending: false })
+    .limit(50);
+  if (error && isMissingTable(error)) return [];
+  return ((data as any[] | null) ?? []).map((s) => {
+    const booking = Array.isArray(s.shift?.booking) ? s.shift.booking[0] : s.shift?.booking;
+    const personnel = Array.isArray(s.personnel) ? s.personnel[0] : s.personnel;
+    return {
+      id: s.id,
+      created_at: s.created_at,
+      personnel_name: personnel?.display_name ?? "Security staff",
+      total_incidents: s.total_incidents ?? 0,
+      summary_text: s.summary_text,
+      shift_notes: s.shift_notes,
+      event_name: booking?.event_name ?? "Shift report",
+      event_date: booking?.event_date ?? s.created_at?.split("T")[0] ?? "",
+    };
+  });
+}
+
+export async function fetchAgencyIncidents(): Promise<AgencyIncident[]> {
+  const sb = client();
+  const { data, error } = await sb
+    .from("incidents")
+    .select(`
+      id, type, severity, description, actions_taken, occurred_at, created_at, acknowledged, police_involved,
+      personnel:personnel_id(display_name),
+      shift:shift_id(booking:booking_id(event_name, event_date, site_label, site_address_text))
+    `)
+    .order("occurred_at", { ascending: false })
+    .limit(50);
+  if (error && isMissingTable(error)) return [];
+  return ((data as any[] | null) ?? []).map((inc) => {
+    const booking = Array.isArray(inc.shift?.booking) ? inc.shift.booking[0] : inc.shift?.booking;
+    const personnel = Array.isArray(inc.personnel) ? inc.personnel[0] : inc.personnel;
+    const timestamp = inc.occurred_at || inc.created_at;
+    return {
+      id: inc.id,
+      reference: String(inc.id).slice(0, 8).toUpperCase(),
+      eventName: booking?.event_name ?? "Shift",
+      eventDate: booking?.event_date ?? timestamp?.split("T")[0] ?? "",
+      reportedBy: personnel?.display_name ?? "Security staff",
+      occurredAt: timestamp ? new Date(timestamp).toLocaleString("en-GB") : "Not recorded",
+      type: inc.type ?? "other",
+      severity: inc.severity ?? "medium",
+      location: booking?.site_label || booking?.site_address_text || "Not recorded",
+      description: inc.description ?? "No description",
+      actionsTaken: inc.actions_taken ?? "See post-shift summary",
+      policeInvolved: Boolean(inc.police_involved),
+      acknowledged: Boolean(inc.acknowledged),
+    };
+  });
+}
+
+export async function fetchPendingIncidentReports(): Promise<PendingIncidentReport[]> {
+  const sb = client();
+  const { data, error } = await sb
+    .from("shifts")
+    .select(`
+      id, booking_id, status, actual_start, scheduled_start, incident_report_requested,
+      personnel:personnel_id(display_name),
+      booking:booking_id(event_name, event_date)
+    `)
+    .not("personnel_id", "is", null)
+    .not("incident_report_submitted", "is", true)
+    .order("scheduled_start", { ascending: false })
+    .limit(40);
+  if (error) return [];
+  return ((data as any[] | null) ?? [])
+    .filter((row) => Boolean(row.actual_start) || row.status === "checked_out")
+    .map((row) => {
+      const booking = Array.isArray(row.booking) ? row.booking[0] : row.booking;
+      const personnel = Array.isArray(row.personnel) ? row.personnel[0] : row.personnel;
+      const start = row.actual_start || row.scheduled_start;
+      return {
+        id: row.id,
+        bookingId: row.booking_id ?? null,
+        eventName: booking?.event_name ?? "Shift",
+        date: booking?.event_date ?? (start ? String(start).split("T")[0] : ""),
+        staffName: personnel?.display_name ?? "Security staff",
+        requested: Boolean(row.incident_report_requested),
+      };
+    });
+}
+
+export async function acknowledgeIncident(incidentId: string): Promise<void> {
+  const sb = client();
+  const { error } = await sb.from("incidents").update({ acknowledged: true }).eq("id", incidentId);
+  if (error) throw new Error(error.message);
+}
+
+export async function requestIncidentReportForShift(input: {
+  shiftId: string;
+  bookingId: string | null;
+  venueId?: string | null;
+}): Promise<void> {
+  const sb = client();
+  const { data: auth } = await sb.auth.getUser();
+  const userId = auth.user?.id ?? null;
+
+  const { error } = await sb
+    .from("shifts")
+    .update({
+      incident_report_requested: true,
+      incident_report_requested_at: new Date().toISOString(),
+      incident_report_requested_by: userId,
+    })
+    .eq("id", input.shiftId);
+  if (error) throw error;
+
+  if (!input.bookingId) return;
+
+  const { data: chat } = await sb
+    .from("group_chats")
+    .select("id")
+    .eq("booking_id", input.bookingId)
+    .eq("chat_type", "mission_control")
+    .maybeSingle();
+  if (!chat) return;
+
+  await sb.from("group_chat_messages").insert({
+    group_chat_id: chat.id,
+    sender_id: userId,
+    content:
+      "📋 **Incident Report Requested**\n\nPlease submit a post-shift incident report for this shift. Tap here to fill out the report.",
+    message_type: "system",
+    metadata: {
+      type: "incident_report_request",
+      shift_id: input.shiftId,
+      venue_id: input.venueId ?? null,
+      action: "request_incident_report",
+    },
+  });
+  await sb.from("group_chats").update({ updated_at: new Date().toISOString() }).eq("id", chat.id);
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────

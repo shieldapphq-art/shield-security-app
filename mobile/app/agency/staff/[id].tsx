@@ -1,28 +1,98 @@
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, router } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import {
+  ActivityIndicator,
+  Alert,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, typography, spacing, radius } from "../../../theme";
+import { Avatar } from "../../../components/ui/Avatar";
 import { AGENCY_TEAM, backOr } from "../../../lib/navigation";
 import { useAgencyId } from "../../../hooks/useAgencyId";
-import { fetchStaffMember, shiftStatusMeta, formatGBP, formatDateTime, type StaffDetail } from "../../../lib/agency";
+import {
+  fetchStaffMember,
+  updateStaffMember,
+  removeStaffMember,
+  shiftStatusMeta,
+  formatGBP,
+  formatDateTime,
+  type StaffDetail,
+} from "../../../lib/agency";
 
 export default function StaffDetailScreen() {
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { agencyId } = useAgencyId();
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [detail, setDetail] = useState<StaffDetail | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [isActive, setIsActive] = useState(true);
+  const [commission, setCommission] = useState("");
 
   const load = useCallback(async () => {
     if (!agencyId || !id) return;
-    setDetail(await fetchStaffMember(agencyId, id));
+    const d = await fetchStaffMember(agencyId, id);
+    setDetail(d);
+    setIsActive(d.isActive);
+    setCommission(d.commissionRate != null ? String(d.commissionRate) : "");
     setLoading(false);
   }, [agencyId, id]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  const save = async () => {
+    if (!detail?.agencyStaffId) return;
+    setSaving(true);
+    try {
+      await updateStaffMember(detail.agencyStaffId, {
+        is_active: isActive,
+        commission_rate: commission.trim() ? parseFloat(commission) : null,
+      });
+      setEditing(false);
+      await load();
+      Alert.alert("Saved", "Staff settings updated.");
+    } catch (e) {
+      Alert.alert("Couldn't save", e instanceof Error ? e.message : "Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const confirmRemove = () => {
+    if (!detail?.agencyStaffId || !detail.guard) return;
+    Alert.alert(
+      "Remove from team?",
+      `${detail.guard.display_name} will no longer appear on your roster. This does not delete their Shield account.`,
+      [
+        { text: "Keep", style: "cancel" },
+        {
+          text: "Remove",
+          style: "destructive",
+          onPress: async () => {
+            setSaving(true);
+            try {
+              await removeStaffMember(detail.agencyStaffId!);
+              router.replace(AGENCY_TEAM);
+            } catch (e) {
+              Alert.alert("Couldn't remove", e instanceof Error ? e.message : "Please try again.");
+            } finally {
+              setSaving(false);
+            }
+          },
+        },
+      ],
+    );
+  };
 
   if (loading) {
     return (
@@ -48,14 +118,17 @@ export default function StaffDetailScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ paddingTop: insets.top + spacing.sm, paddingBottom: 48 }}>
-      <TouchableOpacity onPress={() => backOr(AGENCY_TEAM)} style={styles.back}>
-        <Text style={styles.link}>← Team</Text>
-      </TouchableOpacity>
+      <View style={styles.topRow}>
+        <TouchableOpacity onPress={() => backOr(AGENCY_TEAM)} style={styles.back}>
+          <Text style={styles.link}>← Team</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => setEditing((e) => !e)}>
+          <Text style={styles.link}>{editing ? "Cancel" : "Edit"}</Text>
+        </TouchableOpacity>
+      </View>
 
       <View style={styles.header}>
-        <View style={styles.avatar}>
-          <Text style={styles.avatarText}>{guard.display_name.charAt(0).toUpperCase()}</Text>
-        </View>
+        <Avatar name={guard.display_name} avatarUrl={guard.avatar_url} size={80} style={{ marginBottom: spacing.md }} />
         <Text style={styles.name}>{guard.display_name}</Text>
         <Text style={styles.sub}>{guard.city ?? "—"}</Text>
         <View style={styles.headerTags}>
@@ -64,13 +137,37 @@ export default function StaffDetailScreen() {
               {guard.is_available ? "Available" : "Unavailable"}
             </Text>
           </View>
-          {detail!.role ? (
-            <View style={[styles.pill, { backgroundColor: colors.accentSoft }]}>
-              <Text style={[styles.pillText, { color: colors.accent }]}>{detail!.role}</Text>
-            </View>
-          ) : null}
+          <View style={[styles.pill, { backgroundColor: detail!.isActive ? colors.accentSoft : colors.warningSoft }]}>
+            <Text style={[styles.pillText, { color: detail!.isActive ? colors.accent : colors.warning }]}>
+              {detail!.isActive ? "Active on roster" : "Inactive"}
+            </Text>
+          </View>
         </View>
       </View>
+
+      {editing ? (
+        <View style={styles.editCard}>
+          <View style={styles.editRow}>
+            <Text style={styles.editLabel}>Active on roster</Text>
+            <Switch value={isActive} onValueChange={setIsActive} trackColor={{ true: colors.accent }} />
+          </View>
+          <Text style={styles.editLabel}>Commission override (%)</Text>
+          <TextInput
+            style={styles.input}
+            value={commission}
+            onChangeText={setCommission}
+            keyboardType="decimal-pad"
+            placeholder="Leave blank for agency default"
+            placeholderTextColor={colors.textMuted}
+          />
+          <TouchableOpacity style={[styles.saveBtn, saving && { opacity: 0.6 }]} onPress={save} disabled={saving}>
+            <Text style={styles.saveBtnText}>{saving ? "Saving…" : "Save changes"}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.removeBtn} onPress={confirmRemove} disabled={saving}>
+            <Text style={styles.removeBtnText}>Remove from team</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
       <View style={styles.statsRow}>
         <Stat label="Shield score" value={guard.shield_score != null ? String(guard.shield_score) : "—"} />
@@ -118,16 +215,40 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   centered: { flex: 1, backgroundColor: colors.background, alignItems: "center", justifyContent: "center" },
   errText: { ...typography.body, color: colors.text },
-  back: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
+  topRow: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
+  back: {},
   link: { ...typography.label, color: colors.accent },
   header: { alignItems: "center", paddingHorizontal: spacing.lg, marginBottom: spacing.lg },
-  avatar: { width: 80, height: 80, borderRadius: 40, backgroundColor: colors.accentSoft, alignItems: "center", justifyContent: "center", marginBottom: spacing.md },
-  avatarText: { ...typography.display, color: colors.accent, fontWeight: "700" },
   name: { ...typography.title, color: colors.text },
   sub: { ...typography.bodySmall, color: colors.textMuted, marginTop: 2 },
   headerTags: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
   pill: { paddingHorizontal: spacing.md, paddingVertical: 4, borderRadius: radius.full },
   pillText: { ...typography.captionMuted, fontWeight: "700" },
+  editCard: {
+    marginHorizontal: spacing.lg,
+    marginBottom: spacing.lg,
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.lg,
+  },
+  editRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: spacing.md },
+  editLabel: { ...typography.label, color: colors.textSecondary, marginBottom: spacing.xs },
+  input: {
+    paddingVertical: 12,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.glass,
+    color: colors.text,
+    marginBottom: spacing.md,
+  },
+  saveBtn: { backgroundColor: colors.accent, paddingVertical: 14, borderRadius: radius.md, alignItems: "center" },
+  saveBtnText: { ...typography.body, color: colors.textInverse, fontWeight: "700" },
+  removeBtn: { marginTop: spacing.md, paddingVertical: 14, borderRadius: radius.md, alignItems: "center", borderWidth: 1, borderColor: colors.error },
+  removeBtnText: { ...typography.body, color: colors.errorLight, fontWeight: "600" },
   statsRow: { flexDirection: "row", gap: spacing.sm, paddingHorizontal: spacing.lg, marginBottom: spacing.lg },
   stat: { flex: 1, backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.md, alignItems: "center" },
   statValue: { ...typography.title, color: colors.text },

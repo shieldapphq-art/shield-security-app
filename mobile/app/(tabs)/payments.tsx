@@ -16,6 +16,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, typography, spacing, radius } from "../../theme";
 import { supabase } from "../../lib/supabase";
+import { fetchApi, getApiBaseUrl } from "../../lib/api";
 import { getProfileIdAndRole, getVenueId } from "../../lib/auth";
 import { getPricingBreakdown } from "../../lib/pricing";
 import { GuestGate } from "../../components/auth/GuestGate";
@@ -279,8 +280,6 @@ const vp = StyleSheet.create({
   closeBtnText: { ...typography.body, color: colors.textMuted, fontWeight: "600" },
 });
 
-// In iOS Simulator, localhost is the simulator—use your Mac's IP (e.g. http://192.168.1.x:3000) or run on device with same network
-const API_BASE = process.env.EXPO_PUBLIC_API_URL || "http://localhost:3000";
 const API_FETCH_TIMEOUT_MS = 8000;
 
 export default function PaymentsTab() {
@@ -405,7 +404,7 @@ function PaymentsTabContent() {
       try {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), API_FETCH_TIMEOUT_MS);
-        const connectResponse = await fetch(`${API_BASE}/api/stripe/connect`, {
+        const connectResponse = await fetchApi("/api/stripe/connect", {
           method: "GET",
           headers: {
             "Authorization": `Bearer ${session.access_token}`,
@@ -475,9 +474,10 @@ function PaymentsTabContent() {
         return;
       }
 
-      const connectCompleteUrl = `${API_BASE}/api/stripe/connect/complete?source=mobile`;
+      // Stripe redirects the browser here, so this one has to stay absolute.
+      const connectCompleteUrl = `${getApiBaseUrl()}/api/stripe/connect/complete?source=mobile`;
 
-      const response = await fetch(`${API_BASE}/api/stripe/connect`, {
+      const response = await fetchApi("/api/stripe/connect", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

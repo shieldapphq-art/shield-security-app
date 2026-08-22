@@ -26,18 +26,34 @@ If the token is **missing**, the component shows a placeholder (“Map requires 
 
 ## 2. Geocoding (address → coordinates)
 
-**Where:** `src/app/api/geocode/suggest/route.ts`  
-**Used on:** Venue **new booking** flow — venues type address fields manually (street/site without a door number is fine), then **Set check-in pin from this address** runs one geocode and uses the first result (`/d/venue/bookings/new`).
+**Where:** `src/app/api/geocode/{suggest,retrieve,forward}/route.ts`, backed by `src/lib/geocode/`.  
+**Used on:** venue signup, venue settings, `SiteLocationPicker`, and the new-booking flows for both venues and agencies.
 
-**How it works:**
+### Why Search Box, not Geocoding v5
 
-- **API:** [Mapbox Geocoding API](https://docs.mapbox.com/api/search/geocoding/) — HTTP GET to  
-  `https://api.mapbox.com/geocoding/v5/mapbox.places/{query}.json`
-- **Token:** Same `NEXT_PUBLIC_MAPBOX_TOKEN`, or optional `MAPBOX_ACCESS_TOKEN` if you prefer a server-only secret (not required for basic use).
-- **Server-side:** Next.js route proxies the request so the browser calls **your** `/api/geocode/suggest?q=...`, not Mapbox directly (cleaner CORS and optional rate limits later).
-- **Parameters in code:** `country=gb`, `types=address,place,postcode,...` — UK-biased. The UI builds `q` from the typed lines (address + optional city + postcode); there is no suggestion dropdown — first result sets the pin.
+The original implementation used Geocoding v5 (`mapbox.places`), which has almost no POI coverage. Since people identify a site by its name — "Alexander Stadium", "O2 Academy" — that was the common case and it failed outright: searching `alexander stadium` returned streets in Bermuda, and the closest usable result was a road with the wrong postcode. The [Search Box API](https://docs.mapbox.com/api/search/search-box/) resolves the venue itself.
 
-**Billing note:** Geocoding has its own **request** quotas on your Mapbox account (separate from map loads).
+### The three endpoints
+
+| Endpoint | Mapbox call | Returns coordinates | Use for |
+| --- | --- | --- | --- |
+| `/api/geocode/suggest` | `searchbox/v1/suggest` | No — `mapbox_id` only | Typing in a dropdown |
+| `/api/geocode/retrieve` | `searchbox/v1/retrieve` | Yes | Resolving the row the user picked |
+| `/api/geocode/forward` | `searchbox/v1/forward` | Yes | One-shot "geocode this text" |
+
+`suggest` deliberately returns no geometry: that is how the API works, and it is also how it is billed — keystrokes are free within a session and the `retrieve` is the billable event. Pass the same `session` token to both. `AddressAutocomplete` handles this, so prefer it over calling the routes directly. Anything reading `results[0].center` must use `forward`.
+
+### UK specifics
+
+- **Postcodes resolve via [postcodes.io](https://postcodes.io)** (ONS data, free, no key). Mapbox places postcodes loosely, and a postcode is how most sites are identified over the phone.
+- **A postcode inside a longer query is extracted and used as a proximity bias.** Mapbox ignores the postcode when matching a street name, so `Walsall Road, Birmingham, B42 2LR` used to resolve to B42 2LU — the right road, the wrong end. If no result honours the postcode that was typed, the exact ONS point leads instead.
+- **`country=gb` is enforced server-side.** Mapbox counts British Overseas Territories as `gb`, which is where the Bermuda results came from.
+
+### Ranking
+
+Mapbox's POI set includes holiday lets named after nearby landmarks ("Apartment close to Alexander Stadium"), which outranked the venues themselves. Real venues carry a `poi_category` and the listings do not, so `rankResults` sorts on that, then on whether a city or postcode from the query matches. Uncategorised places are demoted, never dropped.
+
+**Billing note:** Geocoding has its own **request** quotas, separate from map loads. postcodes.io is unmetered.
 
 ---
 

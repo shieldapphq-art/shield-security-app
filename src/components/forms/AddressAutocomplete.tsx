@@ -2,8 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+/** A resolved place, always carrying coordinates. This is what `onSelect`
+ *  receives, so consumers never have to null-check the centre. */
 export type AddressSuggestion = {
   id: string;
+  mapbox_id: string;
   place_name: string;
   center: [number, number];
   address_line1: string;
@@ -14,6 +17,14 @@ export type AddressSuggestion = {
    *  couldn't determine a country. */
   country_code: string;
   country_name: string;
+  /** e.g. ["sports","stadium"]. Empty for addresses, streets and areas. */
+  poi_category: string[];
+};
+
+/** A dropdown row before resolution. Search Box omits geometry from `suggest`,
+ *  so the centre arrives only once the user picks something. */
+type SuggestionCandidate = Omit<AddressSuggestion, "center"> & {
+  center: [number, number] | null;
 };
 
 type Props = {
@@ -29,6 +40,12 @@ type Props = {
   /** Restrict Mapbox search to a country (ISO 3166-1 alpha-2, e.g. "gb").
    *  Pass comma-separated codes for multiple, or leave unset for worldwide. */
   country?: string;
+  /**
+   * Town / city picker mode: only returns places, localities and districts,
+   * selects them as the pin (no drill-down into streets), and labels results
+   * as town/city. Used for "also promote in…" on rural bookings.
+   */
+  areasOnly?: boolean;
 };
 
 /** Mapbox feature types that represent an *area* rather than a specific point.
@@ -41,13 +58,15 @@ const COARSE_TYPES = new Set([
   "neighborhood",
   "district",
   "place",
+  "region",
+  "country",
 ]);
 
-function isCoarse(s: AddressSuggestion): boolean {
+function isCoarse(s: SuggestionCandidate): boolean {
   return COARSE_TYPES.has(s.place_type);
 }
 
-function prettyAreaLabel(s: AddressSuggestion): string {
+function prettyAreaLabel(s: SuggestionCandidate): string {
   if (s.place_type === "postcode") return s.postcode || s.place_name;
   const parts = s.place_name.split(",");
   return parts[0]?.trim() || s.place_name;
@@ -86,32 +105,53 @@ export function AddressAutocomplete({
   label,
   help,
   country,
+  areasOnly = false,
 }: Props) {
   const [query, setQuery] = useState(initialValue);
-  const [suggestions, setSuggestions] = useState<AddressSuggestion[]>([]);
+  const [suggestions, setSuggestions] = useState<SuggestionCandidate[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [highlighted, setHighlighted] = useState(-1);
   const [error, setError] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
+  /** True while a pick is being resolved to coordinates. */
+  const [resolving, setResolving] = useState(false);
 
   // Drill-down state
   const [mode, setMode] = useState<"search" | "drill">("search");
+  /** Always resolved: the drill-down search is biased by its centre. */
   const [parent, setParent] = useState<AddressSuggestion | null>(null);
   const [drillLoading, setDrillLoading] = useState(false);
-  const [drillResults, setDrillResults] = useState<AddressSuggestion[]>([]);
+  const [drillResults, setDrillResults] = useState<SuggestionCandidate[]>([]);
   const [drillError, setDrillError] = useState<string | null>(null);
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  /** Ties suggest calls to their retrieve. Rotated after each resolution,
+   *  since a retrieve closes the Mapbox billing session. */
+  const sessionRef = useRef<string>("");
+  /** Committing writes the chosen label into the input, which would otherwise
+   *  look like typing and reopen the dropdown over the fields just filled in. */
+  const skipNextSearchRef = useRef(false);
+
+  const ensureSession = useCallback((): string => {
+    if (!sessionRef.current) {
+      sessionRef.current =
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `s-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    }
+    return sessionRef.current;
+  }, []);
 
   const fetchSuggestions = useCallback(async (q: string) => {
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams({ q });
+      const params = new URLSearchParams({ q, session: ensureSession() });
       if (country) params.set("country", country);
+      if (areasOnly) params.set("types", "place,locality,district");
       const res = await fetch(`/api/geocode/suggest?${params.toString()}`);
       const data = await res.json();
       if (!res.ok) {
@@ -124,7 +164,7 @@ export function AddressAutocomplete({
         return;
       }
       const results = Array.isArray(data.results)
-        ? (data.results as AddressSuggestion[])
+        ? (data.results as SuggestionCandidate[])
         : [];
       setSuggestions(results);
       setIsOpen(true);
@@ -135,10 +175,53 @@ export function AddressAutocomplete({
     } finally {
       setLoading(false);
     }
-  }, [country]);
+  }, [areasOnly, country, ensureSession]);
+
+  /**
+   * Turns a dropdown row into a placeable point. Rows resolved locally (an ONS
+   * postcode) already have a centre; everything else needs a retrieve.
+   */
+  const resolveCandidate = useCallback(
+    async (s: SuggestionCandidate): Promise<AddressSuggestion | null> => {
+      if (s.center) return { ...s, center: s.center };
+      if (!s.mapbox_id) return null;
+
+      setResolving(true);
+      try {
+        const params = new URLSearchParams({
+          id: s.mapbox_id,
+          session: ensureSession(),
+        });
+        const res = await fetch(`/api/geocode/retrieve?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok || !data.result?.center) {
+          setError(
+            typeof data.error === "string"
+              ? data.error
+              : "Could not pin that place. Try another result.",
+          );
+          return null;
+        }
+        // The retrieve ends this billing session, so the next search starts a
+        // new one.
+        sessionRef.current = "";
+        const resolved = data.result as AddressSuggestion;
+        // Suggest returns richer display text than retrieve for some POIs, so
+        // the label the user actually clicked wins.
+        return { ...resolved, place_name: s.place_name || resolved.place_name };
+      } catch {
+        setError("Could not reach address lookup.");
+        return null;
+      } finally {
+        setResolving(false);
+      }
+    },
+    [ensureSession],
+  );
 
   /** Fetch address / POI results near the picked area, so the user can pick
    *  a specific building inside that postcode / locality. */
+  /** `parent` must already be resolved — the proximity bias needs its centre. */
   const fetchDrillDown = useCallback(async (p: AddressSuggestion) => {
     setDrillLoading(true);
     setDrillError(null);
@@ -151,7 +234,7 @@ export function AddressAutocomplete({
       );
       const params = new URLSearchParams({
         q: q.trim(),
-        types: "address,poi",
+        session: ensureSession(),
         proximity: `${p.center[0]},${p.center[1]}`,
       });
       // Bias drill-down to the picked feature's country when known, falling
@@ -169,11 +252,16 @@ export function AddressAutocomplete({
         return;
       }
       const results = Array.isArray(data.results)
-        ? (data.results as AddressSuggestion[])
+        ? (data.results as SuggestionCandidate[])
         : [];
-      // Only keep actual points (address / poi); drop anything else that slipped through.
+      // Keep only placeable points, and never offer the area we are already
+      // inside as a result within itself.
       const filtered = results.filter(
-        (r) => r.place_type === "address" || r.place_type === "poi",
+        (r) =>
+          (r.place_type === "address" ||
+            r.place_type === "poi" ||
+            r.place_type === "street") &&
+          r.id !== p.id,
       );
       setDrillResults(filtered);
       setHighlighted(-1);
@@ -182,12 +270,16 @@ export function AddressAutocomplete({
     } finally {
       setDrillLoading(false);
     }
-  }, [country]);
+  }, [country, ensureSession]);
 
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     if (!touched) return;
     if (mode !== "search") return;
+    if (skipNextSearchRef.current) {
+      skipNextSearchRef.current = false;
+      return;
+    }
     const q = query.trim();
     if (q.length < 3) {
       setSuggestions([]);
@@ -214,8 +306,14 @@ export function AddressAutocomplete({
   }, []);
 
   const commitSelection = useCallback(
-    (s: AddressSuggestion) => {
-      setQuery(clearOnSelect ? "" : s.place_name);
+    async (candidate: SuggestionCandidate) => {
+      const resolved = await resolveCandidate(candidate);
+      // Leave the dropdown open on failure so the user can pick another row
+      // rather than being dropped back to an empty field.
+      if (!resolved) return;
+
+      skipNextSearchRef.current = true;
+      setQuery(clearOnSelect ? "" : resolved.place_name);
       setSuggestions([]);
       setDrillResults([]);
       setParent(null);
@@ -224,24 +322,30 @@ export function AddressAutocomplete({
       setHighlighted(-1);
       setError(null);
       setDrillError(null);
-      onSelect(s);
+      onSelect(resolved);
     },
-    [clearOnSelect, onSelect],
+    [clearOnSelect, onSelect, resolveCandidate],
   );
 
   /** Handle click on any suggestion from the search-mode dropdown. */
-  const handleSearchPick = (s: AddressSuggestion) => {
-    if (isCoarse(s)) {
-      // Don't commit yet — drill down into this area.
-      setParent(s);
+  const handleSearchPick = useCallback(
+    async (s: SuggestionCandidate) => {
+      // Town/city mode: commit the area centroid — no street drill-down.
+      if (areasOnly || !isCoarse(s)) {
+        await commitSelection(s);
+        return;
+      }
+      // An area needs its centre before it can bias a drill-down search.
+      const resolved = await resolveCandidate(s);
+      if (!resolved) return;
+      setParent(resolved);
       setMode("drill");
-      setQuery(s.place_name);
+      setQuery(resolved.place_name);
       setIsOpen(true);
-      void fetchDrillDown(s);
-      return;
-    }
-    commitSelection(s);
-  };
+      void fetchDrillDown(resolved);
+    },
+    [areasOnly, commitSelection, fetchDrillDown, resolveCandidate],
+  );
 
   const backToSearch = () => {
     setMode("search");
@@ -252,7 +356,7 @@ export function AddressAutocomplete({
     inputRef.current?.focus();
   };
 
-  const activeList: AddressSuggestion[] =
+  const activeList: SuggestionCandidate[] =
     mode === "drill" ? drillResults : suggestions;
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -274,9 +378,9 @@ export function AddressAutocomplete({
       e.preventDefault();
       const picked = activeList[highlighted];
       if (mode === "drill") {
-        commitSelection(picked);
+        void commitSelection(picked);
       } else {
-        handleSearchPick(picked);
+        void handleSearchPick(picked);
       }
     } else if (e.key === "Escape") {
       if (mode === "drill") backToSearch();
@@ -337,9 +441,9 @@ export function AddressAutocomplete({
             />
           </svg>
         </div>
-        {(loading || drillLoading || query.length > 0) && (
+        {(loading || drillLoading || resolving || query.length > 0) && (
           <div className="absolute right-2 top-1/2 -translate-y-1/2">
-            {loading || drillLoading ? (
+            {loading || drillLoading || resolving ? (
               <svg
                 className="h-4 w-4 animate-spin text-zinc-400"
                 viewBox="0 0 24 24"
@@ -432,8 +536,9 @@ export function AddressAutocomplete({
             <ul role="listbox" className="max-h-64 overflow-auto">
               {drillResults.map((s, idx) => {
                 const secondary =
-                  [s.city, s.postcode].filter(Boolean).join(" · ") ||
-                  s.place_type;
+                  [s.poi_category[s.poi_category.length - 1], s.city, s.postcode]
+                    .filter(Boolean)
+                    .join(" · ") || s.place_type;
                 return (
                   <li
                     key={s.id}
@@ -442,7 +547,7 @@ export function AddressAutocomplete({
                     onMouseEnter={() => setHighlighted(idx)}
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      commitSelection(s);
+                      void commitSelection(s);
                     }}
                     className={`cursor-pointer border-b border-white/5 px-3 py-2 text-sm text-white transition last:border-b-0 ${
                       idx === highlighted
@@ -503,7 +608,7 @@ export function AddressAutocomplete({
               type="button"
               onMouseDown={(e) => {
                 e.preventDefault();
-                if (parent) commitSelection(parent);
+                if (parent) void commitSelection(parent);
               }}
               className="flex w-full items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-2 py-2 text-left text-xs text-amber-200 transition hover:bg-amber-500/10"
             >
@@ -542,8 +647,21 @@ export function AddressAutocomplete({
         >
           {suggestions.map((s, idx) => {
             const coarse = isCoarse(s);
-            const secondary =
-              [s.city, s.postcode].filter(Boolean).join(" · ") || s.place_type;
+            const areaKind =
+              s.place_type === "place"
+                ? "Town / city"
+                : s.place_type === "locality"
+                  ? "Locality"
+                  : s.place_type === "district"
+                    ? "District"
+                    : "Area";
+            // Leading with the venue type ("Stadium · Birmingham") is how you
+            // tell the real place from a flat named after it.
+            const secondary = areasOnly
+              ? [areaKind, s.country_name || "UK"].filter(Boolean).join(" · ")
+              : [s.poi_category[s.poi_category.length - 1], s.city, s.postcode]
+                  .filter(Boolean)
+                  .join(" · ") || s.place_type;
             return (
               <li
                 key={s.id}
@@ -552,7 +670,7 @@ export function AddressAutocomplete({
                 onMouseEnter={() => setHighlighted(idx)}
                 onMouseDown={(e) => {
                   e.preventDefault();
-                  handleSearchPick(s);
+                  void handleSearchPick(s);
                 }}
                 className={`cursor-pointer border-b border-white/5 px-3 py-2 text-sm text-white transition last:border-b-0 ${
                   idx === highlighted ? "bg-purple-500/20" : "hover:bg-white/5"
@@ -561,7 +679,11 @@ export function AddressAutocomplete({
                 <div className="flex items-start gap-2">
                   <span
                     className={`mt-0.5 ${
-                      coarse ? "text-amber-400" : "text-emerald-400"
+                      areasOnly
+                        ? "text-purple-400"
+                        : coarse
+                          ? "text-amber-400"
+                          : "text-emerald-400"
                     }`}
                   >
                     {s.place_type === "postcode" ? (
@@ -604,7 +726,12 @@ export function AddressAutocomplete({
                     <div className="truncate font-medium">{s.place_name}</div>
                     <div className="truncate text-xs text-zinc-400">
                       {secondary}
-                      {coarse && (
+                      {areasOnly && (
+                        <span className="ml-2 rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-medium text-purple-300">
+                          {areaKind}
+                        </span>
+                      )}
+                      {!areasOnly && coarse && (
                         <span className="ml-2 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
                           area — pick exact next
                         </span>
@@ -620,7 +747,9 @@ export function AddressAutocomplete({
 
       {showEmptyHint && (
         <div className="absolute z-30 mt-1 w-full rounded-lg border border-white/10 bg-zinc-900/95 px-3 py-2 text-xs text-zinc-400 backdrop-blur">
-          No matches. Try the postcode on its own, or fewer words.
+          {areasOnly
+            ? "No towns or cities found. Try a different spelling."
+            : "No matches. Try the postcode on its own, or fewer words."}
         </div>
       )}
 

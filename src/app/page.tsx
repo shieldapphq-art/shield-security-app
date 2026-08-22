@@ -1269,7 +1269,7 @@ export default function Home() {
                     <ul className="mt-6 space-y-3 text-sm text-zinc-400">
                       {[
                         "Browse open shifts on a map or calendar",
-                        "Accept jobs with one tap — Uber-style",
+                        "Accept jobs with one tap",
                         "Track earnings and manage your schedule",
                         "Get notified of urgent, premium shifts",
                         "Build your reputation with reviews and ratings",

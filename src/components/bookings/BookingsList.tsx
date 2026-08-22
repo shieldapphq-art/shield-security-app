@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useSupabase, useUser, useAgencyProfile } from "@/hooks";
 import { EmptyState, EmptyStateCTA } from "@/components/ui/LoadingStates";
 import { getPricingBreakdown } from "@/lib/pricing";
+import { enrichPersonnelWithAvatars } from "@/lib/db/avatarUrls";
 
 export type BookingsListOwnerType = "venue" | "agency";
 
@@ -257,10 +258,14 @@ export function BookingsList({ ownerType }: BookingsListProps) {
 
           if (personnelIds.length > 0) {
             const uniquePersonnelIds = [...new Set(personnelIds)];
-            const { data: personnelData } = await supabase
+            const { data: personnelRows } = await supabase
               .from("personnel")
-              .select("id, display_name, shield_score, city, total_shifts")
+              .select("id, user_id, display_name, shield_score, city, total_shifts")
               .in("id", uniquePersonnelIds);
+            const personnelData = await enrichPersonnelWithAvatars(
+              supabase,
+              personnelRows ?? [],
+            );
 
             if (personnelData && personnelData.length > 0) {
               for (const shift of shifts) {
@@ -271,7 +276,7 @@ export function BookingsList({ ownerType }: BookingsListProps) {
                       id: person.id,
                       display_name: person.display_name,
                       shield_score: person.shield_score || 0,
-                      photo_url: null,
+                      photo_url: person.avatar_url,
                       city: person.city,
                       total_shifts: person.total_shifts || 0,
                       role: shift.role,
@@ -648,15 +653,26 @@ function BookingRow({
               {booking.guards.length > 0 ? (
                 <div className="mt-3 flex items-center gap-2">
                   <div className="flex -space-x-2">
-                    {booking.guards.slice(0, 4).map((guard, i) => (
-                      <div
-                        key={`${guard.id}-${i}`}
-                        title={guard.display_name}
-                        className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#0d1117] bg-gradient-to-br from-shield-500/80 to-teal-600/80 text-[10px] font-bold text-white"
-                      >
-                        {guard.display_name.charAt(0).toUpperCase()}
-                      </div>
-                    ))}
+                    {booking.guards.slice(0, 4).map((guard, i) =>
+                      guard.photo_url ? (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          key={`${guard.id}-${i}`}
+                          src={guard.photo_url}
+                          alt=""
+                          title={guard.display_name}
+                          className="h-7 w-7 rounded-full border-2 border-[#0d1117] object-cover"
+                        />
+                      ) : (
+                        <div
+                          key={`${guard.id}-${i}`}
+                          title={guard.display_name}
+                          className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#0d1117] bg-gradient-to-br from-shield-500/80 to-teal-600/80 text-[10px] font-bold text-white"
+                        >
+                          {guard.display_name.charAt(0).toUpperCase()}
+                        </div>
+                      ),
+                    )}
                     {booking.guards.length > 4 && (
                       <div className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#0d1117] bg-white/10 text-[10px] font-medium text-zinc-300">
                         +{booking.guards.length - 4}

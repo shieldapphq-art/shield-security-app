@@ -1,80 +1,39 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import { motion } from "framer-motion";
 import { useAgencyProfile } from "@/hooks/useAgency";
-import { generateQuotePDF, quoteTotal, quoteLineTotal } from "@/lib/agency/financialExports";
+import { generateQuotePDF, quoteTotal } from "@/lib/agency/financialExports";
+import { getUserMessage } from "@/lib/error-handler";
+import {
+  coerceFloatField,
+  coerceIntField,
+  fetchInvoices,
+  fetchQuotes,
+  invoicedQuoteIds,
+  nextQuoteNumber,
+  saveQuote,
+  staffLineTotal,
+  updateQuoteStatus,
+  type NumericField,
+  type Quote,
+  type QuoteLineItem,
+} from "@/lib/agency/quotesInvoices";
 
-export const QUOTES_STORAGE_KEY = "shield-agency-quotes";
-const QUOTES_STORAGE_KEY_LOCAL = QUOTES_STORAGE_KEY;
-
-type QuoteLineItem = {
-  id: string;
-  description: string;
-  quantity: number;
-  hours: number;
-  rate: number;
+type QuoteLineItemForm = Omit<QuoteLineItem, "quantity" | "hours" | "rate"> & {
+  quantity: NumericField;
+  hours: NumericField;
+  rate: NumericField;
 };
 
-type Quote = {
-  id: string;
-  clientName: string;
-  clientEmail: string;
-  clientReference: string;
-  clientAddress: string;
-  eventName: string;
-  eventDate: string;
-  eventLocation: string;
-  lineItems: QuoteLineItem[];
-  notes: string;
-  validUntil: string;
-  status: "draft" | "sent" | "accepted" | "rejected" | "expired";
-  createdAt: string;
+type QuoteFormState = Omit<Partial<Quote>, "lineItems"> & {
+  lineItems?: QuoteLineItemForm[];
 };
-
-const mockQuotes: Quote[] = [
-  {
-    id: "Q-001",
-    clientName: "The Grand Hotel",
-    clientEmail: "events@grandhotel.com",
-    clientReference: "PO-GRAND-2026-014",
-    clientAddress: "1 Colmore Row, Birmingham, B3 2BJ",
-    eventName: "New Year's Eve Gala",
-    eventDate: "2026-12-31",
-    eventLocation: "Grand Ballroom, Birmingham",
-    lineItems: [
-      { id: "1", description: "Door Security Staff", quantity: 4, hours: 8, rate: 18 },
-      { id: "2", description: "VIP Area Security", quantity: 2, hours: 8, rate: 22 },
-      { id: "3", description: "Event Supervisor", quantity: 1, hours: 8, rate: 25 },
-    ],
-    notes: "Includes briefing time and smart uniform.",
-    validUntil: "2026-02-15",
-    status: "sent",
-    createdAt: "2026-01-25",
-  },
-  {
-    id: "Q-002",
-    clientName: "Birmingham Arena",
-    clientEmail: "security@bhamarena.co.uk",
-    clientReference: "BA-SEC-Q1-88",
-    clientAddress: "King Edwards Road, Birmingham, B1 2AA",
-    eventName: "Concert Security",
-    eventDate: "2026-02-14",
-    eventLocation: "Birmingham Arena",
-    lineItems: [
-      { id: "1", description: "Crowd Management", quantity: 10, hours: 6, rate: 16 },
-      { id: "2", description: "Backstage Security", quantity: 4, hours: 8, rate: 20 },
-    ],
-    notes: "All staff SIA licensed with event experience.",
-    validUntil: "2026-02-01",
-    status: "accepted",
-    createdAt: "2026-01-20",
-  },
-];
 
 function toExportQuote(quote: Quote) {
   return {
-    id: quote.id,
+    id: quote.quoteNumber,
     clientName: quote.clientName,
     clientEmail: quote.clientEmail,
     clientReference: quote.clientReference,
@@ -97,39 +56,33 @@ function toExportQuote(quote: Quote) {
 export function QuoteBuilder() {
   const { data: agency } = useAgencyProfile();
   const agencyName = agency?.name ?? "Your Agency";
-  const [quotes, setQuotes] = useState<Quote[]>(mockQuotes);
+  const [quotes, setQuotes] = useState<Quote[]>([]);
+  const [invoicedQuotes, setInvoicedQuotes] = useState<Set<string>>(new Set());
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [showNewQuote, setShowNewQuote] = useState(false);
   const [selectedQuote, setSelectedQuote] = useState<Quote | null>(null);
   const [editingQuoteId, setEditingQuoteId] = useState<string | null>(null);
 
+  const reload = useCallback(async () => {
+    try {
+      const [loadedQuotes, loadedInvoices] = await Promise.all([fetchQuotes(), fetchInvoices()]);
+      setQuotes(loadedQuotes);
+      setInvoicedQuotes(invoicedQuoteIds(loadedInvoices));
+      setError(null);
+    } catch (err) {
+      setError(getUserMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(QUOTES_STORAGE_KEY_LOCAL);
-      if (stored) {
-        const parsed = JSON.parse(stored) as Partial<Quote>[];
-        setQuotes(
-          parsed.map((q) => ({
-            ...q,
-            clientReference: q.clientReference ?? "",
-            clientAddress: q.clientAddress ?? "",
-          })) as Quote[],
-        );
-      }
-    } catch {
-      /* keep defaults */
-    }
-  }, []);
+    void reload();
+  }, [reload]);
 
-  const persistQuotes = useCallback((next: Quote[]) => {
-    setQuotes(next);
-    try {
-      localStorage.setItem(QUOTES_STORAGE_KEY_LOCAL, JSON.stringify(next));
-    } catch {
-      /* ignore quota errors */
-    }
-  }, []);
-
-  const [newQuote, setNewQuote] = useState<Partial<Quote>>({
+  const [newQuote, setNewQuote] = useState<QuoteFormState>({
     clientName: "",
     clientEmail: "",
     clientReference: "",
@@ -142,9 +95,9 @@ export function QuoteBuilder() {
     validUntil: "",
   });
 
-  const calculateTotal = (items: QuoteLineItem[]) => {
-    return items.reduce((sum, item) => sum + (item.quantity * item.hours * item.rate), 0);
-  };
+  const calculateTotal = (
+    items: Array<{ quantity: NumericField; hours: NumericField; rate: NumericField }>,
+  ) => items.reduce((sum, item) => sum + staffLineTotal(item), 0);
 
   const addLineItem = () => {
     setNewQuote(prev => ({
@@ -163,7 +116,11 @@ export function QuoteBuilder() {
     }));
   };
 
-  const updateLineItem = (id: string, field: keyof QuoteLineItem, value: string | number) => {
+  const updateLineItem = (
+    id: string,
+    field: keyof QuoteLineItemForm,
+    value: string | NumericField,
+  ) => {
     setNewQuote(prev => ({
       ...prev,
       lineItems: prev.lineItems?.map(item =>
@@ -189,57 +146,82 @@ export function QuoteBuilder() {
     });
   };
 
-  const handleSaveQuote = () => {
-    const payload: Quote = {
-      id: editingQuoteId ?? `Q-${String(quotes.length + 1).padStart(3, "0")}`,
-      clientName: newQuote.clientName || "",
-      clientEmail: newQuote.clientEmail || "",
-      clientReference: newQuote.clientReference || "",
-      clientAddress: newQuote.clientAddress || "",
-      eventName: newQuote.eventName || "",
-      eventDate: newQuote.eventDate || "",
-      eventLocation: newQuote.eventLocation || "",
-      lineItems: newQuote.lineItems || [],
-      notes: newQuote.notes || "",
-      validUntil: newQuote.validUntil || "",
-      status: editingQuoteId
-        ? quotes.find((q) => q.id === editingQuoteId)?.status ?? "draft"
-        : "draft",
-      createdAt: editingQuoteId
-        ? quotes.find((q) => q.id === editingQuoteId)?.createdAt ?? new Date().toISOString().split("T")[0]
-        : new Date().toISOString().split("T")[0],
-    };
-
-    if (editingQuoteId) {
-      persistQuotes(quotes.map((q) => (q.id === editingQuoteId ? payload : q)));
-    } else {
-      persistQuotes([payload, ...quotes]);
+  const handleSaveQuote = async () => {
+    if (!agency?.id) {
+      setError("No agency profile is linked to this account.");
+      return;
     }
-    resetForm();
+
+    const existing = editingQuoteId ? quotes.find((q) => q.id === editingQuoteId) : undefined;
+
+    setSaving(true);
+    try {
+      await saveQuote(agency.id, {
+        id: editingQuoteId ?? undefined,
+        quoteNumber: existing?.quoteNumber ?? nextQuoteNumber(quotes),
+        clientName: newQuote.clientName || "",
+        clientEmail: newQuote.clientEmail || "",
+        clientReference: newQuote.clientReference || "",
+        clientAddress: newQuote.clientAddress || "",
+        eventName: newQuote.eventName || "",
+        eventDate: newQuote.eventDate || "",
+        eventLocation: newQuote.eventLocation || "",
+        lineItems: (newQuote.lineItems || []).map((item) => ({
+          ...item,
+          quantity: coerceIntField(item.quantity, 1),
+          hours: coerceIntField(item.hours, 1),
+          rate: coerceFloatField(item.rate, 0),
+        })),
+        notes: newQuote.notes || "",
+        validUntil: newQuote.validUntil || "",
+        status: existing?.status ?? "draft",
+      });
+      await reload();
+      resetForm();
+    } catch (err) {
+      setError(getUserMessage(err));
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleSendQuote = (quote: Quote, e: React.MouseEvent) => {
+  const handleSendQuote = async (quote: Quote, e: React.MouseEvent) => {
     e.stopPropagation();
-    const updated = quotes.map((q) => (q.id === quote.id ? { ...q, status: "sent" as const } : q));
-    persistQuotes(updated);
+    try {
+      await updateQuoteStatus(quote.id, "sent");
+      setQuotes((prev) =>
+        prev.map((q) => (q.id === quote.id ? { ...q, status: "sent" as const } : q)),
+      );
+    } catch (err) {
+      setError(getUserMessage(err));
+      return;
+    }
     const total = quoteTotal(toExportQuote(quote));
-    const subject = encodeURIComponent(`Quote ${quote.id} — ${quote.eventName}`);
+    const subject = encodeURIComponent(`Quote ${quote.quoteNumber} — ${quote.eventName}`);
     const body = encodeURIComponent(
       `Hi ${quote.clientName},\n\nPlease find our quote for ${quote.eventName} on ${new Date(quote.eventDate).toLocaleDateString("en-GB")}.\n\nTotal: £${total.toFixed(2)}\nValid until: ${new Date(quote.validUntil).toLocaleDateString("en-GB")}\n\nUse Download PDF in Shield to attach the formal quote.\n\nRegards,\n${agencyName}`,
     );
     window.location.href = `mailto:${quote.clientEmail}?subject=${subject}&body=${body}`;
   };
 
-  const handleDuplicateQuote = (quote: Quote, e: React.MouseEvent) => {
+  const handleDuplicateQuote = async (quote: Quote, e: React.MouseEvent) => {
     e.stopPropagation();
-    const duplicate: Quote = {
-      ...quote,
-      id: `Q-${String(quotes.length + 1).padStart(3, "0")}`,
-      status: "draft",
-      createdAt: new Date().toISOString().split("T")[0],
-      lineItems: quote.lineItems.map((item) => ({ ...item, id: String(Date.now() + Math.random()) })),
-    };
-    persistQuotes([duplicate, ...quotes]);
+    if (!agency?.id) return;
+    try {
+      await saveQuote(agency.id, {
+        ...quote,
+        quoteNumber: nextQuoteNumber(quotes),
+        status: "draft",
+        lineItems: quote.lineItems.map((item, index) => ({
+          ...item,
+          id: String(index + 1),
+        })),
+        id: undefined,
+      });
+      await reload();
+    } catch (err) {
+      setError(getUserMessage(err));
+    }
   };
 
   const handleDownloadPdf = (quote: Quote, e: React.MouseEvent) => {
@@ -301,6 +283,12 @@ export function QuoteBuilder() {
           + New Quote
         </motion.button>
       </div>
+
+      {error && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+          {error}
+        </div>
+      )}
 
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -477,8 +465,24 @@ export function QuoteBuilder() {
                     <label className="sm:sr-only text-[11px] text-zinc-500 mb-0.5 block">Staff</label>
                     <input
                       type="number"
+                      inputMode="numeric"
                       value={item.quantity}
-                      onChange={(e) => updateLineItem(item.id, "quantity", parseInt(e.target.value) || 0)}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === "") {
+                          updateLineItem(item.id, "quantity", "");
+                          return;
+                        }
+                        const n = parseInt(raw, 10);
+                        if (!Number.isNaN(n) && n >= 0) {
+                          updateLineItem(item.id, "quantity", n);
+                        }
+                      }}
+                      onBlur={() => {
+                        if (coerceIntField(item.quantity, 1) < 1) {
+                          updateLineItem(item.id, "quantity", 1);
+                        }
+                      }}
                       className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-white text-sm focus:border-shield-500 focus:outline-none transition text-center"
                       aria-label="Number of staff"
                       min="1"
@@ -488,8 +492,24 @@ export function QuoteBuilder() {
                     <label className="sm:sr-only text-[11px] text-zinc-500 mb-0.5 block">Hours</label>
                     <input
                       type="number"
+                      inputMode="numeric"
                       value={item.hours}
-                      onChange={(e) => updateLineItem(item.id, "hours", parseInt(e.target.value) || 0)}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === "") {
+                          updateLineItem(item.id, "hours", "");
+                          return;
+                        }
+                        const n = parseInt(raw, 10);
+                        if (!Number.isNaN(n) && n >= 0) {
+                          updateLineItem(item.id, "hours", n);
+                        }
+                      }}
+                      onBlur={() => {
+                        if (coerceIntField(item.hours, 1) < 1) {
+                          updateLineItem(item.id, "hours", 1);
+                        }
+                      }}
                       className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-white text-sm focus:border-shield-500 focus:outline-none transition text-center"
                       aria-label="Hours per staff member"
                       min="1"
@@ -499,8 +519,24 @@ export function QuoteBuilder() {
                     <label className="sm:sr-only text-[11px] text-zinc-500 mb-0.5 block">Rate per hour</label>
                     <input
                       type="number"
+                      inputMode="decimal"
                       value={item.rate}
-                      onChange={(e) => updateLineItem(item.id, "rate", parseFloat(e.target.value) || 0)}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === "") {
+                          updateLineItem(item.id, "rate", "");
+                          return;
+                        }
+                        const n = parseFloat(raw);
+                        if (!Number.isNaN(n) && n >= 0) {
+                          updateLineItem(item.id, "rate", n);
+                        }
+                      }}
+                      onBlur={() => {
+                        if (coerceFloatField(item.rate, 0) <= 0) {
+                          updateLineItem(item.id, "rate", 15);
+                        }
+                      }}
                       className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-white text-sm focus:border-shield-500 focus:outline-none transition text-center"
                       aria-label="Hourly rate in pounds"
                       min="0"
@@ -508,7 +544,7 @@ export function QuoteBuilder() {
                     />
                   </div>
                   <div className="col-span-10 sm:col-span-1 text-right text-sm font-medium text-emerald-400 tabular-nums">
-                    £{quoteLineTotal(item).toFixed(0)}
+                    £{staffLineTotal(item).toFixed(0)}
                   </div>
                   <button
                     type="button"
@@ -564,13 +600,26 @@ export function QuoteBuilder() {
               whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.98 }}
             >
-              {editingQuoteId ? "Save Changes" : "Create Quote"}
+              {saving ? "Saving…" : editingQuoteId ? "Save Changes" : "Create Quote"}
             </motion.button>
           </div>
         </motion.div>
       )}
 
       {/* Quotes List */}
+      {loading && (
+        <div className="glass rounded-xl p-8 text-center text-zinc-400">Loading quotes…</div>
+      )}
+
+      {!loading && quotes.length === 0 && (
+        <div className="glass rounded-xl p-8 text-center">
+          <p className="text-white">No quotes yet</p>
+          <p className="mt-2 text-sm text-zinc-400">
+            Create your first quote and it will be saved to your agency account.
+          </p>
+        </div>
+      )}
+
       <div className="space-y-4">
         {quotes.map(quote => (
           <div
@@ -581,13 +630,21 @@ export function QuoteBuilder() {
             <div className="flex items-start justify-between">
               <div className="flex-1">
                 <div className="flex items-center gap-3 mb-2">
-                  <span className="text-sm font-mono text-zinc-500">{quote.id}</span>
+                  <span className="text-sm font-mono text-zinc-500">{quote.quoteNumber}</span>
                   <span className={`text-xs px-2 py-1 rounded-full ${getStatusColor(quote.status)}`}>
                     {quote.status}
                   </span>
+                  {quote.requestedByVenue ? (
+                    <span className="text-xs px-2 py-1 rounded-full bg-purple-500/20 text-purple-300">
+                      Requested by venue
+                    </span>
+                  ) : null}
                 </div>
                 <h3 className="text-lg font-semibold text-white">{quote.clientName}</h3>
                 <p className="text-sm text-zinc-400">{quote.eventName}</p>
+                {quote.requestedByVenue && quote.requestNotes ? (
+                  <p className="text-xs text-purple-300/80 mt-0.5">“{quote.requestNotes}”</p>
+                ) : null}
                 {quote.clientReference ? (
                   <p className="text-xs text-zinc-500 mt-0.5">Ref: {quote.clientReference}</p>
                 ) : null}
@@ -632,6 +689,17 @@ export function QuoteBuilder() {
               >
                 ✏️ Edit
               </button>
+              {!invoicedQuotes.has(quote.id) &&
+              quote.status !== "rejected" &&
+              quote.status !== "expired" ? (
+                <Link
+                  href={`/d/agency/invoices?fromQuote=${quote.id}`}
+                  onClick={(e) => e.stopPropagation()}
+                  className="text-xs text-emerald-400 hover:text-emerald-300 transition"
+                >
+                  🧾 Create invoice
+                </Link>
+              ) : null}
             </div>
           </div>
         ))}

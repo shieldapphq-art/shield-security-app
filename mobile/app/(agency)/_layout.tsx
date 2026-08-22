@@ -7,6 +7,7 @@ import { useAgencyId } from "../../hooks/useAgencyId";
 import { useUnreadNotifications } from "../../hooks/useUnreadNotifications";
 import { useUnreadMessages } from "../../contexts/UnreadMessagesContext";
 import { OfflineBanner } from "../../components/ui/OfflineBanner";
+import { AnimatedBackground } from "../../components/ui/AnimatedBackground";
 import { registerForPushNotifications } from "../../lib/push-notifications";
 
 /**
@@ -46,12 +47,13 @@ export default function AgencyTabsLayout() {
 
   return (
     <View style={styles.shell}>
+      <AnimatedBackground variant="default" watermark />
       <Tabs
         initialRouteName="home"
         screenOptions={{
           headerShown: false,
           tabBarStyle: styles.tabBarHidden,
-          sceneStyle: { backgroundColor: colors.background },
+          sceneStyle: { backgroundColor: "transparent" },
         }}
         tabBar={(props) => <PremiumTabBar {...props} />}
       >

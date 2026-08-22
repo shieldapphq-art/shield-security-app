@@ -23,7 +23,7 @@ async function getVenuePersonnelWithReviews(
   let avatarUrl = personnelData.profile_image_url || null;
   if (!avatarUrl && personnelData.user_id) {
     const { data: profile } = await supabase
-      .from("profiles")
+      .from("profile_cards")
       .select("avatar_url")
       .eq("id", personnelData.user_id)
       .maybeSingle();
@@ -42,7 +42,7 @@ async function getVenuePersonnelWithReviews(
   let profilesById: Record<string, { display_name: string | null }> = {};
   if (reviewerIds.length > 0) {
     const { data: profileRows } = await supabase
-      .from("profiles")
+      .from("profile_cards")
       .select("id, display_name")
       .in("id", reviewerIds);
     (profileRows || []).forEach((p: any) => {

@@ -3,9 +3,19 @@ import { createClient } from "@supabase/supabase-js";
 import { validateClaimProximity } from "@/lib/shifts/claimProximity";
 import { resolvePersonnelByAuthOrProvidedId } from "@/lib/auth/resolvePersonnel";
 import { isClaimableOnMarketplace } from "@/lib/shifts/marketplace";
+import {
+  ALREADY_ON_BOOKING_MESSAGE,
+  SHIFT_TIME_CLASH_MESSAGE,
+  findGuardSlotOnBooking,
+  findOverlappingLiveShift,
+} from "@/lib/shifts/bookingSlotGuard";
 import { withRateLimit } from "@/lib/ratelimit/limiter";
 import { devDebug } from "@/lib/api/debugPayload";
 import { sendPushNotification } from "@/lib/notifications/push-service";
+import {
+  isPersonnelPayoutReady,
+  PAYOUT_SETUP_REQUIRED_MESSAGE,
+} from "@/lib/shifts/payoutReadiness";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
@@ -56,7 +66,7 @@ export async function POST(request: NextRequest) {
     const personnel = await resolvePersonnelByAuthOrProvidedId(
       supabase as any,
       user.id,
-      "id",
+      "id, user_id",
       personnel_id ?? null,
     );
     if (!personnel) {
@@ -176,6 +186,55 @@ export async function POST(request: NextRequest) {
           },
           { status: 403 },
         );
+    }
+
+    // Board shifts are paid by Shield, so the guard must be able to receive a
+    // payout before they can take one on. Agency self-managed shifts (blocked
+    // above) are exempt because the agency pays them through payroll.
+    const payoutReady = await isPersonnelPayoutReady(
+      supabase as any,
+      (personnel as { user_id?: string | null }).user_id ?? null,
+    );
+    if (!payoutReady) {
+      return NextResponse.json(
+        { error: PAYOUT_SETUP_REQUIRED_MESSAGE, code: "payout_setup_required" },
+        { status: 403 },
+      );
+    }
+
+    const heldSlotId = await findGuardSlotOnBooking(
+      supabase as any,
+      shift.booking_id,
+      personnel.id,
+      shift.scheduled_start,
+    );
+    if (heldSlotId) {
+      return NextResponse.json(
+        {
+          error: ALREADY_ON_BOOKING_MESSAGE,
+          code: "already_on_booking",
+          shift_id: heldSlotId,
+        },
+        { status: 409 },
+      );
+    }
+
+    const clashId = await findOverlappingLiveShift(
+      supabase as any,
+      personnel.id,
+      shift.scheduled_start,
+      shift.scheduled_end,
+      shift_id,
+    );
+    if (clashId) {
+      return NextResponse.json(
+        {
+          error: SHIFT_TIME_CLASH_MESSAGE,
+          code: "shift_time_clash",
+          shift_id: clashId,
+        },
+        { status: 409 },
+      );
     }
 
     const proximity = await validateClaimProximity({

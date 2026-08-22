@@ -10,7 +10,6 @@ import type {
   BookingInsert,
   BookingStatus,
   Personnel,
-  EventTemplate
 } from "@/lib/database.types";
 
 // Get current user's venue profile
@@ -127,27 +126,6 @@ export function useBlockedStaff() {
   );
 }
 
-// Get event templates
-export function useEventTemplates() {
-  const { data: venue, loading: venueLoading } = useVenueProfile();
-
-  return useQuery<EventTemplate[]>(
-    async (supabase) => {
-      if (!venue?.id) return [];
-      const { data, error } = await supabase
-        .from('event_templates')
-        .select('*')
-        .eq('venue_id', venue.id)
-        .order('created_at', { ascending: false });
-      
-      if (error) return [];
-      return data || [];
-    },
-    [venue?.id],
-    { enabled: !venueLoading && !!venue?.id }
-  );
-}
-
 // Update venue profile
 export function useUpdateVenue() {
   const { data: venue, refetch } = useVenueProfile();
@@ -247,56 +225,6 @@ export function useAddBlockedStaff() {
           personnel_id: personnelId,
           reason: reason || null,
         });
-      
-      if (error) return false;
-      refetch();
-      return true;
-    }
-  );
-}
-
-// Save event template
-export function useSaveEventTemplate() {
-  const { data: venue } = useVenueProfile();
-  const { refetch } = useEventTemplates();
-
-  return useMutation<EventTemplate | null, {
-    name: string;
-    staffRequirements: any[];
-    briefNotes?: string;
-    isAiGenerated?: boolean;
-  }>(
-    async (supabase, template) => {
-      if (!venue) return null;
-      const { data, error } = await supabase
-        .from('event_templates')
-        .insert({
-          venue_id: venue.id,
-          name: template.name,
-          staff_requirements: template.staffRequirements,
-          brief_notes: template.briefNotes || null,
-          is_ai_generated: template.isAiGenerated || false,
-        })
-        .select()
-        .single();
-      
-      if (error) return null;
-      refetch();
-      return data;
-    }
-  );
-}
-
-// Delete event template
-export function useDeleteEventTemplate() {
-  const { refetch } = useEventTemplates();
-
-  return useMutation<boolean, string>(
-    async (supabase, templateId) => {
-      const { error } = await supabase
-        .from('event_templates')
-        .delete()
-        .eq('id', templateId);
       
       if (error) return false;
       refetch();

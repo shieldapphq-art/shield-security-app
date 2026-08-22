@@ -29,7 +29,6 @@ interface ScoreData {
   totalShifts: number;
   avgRating: number;
   reviewCount: number;
-  trainingCount: number;
 }
 
 function getScoreLabel(score: number) {
@@ -74,24 +73,19 @@ function ShieldScoreContent() {
       const personnelId = await getPersonnelId(supabase, profile.profileId);
       if (!personnelId) return;
 
-      const [{ data: person }, { data: reviewRows }, { count: trainingCount }] =
-        await Promise.all([
-          supabase
-            .from("personnel")
-            .select(
-              "shield_score, sia_verified, dbs_verified, right_to_work_verified, total_shifts"
-            )
-            .eq("id", personnelId)
-            .single(),
-          supabase
-            .from("reviews")
-            .select("overall_rating")
-            .in("reviewee_id", [personnelId, profile.profileId]),
-          supabase
-            .from("training_completions")
-            .select("id", { count: "exact", head: true })
-            .eq("personnel_id", personnelId),
-        ]);
+      const [{ data: person }, { data: reviewRows }] = await Promise.all([
+        supabase
+          .from("personnel")
+          .select(
+            "shield_score, sia_verified, dbs_verified, right_to_work_verified, total_shifts"
+          )
+          .eq("id", personnelId)
+          .single(),
+        supabase
+          .from("reviews")
+          .select("overall_rating")
+          .in("reviewee_id", [personnelId, profile.profileId]),
+      ]);
 
       const ratings = (reviewRows || []).map((r: any) => Number(r.overall_rating || 0));
       const avgRating =
@@ -105,7 +99,6 @@ function ShieldScoreContent() {
         totalShifts: person?.total_shifts ?? 0,
         avgRating,
         reviewCount: ratings.length,
-        trainingCount: trainingCount ?? 0,
       });
     } catch (e) {
       console.error("Error loading shield score:", e);
@@ -158,11 +151,6 @@ function ShieldScoreContent() {
       icon: "⏰",
       text: "Always check in on time — no-shows hit your score hardest",
       done: false,
-    },
-    {
-      icon: "🎓",
-      text: "Pass training modules to boost your score",
-      done: (data?.trainingCount ?? 0) >= 3,
     },
   ];
 
@@ -254,23 +242,6 @@ function ShieldScoreContent() {
               {data?.totalShifts
                 ? `${data.totalShifts} shift${data.totalShifts !== 1 ? "s" : ""} completed`
                 : "Complete your first shift to start building experience"}
-            </Text>
-          </View>
-          <Text style={styles.factorChevron}>›</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.factorCard}
-          onPress={() => router.push("/training")}
-          activeOpacity={0.7}
-        >
-          <Text style={styles.factorIcon}>🎓</Text>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.factorTitle}>Training</Text>
-            <Text style={styles.factorSub}>
-              {data?.trainingCount
-                ? `${data.trainingCount} module${data.trainingCount !== 1 ? "s" : ""} passed`
-                : "Pass free training modules to lift your score"}
             </Text>
           </View>
           <Text style={styles.factorChevron}>›</Text>

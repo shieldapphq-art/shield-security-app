@@ -15,19 +15,16 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { supabase } from "../../lib/supabase";
 import { colors, typography, spacing, radius } from "../../theme";
+import { SECURITY_ROLES } from "../../lib/roles";
 
-const STEPS = ["Personal", "SIA License", "Skills", "Experience"];
+const STEPS = ["Personal", "SIA License", "Roles", "Experience"];
 
-const CERTIFICATIONS = [
-  { value: "door_supervisor", label: "SIA Door Supervisor" },
-  { value: "security_guard", label: "SIA Security Guard" },
-  { value: "close_protection", label: "SIA Close Protection" },
-  { value: "cctv", label: "SIA CCTV" },
-  { value: "first_aid", label: "First Aid at Work" },
-  { value: "conflict_management", label: "Conflict Management" },
-  { value: "fire_safety", label: "Fire Safety" },
-  { value: "crowd_management", label: "Crowd Management" },
-];
+// Only the roles someone can be booked for. Certificates such as First Aid are
+// uploaded under Documents instead, where they can actually be verified.
+const CERTIFICATIONS = SECURITY_ROLES.map((role) => ({
+  value: role.id,
+  label: `SIA ${role.label}`,
+}));
 
 export default function CompletePersonnelProfile() {
   const insets = useSafeAreaInsets();

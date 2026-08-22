@@ -6,8 +6,8 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { sendPushNotification } from "@/lib/notifications/push-service";
 import { checkPersonnelAvailabilityDetailed } from "@/lib/db/availability";
 import type { Database } from "@/lib/database.types";
+import { guardPromoteReach, parsePromoteAreas } from "@/lib/shifts/promoteAreas";
 
-const EARTH_RADIUS_KM = 6371;
 const MILES_TO_KM = 1.60934;
 export const DEFAULT_SEARCH_RADIUS_MILES = 15;
 /** Wider radius when a guard just dropped and we need replacement fast */
@@ -73,21 +73,6 @@ function toHHMMSS(t: string): string {
   const h = (a ?? "00").padStart(2, "0");
   const m = (b ?? "00").padStart(2, "0");
   return `${h}:${m}:00`;
-}
-
-function haversineKm(
-  lat1: number,
-  lng1: number,
-  lat2: number,
-  lng2: number
-): number {
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-  return EARTH_RADIUS_KM * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 export type NotifyGuardsResult = {
@@ -181,6 +166,12 @@ async function runNotifyGuards(
     Number.isFinite(Number(siteLngRaw));
   const venueLat: number | null = hasSiteCoords ? Number(siteLatRaw) : site.latitude;
   const venueLng: number | null = hasSiteCoords ? Number(siteLngRaw) : site.longitude;
+  const promoteAreas = parsePromoteAreas((booking as { promote_areas?: unknown }).promote_areas);
+  if (promoteAreas.length > 0) {
+    console.log(
+      `[NOTIFY-GUARDS] Also promoting in: ${promoteAreas.map((a) => a.label).join(", ")}`,
+    );
+  }
 
   const { data: shifts, error: shiftsErr } = await supabase
     .from("shifts")
@@ -284,36 +275,46 @@ async function runNotifyGuards(
   const startForCheck = toHHMMSS(shiftStartLocal);
   const endForCheck = toHHMMSS(shiftEndLocal);
 
-  if (venueLat !== null && venueLng !== null) {
+  if (venueLat !== null && venueLng !== null || promoteAreas.length > 0) {
     const guardsWithCoords = candidates
       .filter((g) => g.latitude !== null && g.longitude !== null)
       .map((g) => {
-        const distanceKm = haversineKm(venueLat, venueLng, g.latitude!, g.longitude!);
-        const distanceMiles = distanceKm / MILES_TO_KM;
         const guardMaxMi =
           typeof g.max_travel_distance === "number" && g.max_travel_distance > 0
             ? g.max_travel_distance
             : DEFAULT_SEARCH_RADIUS_MILES;
-        const effectiveMaxMi = Math.min(searchRadiusMiles, guardMaxMi);
+        const reach = guardPromoteReach(
+          g.latitude!,
+          g.longitude!,
+          guardMaxMi,
+          searchRadiusMiles,
+          venueLat,
+          venueLng,
+          promoteAreas,
+        );
         return {
           ...g,
-          distanceKm,
-          distanceMiles,
-          effectiveMaxMi,
+          distanceKm: reach.distanceMiles != null ? reach.distanceMiles * MILES_TO_KM : null,
+          distanceMiles: reach.distanceMiles,
+          promoteMatchedLabel: reach.matchedLabel,
+          promoteMatchedFrom: reach.matchedFrom,
+          inPromoteRange: reach.inRange,
         };
       })
-      .filter((g) => g.distanceKm <= g.effectiveMaxMi * MILES_TO_KM)
-      .sort((a, b) => a.distanceKm - b.distanceKm);
+      .filter((g) => g.inPromoteRange)
+      .sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity));
 
     const noCoords = candidates.filter((g) => g.latitude === null || g.longitude === null);
 
     if (guardsWithCoords.length > 0) {
       nearbyGuards = [...guardsWithCoords, ...noCoords];
     } else {
-      console.log("[NOTIFY-GUARDS] No guards with coordinates in range. Notifying all candidates.");
+      console.log(
+        "[NOTIFY-GUARDS] No guards with coordinates in range of site or promote areas. Notifying all candidates.",
+      );
     }
   } else {
-    console.log("[NOTIFY-GUARDS] Venue has no coordinates. Skipping proximity filter.");
+    console.log("[NOTIFY-GUARDS] Venue has no coordinates and no promote areas. Skipping proximity filter.");
   }
 
   const typedSupabase = supabase as TypedSupabase;
@@ -492,8 +493,16 @@ async function runNotifyGuards(
   }
 
   for (const guard of topGuards) {
+    const promoteHint =
+      (guard as { promoteMatchedFrom?: string; promoteMatchedLabel?: string | null })
+        .promoteMatchedFrom === "promote" &&
+      (guard as { promoteMatchedLabel?: string | null }).promoteMatchedLabel
+        ? ` · near ${(guard as { promoteMatchedLabel: string }).promoteMatchedLabel}`
+        : "";
     const distanceStr =
-      "distanceMiles" in guard ? ` (${(guard as any).distanceMiles.toFixed(1)} mi away)` : "";
+      "distanceMiles" in guard && (guard as any).distanceMiles != null
+        ? ` (${(guard as any).distanceMiles.toFixed(1)} mi away${promoteHint})`
+        : promoteHint;
 
     try {
       await sendPushNotification({

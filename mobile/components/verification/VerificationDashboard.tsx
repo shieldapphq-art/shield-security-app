@@ -14,6 +14,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { supabase } from "../../lib/supabase";
+import { fetchApi } from "../../lib/api";
 import { colors, typography, spacing, radius } from "../../theme";
 
 const TOTAL_STEPS = 3;
@@ -150,10 +151,6 @@ export function VerificationDashboard({
     }
   }
 
-  const apiBase =
-    process.env.EXPO_PUBLIC_API_URL ||
-    (typeof __DEV__ !== "undefined" && __DEV__ ? "http://127.0.0.1:3000" : "");
-
   async function verifySIALicence(): Promise<SIAVerifyResult | null> {
     const digits = siaNumber.replace(/\D/g, "");
     if (!digits || digits.length !== 16) {
@@ -164,7 +161,7 @@ export function VerificationDashboard({
     setSiaError(null);
     setSiaResult(null);
     try {
-      const res = await fetch(`${apiBase}/api/verify/sia`, {
+      const res = await fetchApi("/api/verify/sia", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sia_number: digits }),
@@ -352,7 +349,7 @@ export function VerificationDashboard({
   async function markVerificationVerified() {
     if (!verification?.id) return;
     try {
-      const res = await fetch(`${apiBase}/api/verify/status`, {
+      const res = await fetchApi("/api/verify/status", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -371,7 +368,7 @@ export function VerificationDashboard({
   async function markVerificationSubmitted() {
     if (!verification?.id) return;
     try {
-      const res = await fetch(`${apiBase}/api/verify/status`, {
+      const res = await fetchApi("/api/verify/status", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

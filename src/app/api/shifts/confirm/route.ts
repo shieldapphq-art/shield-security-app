@@ -8,15 +8,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { createClient as createServerClient } from "@/lib/supabase/server";
-import Stripe from "stripe";
-import { executeGuardPayoutTransfer } from "@/lib/shifts/guardPayoutRelease";
 import { applyCleanShiftConfirmationReward } from "@/lib/shifts/shieldScoreEvents";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const stripeSecretKey = process.env.STRIPE_SECRET_KEY!;
-
-const stripe = new Stripe(stripeSecretKey, { apiVersion: "2026-01-28.clover" });
 
 async function getAuthUserId(request: NextRequest): Promise<string | null> {
   const authHeader = request.headers.get("authorization");
@@ -133,7 +128,11 @@ export async function POST(request: NextRequest) {
       .eq("shift_id", shift_id)
       .maybeSingle();
 
-    let escrowTxId: string | null = null;
+    // Confirmation only APPROVES the shift for payout. The actual Stripe transfer
+    // is made by the weekly guard-payout batch (/api/cron/weekly-guard-payouts),
+    // which releases funds once the venue's payment has cleared and the guard's
+    // Connect account can receive it. We record a pending guard_payout escrow row
+    // here so the batch has something to pick up.
     if (payment?.id) {
       await supabase
         .from("shift_payments")
@@ -144,24 +143,31 @@ export async function POST(request: NextRequest) {
         })
         .eq("id", payment.id);
 
-      const { data: escrowIns } = await supabase
+      const { data: existingEscrow } = await supabase
         .from("escrow_transactions")
-        .insert({
-          booking_id: shift.booking_id,
-          shift_id,
-          shift_payment_id: payment.id,
-          transaction_type: "guard_payout",
-          amount: payment.personnel_net ?? 0,
-          currency: "gbp",
-          from_account: "escrow",
-          to_account: "guard",
-          stripe_payment_intent_id: booking.stripe_payment_intent_id ?? null,
-          status: "pending",
-          notes: "Venue confirmed shift completion",
-        })
         .select("id")
-        .single();
-      escrowTxId = escrowIns?.id ?? null;
+        .eq("shift_id", shift_id)
+        .eq("transaction_type", "guard_payout")
+        .eq("status", "pending")
+        .maybeSingle();
+
+      if (!existingEscrow) {
+        await supabase
+          .from("escrow_transactions")
+          .insert({
+            booking_id: shift.booking_id,
+            shift_id,
+            shift_payment_id: payment.id,
+            transaction_type: "guard_payout",
+            amount: payment.personnel_net ?? 0,
+            currency: "gbp",
+            from_account: "escrow",
+            to_account: "guard",
+            stripe_payment_intent_id: booking.stripe_payment_intent_id ?? null,
+            status: "pending",
+            notes: "Venue confirmed shift completion",
+          });
+      }
     }
 
     const { data: personnel } = await supabase
@@ -170,42 +176,14 @@ export async function POST(request: NextRequest) {
       .eq("id", shift.personnel_id as string)
       .maybeSingle();
 
-    let transferResult = await (async () => {
-      if (!payment?.id || !personnel?.user_id) {
-        return {
-          ok: false as const,
-          error: "No payment record or personnel",
-          skipped: true as const,
-        };
-      }
-      const tr = await executeGuardPayoutTransfer({
-        supabase,
-        stripe,
-        shiftId: shift_id,
-        bookingId: shift.booking_id,
-        escrowTransactionId: escrowTxId,
-        personnelAuthUserId: personnel.user_id,
-        payment: {
-          id: payment.id,
-          personnel_net: payment.personnel_net ?? 0,
-        },
-      });
-      if (!tr.ok && !tr.skipped) {
-        console.error("[CONFIRM-SHIFT] Transfer failed:", tr.error);
-      }
-      return tr;
-    })();
-
     if (personnel?.user_id) {
       const payAmount = payment?.personnel_net
         ? `£${(payment.personnel_net / 100).toFixed(2)}`
         : "your earnings";
 
-      const bodyText = transferResult.ok
-        ? `Your shift has been confirmed. ${payAmount} is on its way to your Stripe account.`
-        : payment?.personnel_net
-          ? `Your shift has been confirmed. ${payAmount} will be released once your payout account is ready.`
-          : "Your shift has been confirmed.";
+      const bodyText = payment?.personnel_net
+        ? `Your shift has been confirmed. ${payAmount} will be paid out in the next weekly payout run.`
+        : "Your shift has been confirmed.";
 
       await supabase.from("notifications").insert({
         user_id: personnel.user_id,
@@ -216,7 +194,6 @@ export async function POST(request: NextRequest) {
           shift_id,
           booking_id: shift.booking_id,
           amount: payment?.personnel_net,
-          transfer_ok: transferResult.ok,
         },
       });
     }
@@ -234,9 +211,7 @@ export async function POST(request: NextRequest) {
       shift_id,
       confirmed_at: confirmedAt,
       payment_amount: payment?.personnel_net ?? 0,
-      transfer: transferResult.ok ? { id: transferResult.transferId } : null,
-      transfer_error: !transferResult.ok ? transferResult.error : null,
-      message: "Shift confirmed",
+      message: "Shift confirmed. Payout scheduled for the next weekly run.",
     });
   } catch (error: unknown) {
     console.error("[CONFIRM-SHIFT] Error:", error);

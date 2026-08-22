@@ -14,6 +14,10 @@ import { createClient } from "@supabase/supabase-js";
 import { sendPushNotification } from "@/lib/notifications/push-service";
 import { withRateLimit } from "@/lib/ratelimit/limiter";
 import { devDebug } from "@/lib/api/debugPayload";
+import {
+  findGuardSlotOnBooking,
+  findOverlappingLiveShift,
+} from "@/lib/shifts/bookingSlotGuard";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
@@ -113,6 +117,47 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: "This shift does not belong to your agency." },
         { status: 403 },
+      );
+    }
+
+    // Parallel slots on the same day are different people; other days of a
+    // multi-day job are fair game for the same guard.
+    const heldSlotId = await findGuardSlotOnBooking(
+      supabase as any,
+      shift.booking_id,
+      personnel_id,
+      shift.scheduled_start,
+    );
+    if (heldSlotId && heldSlotId !== shift_id) {
+      return NextResponse.json(
+        {
+          error: `${
+            guard.display_name ?? "That guard"
+          } is already on this job that day. They can still be assigned to other days.`,
+          code: "already_on_booking",
+          shift_id: heldSlotId,
+        },
+        { status: 409 },
+      );
+    }
+
+    const clashId = await findOverlappingLiveShift(
+      supabase as any,
+      personnel_id,
+      shift.scheduled_start,
+      shift.scheduled_end,
+      shift_id,
+    );
+    if (clashId) {
+      return NextResponse.json(
+        {
+          error: `${
+            guard.display_name ?? "That guard"
+          } already has another shift that overlaps this time.`,
+          code: "shift_time_clash",
+          shift_id: clashId,
+        },
+        { status: 409 },
       );
     }
 

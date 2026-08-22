@@ -16,6 +16,12 @@ import { supabase } from "../lib/supabase";
 import { getProfileIdAndRole } from "../lib/auth";
 import { safeHaptic } from "../lib/haptics";
 import { isMissingColumnError } from "../lib/postgresErrors";
+import {
+  SECURITY_ROLES,
+  normaliseRole,
+  roleLabel,
+  type SecurityRoleId,
+} from "../lib/roles";
 import { GuestGate } from "../components/auth/GuestGate";
 import { IntroVideoSection } from "../components/profile/IntroVideoSection";
 import { ProfileAvatarPicker } from "../components/profile/ProfileAvatarPicker";
@@ -43,18 +49,6 @@ interface ProfileData {
   contact_email: string;
   service_areas: string;
 }
-
-const SKILL_OPTIONS = [
-  "Door Supervision",
-  "CCTV Operation",
-  "Close Protection",
-  "Event Security",
-  "Retail Security",
-  "Corporate Security",
-  "First Aid",
-  "Conflict Resolution",
-  "Fire Marshal",
-];
 
 const VENUE_TYPES = [
   "Nightclub",
@@ -159,7 +153,16 @@ function ProfileEditScreenContent() {
             hourly_rate: data.hourly_rate?.toString() || "",
             sia_license_number: data.sia_license_number || "",
             sia_expiry_date: data.sia_expiry_date || "",
-            skills: data.skills || [],
+            // Older profiles saved these as "Door Security", "Door Supervision"
+            // and so on. Fold them onto the canonical id so the chip the guard
+            // already picked shows as selected instead of looking unset.
+            skills: Array.from(
+              new Set(
+                ((data.skills as string[] | null) ?? [])
+                  .map((s) => normaliseRole(s))
+                  .filter((s): s is SecurityRoleId => s !== null),
+              ),
+            ),
           }));
 
           const { data: availRows } = await supabase
@@ -328,7 +331,7 @@ function ProfileEditScreenContent() {
           { label: "Write a short bio", done: profile.bio.trim().length >= 20 },
           { label: "Set your hourly rate", done: profile.hourly_rate.trim().length > 0 },
           { label: "Add your SIA licence number", done: profile.sia_license_number.trim().length > 0 },
-          { label: "Pick at least 2 skills", done: profile.skills.length >= 2 },
+          { label: "Pick the roles you work", done: profile.skills.length >= 1 },
           {
             label: "Set your weekly availability",
             done: availabilitySummary.length > 0 && !availabilitySummary.startsWith("No weekly"),
@@ -402,7 +405,7 @@ function ProfileEditScreenContent() {
                 ) : null}
                 {profile.skills.slice(0, 2).map((s) => (
                   <View key={s} style={styles.heroChip}>
-                    <Text style={styles.heroChipText}>{s}</Text>
+                    <Text style={styles.heroChipText}>{roleLabel(s)}</Text>
                   </View>
                 ))}
               </View>
@@ -550,24 +553,30 @@ function ProfileEditScreenContent() {
                       placeholderTextColor={colors.textMuted}
                     />
                   </View>
-                  <Text style={[styles.label, { marginTop: spacing.sm }]}>Skills</Text>
+                  <Text style={[styles.label, { marginTop: spacing.sm }]}>
+                    Roles you work
+                  </Text>
+                  <Text style={styles.fieldHint}>
+                    Pick what you are licensed for. Certificates like First Aid
+                    go under Documents, where they can be verified.
+                  </Text>
                   <View style={styles.chipContainer}>
-                    {SKILL_OPTIONS.map((skill) => (
+                    {SECURITY_ROLES.map((role) => (
                       <TouchableOpacity
-                        key={skill}
+                        key={role.id}
                         style={[
                           styles.chip,
-                          profile.skills.includes(skill) && styles.chipSelected,
+                          profile.skills.includes(role.id) && styles.chipSelected,
                         ]}
-                        onPress={() => toggleSkill(skill)}
+                        onPress={() => toggleSkill(role.id)}
                       >
                         <Text
                           style={[
                             styles.chipText,
-                            profile.skills.includes(skill) && styles.chipTextSelected,
+                            profile.skills.includes(role.id) && styles.chipTextSelected,
                           ]}
                         >
-                          {skill}
+                          {role.label}
                         </Text>
                       </TouchableOpacity>
                     ))}
@@ -1022,6 +1031,12 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
     textTransform: "uppercase",
     letterSpacing: 0.5,
+  },
+  fieldHint: {
+    ...typography.caption,
+    color: colors.textMuted,
+    marginBottom: spacing.sm,
+    lineHeight: 18,
   },
   input: {
     backgroundColor: colors.surface,

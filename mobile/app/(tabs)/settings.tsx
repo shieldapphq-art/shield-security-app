@@ -176,6 +176,21 @@ export default function SettingsScreen() {
               />
             </View>
           ))}
+
+          <View style={styles.menuDivider} />
+
+          <TouchableOpacity
+            style={styles.menuItem}
+            onPress={() => router.push("/notification-settings")}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.menuIcon}>🔔</Text>
+            <View style={styles.menuInfo}>
+              <Text style={styles.menuLabel}>All notification settings</Text>
+              <Text style={styles.menuDescription}>Manage push and email notifications</Text>
+            </View>
+            <Text style={styles.menuArrow}>→</Text>
+          </TouchableOpacity>
         </View>
       </View>
 
@@ -238,40 +253,6 @@ export default function SettingsScreen() {
             <View style={styles.menuInfo}>
               <Text style={styles.menuLabel}>Call History</Text>
               <Text style={styles.menuDescription}>View your past calls</Text>
-            </View>
-            <Text style={styles.menuArrow}>→</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* Growth Features */}
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Growth</Text>
-        <View style={styles.card}>
-          <TouchableOpacity
-            style={styles.menuItem}
-            onPress={() => router.push("/referrals")}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.menuIcon}>🎁</Text>
-            <View style={styles.menuInfo}>
-              <Text style={styles.menuLabel}>Refer & Earn</Text>
-              <Text style={styles.menuDescription}>Get £10 for each referral</Text>
-            </View>
-            <Text style={styles.menuArrow}>→</Text>
-          </TouchableOpacity>
-
-          <View style={styles.menuDivider} />
-
-          <TouchableOpacity
-            style={styles.menuItem}
-            onPress={() => router.push("/notification-settings")}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.menuIcon}>🔔</Text>
-            <View style={styles.menuInfo}>
-              <Text style={styles.menuLabel}>Notifications</Text>
-              <Text style={styles.menuDescription}>Manage push and email notifications</Text>
             </View>
             <Text style={styles.menuArrow}>→</Text>
           </TouchableOpacity>

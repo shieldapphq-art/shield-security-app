@@ -3,7 +3,9 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
 import { useAgencyStaff, useSearchPersonnel, useAddStaffToAgency, useRemoveStaffFromAgency } from "@/hooks";
+import { PersonnelAvatar } from "@/components/ui/PersonnelAvatar";
 import type { Personnel } from "@/lib/database.types";
+import { roleLabel } from "@/lib/roles";
 
 export function StaffAvailability() {
   const { data: staff, loading, refetch } = useAgencyStaff();
@@ -13,7 +15,9 @@ export function StaffAvailability() {
 
   const [showAddForm, setShowAddForm] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<Personnel[]>([]);
+  const [searchResults, setSearchResults] = useState<
+    (Personnel & { avatar_url: string | null })[]
+  >([]);
   const [filter, setFilter] = useState<"all" | "available" | "unavailable">("all");
 
   const handleSearch = async () => {
@@ -106,9 +110,12 @@ export function StaffAvailability() {
               {searchResults.map(person => (
                 <div key={person.id} className="flex items-center justify-between bg-white/5 rounded-lg p-3">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-gradient-to-br from-shield-500 to-emerald-500 flex items-center justify-center text-white font-bold">
-                      {person.display_name.charAt(0)}
-                    </div>
+                    <PersonnelAvatar
+                      name={person.display_name}
+                      avatarUrl={person.avatar_url}
+                      size="sm"
+                      className="rounded-full"
+                    />
                     <div>
                       <p className="font-medium text-white">{person.display_name}</p>
                       <p className="text-sm text-zinc-400">
@@ -164,13 +171,12 @@ export function StaffAvailability() {
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-4">
-                <div className={`w-12 h-12 rounded-full flex items-center justify-center text-white font-bold text-lg ${
-                  person.is_available
-                    ? "bg-gradient-to-br from-shield-500 to-emerald-500"
-                    : "bg-zinc-700"
-                }`}>
-                  {person.display_name.charAt(0)}
-                </div>
+                <PersonnelAvatar
+                  name={person.display_name}
+                  avatarUrl={(person as { avatar_url?: string | null }).avatar_url}
+                  size="md"
+                  className={`rounded-full ${person.is_available ? "" : "grayscale"}`}
+                />
                 <div>
                   <div className="flex items-center gap-2">
                     <p className="font-medium text-white">{person.display_name}</p>
@@ -198,7 +204,7 @@ export function StaffAvailability() {
                     <div className="flex gap-1 mt-2">
                       {person.skills.slice(0, 3).map(skill => (
                         <span key={skill} className="text-xs bg-white/10 text-zinc-300 px-2 py-0.5 rounded">
-                          {skill}
+                          {roleLabel(skill)}
                         </span>
                       ))}
                     </div>

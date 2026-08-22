@@ -26,6 +26,7 @@ import Mapbox, { MAP_STYLE, MAP_STYLE_SATELLITE, boundsFor, toCoord } from "../.
 import { MapStyleToggle, type MapStyleChoice } from "../maps/MapStyleToggle";
 import { Buildings3D, MAP_3D_PITCH } from "../maps/Buildings3D";
 import { colors, gradients, radius, shadows, spacing, typography } from "../../theme";
+import { roleLabel } from "../../lib/roles";
 
 export interface MapShiftJob {
   booking_id: string;
@@ -322,8 +323,11 @@ export function ShiftsMapView({
     }
   }, [userLoc, jobsWithCoords, bottomInset]);
 
+  const listingKey = (job: MapShiftJob) =>
+    job.shift_ids[0] ?? `${job.booking_id}-${job.role}-${job.scheduled_start}`;
+
   const selected = useMemo(
-    () => jobs.find((j) => `${j.booking_id}-${j.role}` === selectedKey) || null,
+    () => jobs.find((j) => listingKey(j) === selectedKey) || null,
     [jobs, selectedKey]
   );
 
@@ -347,7 +351,7 @@ export function ShiftsMapView({
         {threeD && <Buildings3D onSatellite={mapStyle === "satellite"} />}
         {permGranted && <Mapbox.UserLocation visible />}
         {jobsWithCoords.map((job) => {
-          const key = `${job.booking_id}-${job.role}`;
+          const key = listingKey(job);
           return (
             <Mapbox.MarkerView
               key={key}
@@ -451,7 +455,7 @@ export function ShiftsMapView({
                 </Text>
               </View>
               <View style={styles.metaChip}>
-                <Text style={styles.metaText}>{selected.role}</Text>
+                <Text style={styles.metaText}>{roleLabel(selected.role)}</Text>
               </View>
               {selected.positions_available > 1 && (
                 <View style={[styles.metaChip, styles.metaChipAccent]}>

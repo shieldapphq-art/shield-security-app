@@ -12,6 +12,7 @@ import {
   StyleSheet,
 } from "react-native";
 import { colors, typography, spacing, radius } from "../../theme";
+import { fetchApi } from "../../lib/api";
 
 interface Message {
   id: string;
@@ -88,11 +89,7 @@ export function ShieldAI({ visible, onClose, userRole = "personnel", userName }:
     setIsLoading(true);
 
     try {
-      // For mobile, we'll use a simple fetch to the API
-      // In production, you'd want to configure the correct API URL
-      const apiUrl = process.env.EXPO_PUBLIC_API_URL || "http://localhost:3000";
-      
-      const response = await fetch(`${apiUrl}/api/ai/chat`, {
+      const response = await fetchApi("/api/ai/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

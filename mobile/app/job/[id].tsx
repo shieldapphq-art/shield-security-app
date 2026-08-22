@@ -6,6 +6,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { StatusBar } from "expo-status-bar";
 import { supabase } from "../../lib/supabase";
 import { colors, typography, spacing, radius } from "../../theme";
+import { roleLabel } from "../../lib/roles";
 import { BackButton } from "../../components/ui/BackButton";
 import { getProfileIdAndRole, getPersonnelId, isPersonnelVerified, isPersonnelBankConnected } from "../../lib/auth";
 import { getClaimAvailabilityWarning } from "../../lib/shiftAvailabilityClaimCheck";
@@ -243,7 +244,7 @@ export default function JobDetailScreen() {
               </Text>
             ) : null}
             <Text style={styles.title}>{job.booking?.event_name || "Event"}</Text>
-            <Text style={styles.subtitle}>{job.role}</Text>
+            <Text style={styles.subtitle}>{roleLabel(job.role)}</Text>
             <Text style={styles.payLine}>~£{estimatedPay} • {hours.toFixed(1)}h at £{job.hourly_rate}/hr</Text>
           </LinearGradient>
 
@@ -269,7 +270,7 @@ export default function JobDetailScreen() {
           <View style={styles.section}>
             <Text style={styles.label}>🎟️ Who & Event Type</Text>
             <Text style={styles.value}>{job.booking?.venue?.name || "Venue team"}</Text>
-            <Text style={styles.subtle}>{job.role} for {job.booking?.event_name || "event security"}</Text>
+            <Text style={styles.subtle}>{roleLabel(job.role)} for {job.booking?.event_name || "event security"}</Text>
           </View>
 
           {otherNotes ? (

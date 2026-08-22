@@ -2,11 +2,14 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { enrichPersonnelWithAvatars } from "@/lib/db/avatarUrls";
 import { IntroVideoPlayer } from "@/components/personnel/IntroVideoPlayer";
 import { AddToPreferredButton } from "@/components/personnel/AddToPreferredButton";
+import { roleLabel } from "@/lib/roles";
 
 interface ScoutGuard {
   id: string;
+  user_id: string | null;
   display_name: string | null;
   city: string | null;
   bio: string | null;
@@ -15,6 +18,7 @@ interface ScoutGuard {
   hourly_rate: number | null;
   intro_video_status: string | null;
   intro_video_playback_id: string | null;
+  avatar_url: string | null;
 }
 
 function rateLabel(g: ScoutGuard): string | null {
@@ -44,13 +48,17 @@ export function ScoutDirectory() {
       const { data } = await supabase
         .from("personnel")
         .select(
-          "id, display_name, city, bio, skills, shield_score, hourly_rate, intro_video_status, intro_video_playback_id",
+          "id, user_id, display_name, city, bio, skills, shield_score, hourly_rate, intro_video_status, intro_video_playback_id",
         )
         .eq("is_active", true)
         .eq("is_available", true)
         .limit(200);
+      const withAvatars = await enrichPersonnelWithAvatars(
+        supabase,
+        (data as any[]) ?? [],
+      );
       if (!cancelled) {
-        setGuards((data as ScoutGuard[]) ?? []);
+        setGuards(withAvatars as unknown as ScoutGuard[]);
         setLoading(false);
       }
     })();
@@ -112,7 +120,7 @@ export function ScoutDirectory() {
           <option value="">All skills</option>
           {allSkills.map((s) => (
             <option key={s} value={s}>
-              {s}
+              {roleLabel(s)}
             </option>
           ))}
         </select>
@@ -285,6 +293,13 @@ function ScoutModal({
                 playbackId={guard.intro_video_playback_id as string}
                 name={name}
               />
+            ) : guard.avatar_url ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={guard.avatar_url}
+                alt=""
+                className="aspect-[9/16] max-h-[300px] w-full rounded-xl object-cover"
+              />
             ) : (
               <div className="flex aspect-[9/16] max-h-[300px] w-full items-center justify-center rounded-xl bg-shield-500/10 text-4xl font-semibold text-shield-400">
                 {name.charAt(0).toUpperCase()}
@@ -348,7 +363,7 @@ function ScoutModal({
                     key={s}
                     className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-xs text-zinc-300"
                   >
-                    {s}
+                    {roleLabel(s)}
                   </span>
                 ))}
               </div>
@@ -455,6 +470,13 @@ function ScoutCard({
               Intro video
             </span>
           </>
+        ) : guard.avatar_url ? (
+          /* eslint-disable-next-line @next/next/no-img-element */
+          <img
+            src={guard.avatar_url}
+            alt=""
+            className="h-full w-full object-cover opacity-90 transition group-hover:opacity-100"
+          />
         ) : (
           <div className="flex h-full w-full items-center justify-center bg-shield-500/10 text-3xl font-semibold text-shield-400">
             {name.charAt(0).toUpperCase()}
@@ -474,7 +496,7 @@ function ScoutCard({
         {place && <p className="mt-1 text-sm text-zinc-400">{place}</p>}
         {skills.length > 0 && (
           <p className="mt-2 text-xs text-zinc-500">
-            {skills.slice(0, 3).join(" · ")}
+            {skills.slice(0, 3).map(roleLabel).join(" · ")}
             {skills.length > 3 ? ` · +${skills.length - 3}` : ""}
           </p>
         )}

@@ -5,7 +5,10 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { StaffStatusBadge } from "@/components/agency";
+import { PersonnelAvatar } from "@/components/ui/PersonnelAvatar";
+import { enrichPersonnelWithAvatars } from "@/lib/db/avatarUrls";
 import type { AgencyStaffWithPersonnel } from "@/types/database";
+import { roleLabel } from "@/lib/roles";
 
 interface ShiftHistoryItem {
   id: string;
@@ -54,6 +57,11 @@ export default function StaffDetailPage() {
         router.push("/d/agency/staff");
         return;
       }
+
+      const [withAvatar] = await enrichPersonnelWithAvatars(supabase, [
+        staffData.personnel,
+      ]);
+      staffData.personnel = withAvatar;
 
       // Shift history lives on `shifts`, keyed by the guard rather than the
       // agency_staff row, so scope it to this agency to exclude their own work.
@@ -142,12 +150,6 @@ export default function StaffDetailPage() {
   }
 
   const { personnel } = staff;
-  const initials = personnel.display_name
-    .split(" ")
-    .map((n) => n[0])
-    .join("")
-    .toUpperCase()
-    .slice(0, 2);
 
   return (
     <div className="px-4 py-6 sm:px-6">
@@ -168,10 +170,11 @@ export default function StaffDetailPage() {
         {/* Profile Card */}
         <div className="glass rounded-2xl p-6">
           <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
-            {/* Avatar */}
-            <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-shield-500 to-shield-600 text-2xl font-bold text-white shadow-glow-sm">
-              {initials}
-            </div>
+            <PersonnelAvatar
+              name={personnel.display_name ?? ""}
+              avatarUrl={(personnel as { avatar_url?: string | null }).avatar_url}
+              size="xl"
+            />
 
             {/* Info */}
             <div className="min-w-0 flex-1">
@@ -210,7 +213,7 @@ export default function StaffDetailPage() {
                       <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 20 20">
                         <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
                       </svg>
-                      {cert}
+                      {roleLabel(cert)}
                     </span>
                   ))}
                 </div>

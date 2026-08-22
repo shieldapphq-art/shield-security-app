@@ -97,7 +97,7 @@ class MobileSignalingService {
         if (call) {
           // Get caller name
           const { data: profile } = await supabase
-            .from('profiles')
+            .from('profile_cards')
             .select('display_name')
             .eq('id', call.caller_user_id)
             .single();

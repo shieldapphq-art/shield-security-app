@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import { CallButton } from "@/components/calling";
 import { PersonnelAvatar } from "@/components/ui/PersonnelAvatar";
 import type { AgencyStaffWithPersonnel } from "@/types/database";
+import { roleLabel } from "@/lib/roles";
 
 interface StaffCardProps {
   staff: AgencyStaffWithPersonnel;
@@ -50,7 +51,7 @@ export function StaffCard({ staff, onMessage, onRemove, showCallButton = true }:
                   key={cert}
                   className="inline-block rounded-md bg-white/5 px-2 py-0.5 text-xs text-zinc-400"
                 >
-                  {cert}
+                  {roleLabel(cert)}
                 </span>
               ))}
               {personnel.skills.length > 3 && (
@@ -132,7 +133,7 @@ export function StaffListItem({ staff, selected, onSelect }: {
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-white">{personnel.display_name}</p>
         <p className="truncate text-xs text-zinc-400">
-          {personnel.skills?.slice(0, 2).join(", ")}
+          {personnel.skills?.slice(0, 2).map(roleLabel).join(", ")}
         </p>
       </div>
       {selected && (

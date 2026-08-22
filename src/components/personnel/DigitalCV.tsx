@@ -28,15 +28,6 @@ interface Certification {
   badge_url?: string;
 }
 
-interface TrainingModule {
-  id: string;
-  name: string;
-  category: string;
-  completed_date: string;
-  score: number;
-  badge?: string;
-}
-
 interface ShieldTier {
   tier: "bronze" | "silver" | "gold" | "elite";
   points: number;
@@ -57,7 +48,6 @@ interface DigitalCVProps {
   overall_rating: number;
   venues: VenueExperience[];
   certifications: Certification[];
-  training: TrainingModule[];
   specializations: string[];
 }
 
@@ -109,10 +99,9 @@ export function DigitalCV({
   overall_rating,
   venues,
   certifications,
-  training,
   specializations,
 }: DigitalCVProps) {
-  const [activeTab, setActiveTab] = useState<"experience" | "training" | "certifications">("experience");
+  const [activeTab, setActiveTab] = useState<"experience" | "certifications">("experience");
   const [selectedVenue, setSelectedVenue] = useState<VenueExperience | null>(null);
   const tierConfig = TIER_CONFIG[tier.tier];
 
@@ -222,7 +211,6 @@ export function DigitalCV({
       <div className="flex gap-2 p-1 bg-white/5 rounded-xl">
         {[
           { id: "experience", label: "Work History", icon: "🏢" },
-          { id: "training", label: "Training Passport", icon: "🎓" },
           { id: "certifications", label: "Certifications", icon: "📜" },
         ].map((tab) => (
           <button
@@ -321,60 +309,6 @@ export function DigitalCV({
                   </p>
                 </div>
               </div>
-            </div>
-          </motion.div>
-        )}
-
-        {/* Training Passport */}
-        {activeTab === "training" && (
-          <motion.div
-            key="training"
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            className="space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-white">Training Passport</h2>
-              <span className="text-xs text-zinc-500">{training.length} modules completed</span>
-            </div>
-
-            {/* Training Categories */}
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {training.map((module) => (
-                <div
-                  key={module.id}
-                  className="glass p-4 rounded-xl border border-white/10"
-                >
-                  <div className="flex items-start justify-between mb-3">
-                    <span className="text-2xl">{module.badge || "📚"}</span>
-                    <span className={`px-2 py-0.5 rounded text-xs font-medium ${
-                      module.score >= 90 
-                        ? "bg-green-500/20 text-green-400" 
-                        : module.score >= 70 
-                        ? "bg-blue-500/20 text-blue-400"
-                        : "bg-amber-500/20 text-amber-400"
-                    }`}>
-                      {module.score}%
-                    </span>
-                  </div>
-                  <h3 className="font-medium text-white mb-1">{module.name}</h3>
-                  <p className="text-xs text-zinc-500 mb-2">{module.category}</p>
-                  <p className="text-xs text-zinc-600">Completed {formatDate(module.completed_date)}</p>
-                </div>
-              ))}
-            </div>
-
-            {/* Available Training CTA */}
-            <div className="p-6 rounded-xl bg-gradient-to-br from-blue-500/10 to-purple-500/10 border border-blue-500/20 text-center">
-              <span className="text-3xl mb-3 block">🎓</span>
-              <h3 className="text-lg font-semibold text-white mb-2">Unlock Shield Elite</h3>
-              <p className="text-sm text-zinc-400 mb-4 max-w-md mx-auto">
-                Complete more training modules to earn higher pay rates and priority access to premium shifts.
-              </p>
-              <button className="px-6 py-2.5 rounded-xl bg-blue-600 text-white font-medium hover:bg-blue-500 transition-colors">
-                Browse Training →
-              </button>
             </div>
           </motion.div>
         )}
@@ -648,48 +582,6 @@ export const DEMO_CV_DATA: Omit<DigitalCVProps, "personnelId"> = {
       issuer: "National Counter Terrorism Security Office",
       issued_date: "2023-09-10",
       verified: true,
-    },
-  ],
-  training: [
-    {
-      id: "1",
-      name: "Counter-Terrorism Basics",
-      category: "Safety & Security",
-      completed_date: "2024-01-05",
-      score: 95,
-      badge: "🛡️",
-    },
-    {
-      id: "2",
-      name: "Conflict De-escalation",
-      category: "Communication",
-      completed_date: "2023-11-20",
-      score: 88,
-      badge: "🤝",
-    },
-    {
-      id: "3",
-      name: "First Aid Refresher",
-      category: "Medical",
-      completed_date: "2023-10-15",
-      score: 92,
-      badge: "🏥",
-    },
-    {
-      id: "4",
-      name: "Crowd Management",
-      category: "Event Security",
-      completed_date: "2023-08-30",
-      score: 90,
-      badge: "👥",
-    },
-    {
-      id: "5",
-      name: "Drug Awareness",
-      category: "Safety & Security",
-      completed_date: "2023-07-12",
-      score: 85,
-      badge: "💊",
     },
   ],
 };

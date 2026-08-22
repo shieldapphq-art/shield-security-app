@@ -1,5 +1,5 @@
 import DateTimePicker from "@react-native-community/datetimepicker";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Platform,
   StyleSheet,
@@ -9,6 +9,8 @@ import {
   View,
 } from "react-native";
 import { colors, typography, spacing, radius } from "../../theme";
+import { SECURITY_ROLES } from "../../lib/roles";
+import { supabase } from "../../lib/supabase";
 
 export type JobComposerValues = {
   event_name: string;
@@ -19,10 +21,21 @@ export type JobComposerValues = {
   hourly_rate: number;
   count: number;
   location_text: string;
+  site_label?: string;
+  site_latitude?: number | null;
+  site_longitude?: number | null;
   notes: string;
 };
 
-const ROLES = ["Door Supervisor", "Security Guard", "Close Protection", "Steward", "Event Security"];
+type SavedSite = {
+  id: string;
+  label: string;
+  address_line1: string | null;
+  city: string | null;
+  postcode: string | null;
+  latitude: number;
+  longitude: number;
+};
 
 function pad(n: number): string {
   return String(n).padStart(2, "0");
@@ -46,11 +59,13 @@ export function JobComposer({
   mode,
   submitLabel,
   submitting,
+  agencyId,
   onSubmit,
 }: {
   mode: "board" | "roster";
   submitLabel: string;
   submitting: boolean;
+  agencyId?: string | null;
   onSubmit: (values: JobComposerValues) => void;
 }) {
   const now = new Date();
@@ -58,7 +73,7 @@ export function JobComposer({
   const defaultEnd = new Date(now.getTime() + 5 * 60 * 60 * 1000);
 
   const [eventName, setEventName] = useState("");
-  const [role, setRole] = useState(ROLES[0]);
+  const [role, setRole] = useState<string>(SECURITY_ROLES[0].id);
   const [date, setDate] = useState<Date>(now);
   const [start, setStart] = useState<Date>(defaultStart);
   const [end, setEnd] = useState<Date>(defaultEnd);
@@ -67,8 +82,32 @@ export function JobComposer({
   const [location, setLocation] = useState("");
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [savedSites, setSavedSites] = useState<SavedSite[]>([]);
+  const [siteSource, setSiteSource] = useState<"saved" | "new">("new");
+  const [selectedSiteId, setSelectedSiteId] = useState<string | null>(null);
 
   const [picker, setPicker] = useState<null | "date" | "start" | "end">(null);
+
+  useEffect(() => {
+    if (!agencyId || !supabase) return;
+    let cancelled = false;
+    (async () => {
+      const { data, error: loadErr } = await supabase
+        .from("venue_locations")
+        .select("id, label, address_line1, city, postcode, latitude, longitude")
+        .eq("agency_id", agencyId)
+        .order("label");
+      if (cancelled || loadErr || !data) return;
+      setSavedSites(data as SavedSite[]);
+      if (data.length > 0) {
+        setSiteSource("saved");
+        setSelectedSiteId(data[0].id);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [agencyId]);
 
   const submit = () => {
     setError(null);
@@ -76,6 +115,10 @@ export function JobComposer({
     if (!eventName.trim()) return setError("Give this job a name.");
     if (!role.trim()) return setError("Choose a role.");
     if (!Number.isFinite(rateNum) || rateNum <= 0) return setError("Enter a valid hourly rate.");
+    const saved = siteSource === "saved" ? savedSites.find((s) => s.id === selectedSiteId) : null;
+    const locationText = saved
+      ? [saved.address_line1, saved.city, saved.postcode].filter(Boolean).join(", ") || saved.label
+      : location.trim();
     onSubmit({
       event_name: eventName.trim(),
       role: role.trim(),
@@ -84,7 +127,10 @@ export function JobComposer({
       end_time: toTimeStr(end),
       hourly_rate: rateNum,
       count,
-      location_text: location.trim(),
+      location_text: locationText,
+      site_label: saved?.label || location.trim() || undefined,
+      site_latitude: saved?.latitude ?? null,
+      site_longitude: saved?.longitude ?? null,
       notes: notes.trim(),
     });
   };
@@ -103,13 +149,15 @@ export function JobComposer({
 
       <Field label="Role">
         <View style={styles.chips}>
-          {ROLES.map((r) => (
+          {SECURITY_ROLES.map((r) => (
             <TouchableOpacity
-              key={r}
-              style={[styles.chip, role === r && styles.chipActive]}
-              onPress={() => setRole(r)}
+              key={r.id}
+              style={[styles.chip, role === r.id && styles.chipActive]}
+              onPress={() => setRole(r.id)}
             >
-              <Text style={[styles.chipText, role === r && styles.chipTextActive]}>{r}</Text>
+              <Text style={[styles.chipText, role === r.id && styles.chipTextActive]}>
+                {r.label}
+              </Text>
             </TouchableOpacity>
           ))}
         </View>
@@ -203,14 +251,50 @@ export function JobComposer({
         </View>
       </View>
 
-      <Field label="Location">
-        <TextInput
-          style={styles.input}
-          value={location}
-          onChangeText={setLocation}
-          placeholder="Site address or venue name"
-          placeholderTextColor={colors.textMuted}
-        />
+      <Field label="Where is this shift?">
+        {savedSites.length > 0 && (
+          <View style={styles.chips}>
+            <TouchableOpacity
+              style={[styles.chip, siteSource === "saved" && styles.chipActive]}
+              onPress={() => setSiteSource("saved")}
+            >
+              <Text style={[styles.chipText, siteSource === "saved" && styles.chipTextActive]}>
+                Saved site
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.chip, siteSource === "new" && styles.chipActive]}
+              onPress={() => setSiteSource("new")}
+            >
+              <Text style={[styles.chipText, siteSource === "new" && styles.chipTextActive]}>
+                New place
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
+        {siteSource === "saved" && savedSites.length > 0 ? (
+          <View style={[styles.chips, { marginTop: spacing.sm }]}>
+            {savedSites.map((s) => (
+              <TouchableOpacity
+                key={s.id}
+                style={[styles.chip, selectedSiteId === s.id && styles.chipActive]}
+                onPress={() => setSelectedSiteId(s.id)}
+              >
+                <Text style={[styles.chipText, selectedSiteId === s.id && styles.chipTextActive]}>
+                  {s.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        ) : (
+          <TextInput
+            style={[styles.input, savedSites.length > 0 && { marginTop: spacing.sm }]}
+            value={location}
+            onChangeText={setLocation}
+            placeholder="Site address or venue name"
+            placeholderTextColor={colors.textMuted}
+          />
+        )}
       </Field>
 
       <Field label="Brief notes (optional)">

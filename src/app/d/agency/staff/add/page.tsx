@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import type { Personnel, AgencyInvitationRole } from "@/types/database";
+import { roleLabel } from "@/lib/roles";
 
 export default function AddStaffPage() {
   const router = useRouter();
@@ -232,7 +233,7 @@ export default function AddStaffPage() {
                               key={cert}
                               className="inline-block rounded-md bg-white/5 px-2 py-0.5 text-xs text-zinc-400"
                             >
-                              {cert}
+                              {roleLabel(cert)}
                             </span>
                           ))}
                         </div>
@@ -293,7 +294,7 @@ export default function AddStaffPage() {
                           key={cert}
                           className="inline-block rounded-md bg-white/5 px-2 py-0.5 text-xs text-zinc-400"
                         >
-                          {cert}
+                          {roleLabel(cert)}
                         </span>
                       ))}
                     </div>

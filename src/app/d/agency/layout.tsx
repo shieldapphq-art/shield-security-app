@@ -5,7 +5,8 @@ import { getProfileRole, getRoleDashboardPath } from "@/lib/auth";
 import { guestPreviewRole } from "@/lib/auth/dashboardAccess";
 import { AgencySidebar, AgencyMobileNav } from "@/components/agency/AgencySidebar";
 import { OnboardingTour, AGENCY_TOUR } from "@/components/onboarding/OnboardingTour";
-import { ShieldAIFloating } from "@/components/ai/ShieldAIFloating";
+import { VoiceRoomProvider } from "@/contexts/VoiceRoomContext";
+import { VoiceRoomBar } from "@/components/mission-control/VoiceRoomBar";
 
 async function getAgencyDetails(supabase: any, userId: string) {
   const { data: profile, error: profileError } = await supabase
@@ -74,35 +75,37 @@ export default async function AgencyDashboardLayout({
   const agency = user ? await getAgencyDetails(supabase, user.id) : null;
 
   return (
-    <div className="relative min-h-screen">
-      {/* Background */}
-      <div className="fixed inset-0 -z-10">
-        <div className="gradient-bg absolute inset-0" />
-        <div className="mesh-gradient absolute inset-0 opacity-50" />
-        <div className="grid-pattern absolute inset-0 opacity-20" />
-      </div>
-
-      {/* Sidebar (desktop) */}
-      <AgencySidebar
-        agencyName={agency?.name}
-        isVerified={agency?.is_verified ?? false}
-      />
-
-      {/* Main content */}
-      <main className="lg:pl-64">
-        <div className="min-h-screen pb-20 lg:pb-0">
-          {children}
+    <VoiceRoomProvider>
+      <div className="relative min-h-screen">
+        {/* Background */}
+        <div className="fixed inset-0 -z-10">
+          <div className="gradient-bg absolute inset-0" />
+          <div className="mesh-gradient absolute inset-0 opacity-50" />
+          <div className="grid-pattern absolute inset-0 opacity-20" />
         </div>
-      </main>
 
-      {/* Mobile bottom navigation */}
-      <AgencyMobileNav />
+        {/* Sidebar (desktop) */}
+        <AgencySidebar
+          agencyName={agency?.name}
+          isVerified={agency?.is_verified ?? false}
+        />
 
-      {/* First-run guided tour */}
-      <OnboardingTour steps={AGENCY_TOUR} tourId="agency-v1" />
+        {/* Main content */}
+        <main className="lg:pl-64">
+          <div className="min-h-screen pb-20 lg:pb-0">
+            {children}
+          </div>
+        </main>
 
-      {/* Always-available AI helper */}
-      <ShieldAIFloating userRole="agency" userName={agency?.name ?? undefined} />
-    </div>
+        {/* Mobile bottom navigation */}
+        <AgencyMobileNav />
+
+        {/* First-run guided tour */}
+        <OnboardingTour steps={AGENCY_TOUR} tourId="agency-v1" />
+
+        {/* Persistent voice-room controls */}
+        <VoiceRoomBar />
+      </div>
+    </VoiceRoomProvider>
   );
 }

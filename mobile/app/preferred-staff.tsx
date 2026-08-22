@@ -6,12 +6,14 @@ import * as Haptics from "expo-haptics";
 import { colors, typography, spacing, radius } from "../theme";
 import { supabase } from "../lib/supabase";
 import { getProfileIdAndRole, getVenueId } from "../lib/auth";
+import { withAvatarUrls } from "../lib/avatarUrls";
 
 type Filter = "all" | "preferred" | "blocked";
 
 interface StaffRow {
   id: string;
   display_name: string | null;
+  avatar_url: string | null;
   city: string | null;
   shield_score: number | null;
   hourly_rate: number | null;
@@ -60,14 +62,16 @@ export default function PreferredStaffScreen() {
       const staffIds = [...new Set([...countMap.keys(), ...preferredSet, ...blockedSet])];
       if (staffIds.length === 0) { setStaff([]); return; }
 
-      const { data: personnelRows } = await supabase
+      const { data: personnelBase } = await supabase
         .from("personnel")
-        .select("id, display_name, city, shield_score, hourly_rate")
+        .select("id, user_id, display_name, city, shield_score, hourly_rate")
         .in("id", staffIds);
+      const personnelRows = await withAvatarUrls(personnelBase ?? []);
 
       const rows: StaffRow[] = (personnelRows || []).map((p: any) => ({
         id: p.id,
         display_name: p.display_name || "Guard",
+        avatar_url: p.avatar_url ?? null,
         city: p.city,
         shield_score: p.shield_score,
         hourly_rate: p.hourly_rate,

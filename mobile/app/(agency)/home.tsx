@@ -9,8 +9,16 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, typography, spacing, radius } from "../../theme";
+import {
+  AGENCY_TAB_BAR_SPACE,
+  AgencyCountBadge,
+  AgencyQuickAction,
+  AgencyScreenHeader,
+  AgencySectionTitle,
+  AgencyStatTile,
+  AgencySurface,
+} from "../../components/agency/AgencyChrome";
 import { useAgencyId } from "../../hooks/useAgencyId";
 import { tracked } from "../../stores/useConnectivityStore";
 import { reportError } from "../../lib/monitoring";
@@ -26,10 +34,9 @@ import {
   type SosAlert,
 } from "../../lib/agency";
 
-const TAB_BAR_SPACE = 120;
+const TAB_BAR_SPACE = AGENCY_TAB_BAR_SPACE;
 
 export default function AgencyHome() {
-  const insets = useSafeAreaInsets();
   const { agencyId, agencyName, userId } = useAgencyId();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -93,254 +100,126 @@ export default function AgencyHome() {
   return (
     <ScrollView
       style={styles.container}
-      contentContainerStyle={{ paddingTop: insets.top + spacing.lg, paddingBottom: TAB_BAR_SPACE }}
+      contentContainerStyle={{ paddingBottom: TAB_BAR_SPACE }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
     >
-      <View style={styles.header}>
-        <Text style={styles.greeting}>Operations</Text>
-        <Text style={styles.agencyName}>{agencyName ?? "Your agency"}</Text>
-      </View>
+      <AgencyScreenHeader
+        eyebrow="Operations centre"
+        title={agencyName ?? "Your agency"}
+        subtitle="Live overview of shifts, cover, and alerts"
+      />
 
       {sos.length > 0 && (
-        <TouchableOpacity
-          style={styles.sosBanner}
-          activeOpacity={0.85}
-          onPress={() =>
+        <AgencySurface danger style={styles.sosBanner} onPress={() =>
             sos.length === 1
               ? router.push(`/agency/sos/${sos[0].id}` as never)
               : router.push("/(agency)/live")
-          }
-        >
-          <Text style={styles.sosIcon}>🆘</Text>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.sosTitle}>
-              {sos.length} active SOS alert{sos.length !== 1 ? "s" : ""}
-            </Text>
-            <Text style={styles.sosSub}>Tap to respond now</Text>
+          }>
+          <View style={styles.sosRow}>
+            <Text style={styles.sosIcon}>🆘</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.sosTitle}>
+                {sos.length} active SOS alert{sos.length !== 1 ? "s" : ""}
+              </Text>
+              <Text style={styles.sosSub}>Tap to respond now</Text>
+            </View>
+            <Text style={styles.chevron}>›</Text>
           </View>
-          <Text style={styles.chevron}>›</Text>
-        </TouchableOpacity>
+        </AgencySurface>
       )}
 
-      {/* Stat tiles */}
       <View style={styles.statsRow}>
-        <StatTile label="Live now" value={liveNow} accent />
-        <StatTile label="On site" value={onSiteNow} />
+        <AgencyStatTile label="Live now" value={liveNow} tone="accent" />
+        <AgencyStatTile label="On site" value={onSiteNow} />
       </View>
       <View style={styles.statsRow}>
-        <StatTile label="Open jobs" value={openBookings} />
-        <StatTile
+        <AgencyStatTile label="Open jobs" value={openBookings} />
+        <AgencyStatTile
           label="Unfilled"
           value={unfilled}
-          warn={unfilled > 0}
+          tone={unfilled > 0 ? "warn" : "default"}
           onPress={() => router.push("/agency/cover" as never)}
         />
       </View>
 
-      {/* Quick actions */}
-      <Text style={styles.sectionTitle}>Quick actions</Text>
+      <AgencySectionTitle title="Quick actions" />
       <View style={styles.actionsGrid}>
-        <QuickAction icon="🗺️" label="Live map" onPress={() => router.push("/agency/live-map" as never)} />
-        <QuickAction icon="🗓️" label="Schedule shifts" onPress={() => router.push("/agency/scheduler")} />
-        <QuickAction icon="📢" label="Post job" onPress={() => router.push("/agency/post-job")} />
-        <QuickAction icon="📋" label="Bookings" onPress={() => router.push("/(agency)/bookings")} />
-        <QuickAction icon="👥" label="Team" onPress={() => router.push("/(agency)/team")} />
-        <QuickAction icon="💬" label="Mission control" onPress={() => router.push("/agency/mission-control" as never)} />
+        <AgencyQuickAction icon="🗺️" label="Live map" onPress={() => router.push("/agency/live-map" as never)} />
+        <AgencyQuickAction icon="🗓️" label="Schedule" onPress={() => router.push("/agency/scheduler")} />
+        <AgencyQuickAction icon="📢" label="Post job" onPress={() => router.push("/agency/post-job")} />
+        <AgencyQuickAction icon="📋" label="Bookings" onPress={() => router.push("/(agency)/bookings")} />
+        <AgencyQuickAction icon="👥" label="Team" onPress={() => router.push("/(agency)/team")} />
+        <AgencyQuickAction icon="💬" label="Mission control" onPress={() => router.push("/agency/mission-control" as never)} />
       </View>
 
-      {/* Attention inbox */}
-      <TouchableOpacity style={styles.inboxCard} activeOpacity={0.85} onPress={() => router.push("/(agency)/more")}>
-        <Text style={styles.inboxIcon}>🔔</Text>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.inboxTitle}>Attention inbox</Text>
-          <Text style={styles.inboxSub}>
-            {unread > 0 ? `${unread} unread notification${unread !== 1 ? "s" : ""}` : "You're all caught up"}
-          </Text>
-        </View>
-        {unread > 0 && (
-          <View style={styles.badge}>
-            <Text style={styles.badgeText}>{unread > 99 ? "99+" : unread}</Text>
+      <AgencySurface accent style={styles.inboxCard} onPress={() => router.push("/agency/attention")}>
+        <View style={styles.inboxRow}>
+          <Text style={styles.inboxIcon}>🔔</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.inboxTitle}>Attention inbox</Text>
+            <Text style={styles.inboxSub}>
+              {unread > 0 ? `${unread} unread notification${unread !== 1 ? "s" : ""}` : "You're all caught up"}
+            </Text>
           </View>
-        )}
-      </TouchableOpacity>
-
-      {/* Today's shifts */}
-      <View style={styles.sectionHeaderRow}>
-        <Text style={styles.sectionTitle}>Today&apos;s shifts</Text>
-        <TouchableOpacity onPress={() => router.push("/(agency)/live")}>
-          <Text style={styles.link}>View live ›</Text>
-        </TouchableOpacity>
-      </View>
-      {liveShifts.length === 0 ? (
-        <View style={styles.emptyCard}>
-          <Text style={styles.emptyText}>No shifts scheduled in the next 24 hours.</Text>
+          <AgencyCountBadge count={unread} />
         </View>
+      </AgencySurface>
+
+      <AgencySectionTitle
+        title="Today's shifts"
+        actionLabel="View live ›"
+        onAction={() => router.push("/(agency)/live")}
+      />
+      {liveShifts.length === 0 ? (
+        <AgencySurface style={styles.emptyCard}>
+          <Text style={styles.emptyText}>No shifts scheduled in the next 24 hours.</Text>
+        </AgencySurface>
       ) : (
         liveShifts.slice(0, 5).map((s) => (
-          <TouchableOpacity
+          <AgencySurface
             key={s.id}
             style={styles.shiftRow}
-            activeOpacity={0.8}
             onPress={() => s.booking_id && router.push(`/agency/booking/${s.booking_id}`)}
           >
-            <View style={[styles.dot, s.status === "checked_in" && styles.dotLive]} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.shiftName} numberOfLines={1}>
-                {s.event_name ?? "Shift"}
-              </Text>
-              <Text style={styles.shiftMeta} numberOfLines={1}>
-                {s.guardName ?? "Unassigned"} · {s.role ?? "Guard"}
-              </Text>
+            <View style={styles.shiftInner}>
+              <View style={[styles.dot, s.status === "checked_in" && styles.dotLive]} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.shiftName} numberOfLines={1}>
+                  {s.event_name ?? "Shift"}
+                </Text>
+                <Text style={styles.shiftMeta} numberOfLines={1}>
+                  {s.guardName ?? "Unassigned"} · {s.role ?? "Guard"}
+                </Text>
+              </View>
+              <Text style={styles.shiftStatus}>{s.status === "checked_in" ? "On site" : "Scheduled"}</Text>
             </View>
-            <Text style={styles.shiftStatus}>{s.status === "checked_in" ? "On site" : "Scheduled"}</Text>
-          </TouchableOpacity>
+          </AgencySurface>
         ))
       )}
     </ScrollView>
   );
 }
 
-function StatTile({
-  label,
-  value,
-  accent,
-  warn,
-  onPress,
-}: {
-  label: string;
-  value: number;
-  accent?: boolean;
-  warn?: boolean;
-  onPress?: () => void;
-}) {
-  const body = (
-    <>
-      <Text style={[styles.statValue, accent && { color: colors.accent }, warn && { color: colors.warning }]}>
-        {value}
-      </Text>
-      <Text style={styles.statLabel}>{label}</Text>
-    </>
-  );
-
-  if (!onPress) return <View style={styles.statTile}>{body}</View>;
-
-  return (
-    <TouchableOpacity style={styles.statTile} activeOpacity={0.8} onPress={onPress}>
-      {body}
-    </TouchableOpacity>
-  );
-}
-
-function QuickAction({ icon, label, onPress }: { icon: string; label: string; onPress: () => void }) {
-  return (
-    <TouchableOpacity style={styles.action} activeOpacity={0.8} onPress={onPress}>
-      <Text style={styles.actionIcon}>{icon}</Text>
-      <Text style={styles.actionLabel}>{label}</Text>
-    </TouchableOpacity>
-  );
-}
-
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  centered: { flex: 1, backgroundColor: colors.background, alignItems: "center", justifyContent: "center" },
-  header: { paddingHorizontal: spacing.lg, marginBottom: spacing.lg },
-  greeting: { ...typography.label, color: colors.textMuted, textTransform: "uppercase", letterSpacing: 1 },
-  agencyName: { ...typography.display, color: colors.text, marginTop: 2 },
-  sosBanner: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    marginHorizontal: spacing.lg,
-    marginBottom: spacing.lg,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: colors.errorSoft,
-    borderWidth: 1,
-    borderColor: colors.error,
-  },
+  container: { flex: 1, backgroundColor: "transparent" },
+  centered: { flex: 1, backgroundColor: "transparent", alignItems: "center", justifyContent: "center" },
+  sosBanner: { marginHorizontal: spacing.lg, marginBottom: spacing.lg },
+  sosRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   sosIcon: { fontSize: 24 },
   sosTitle: { ...typography.titleCard, color: colors.errorLight },
   sosSub: { ...typography.caption, color: colors.textSecondary, marginTop: 2 },
   chevron: { ...typography.title, color: colors.textMuted },
   statsRow: { flexDirection: "row", gap: spacing.sm, paddingHorizontal: spacing.lg, marginBottom: spacing.sm },
-  statTile: {
-    flex: 1,
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingVertical: spacing.lg,
-    paddingHorizontal: spacing.md,
-  },
-  statValue: { ...typography.display, fontSize: 28, color: colors.text },
-  statLabel: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
-  sectionTitle: { ...typography.title, color: colors.text, paddingHorizontal: spacing.lg, marginTop: spacing.xl, marginBottom: spacing.md },
-  sectionHeaderRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingRight: spacing.lg,
-  },
-  link: { ...typography.label, color: colors.accent, marginTop: spacing.xl, marginBottom: spacing.md },
   actionsGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, paddingHorizontal: spacing.lg },
-  action: {
-    width: "47.5%",
-    flexGrow: 1,
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.lg,
-    alignItems: "center",
-  },
-  actionIcon: { fontSize: 26, marginBottom: spacing.xs },
-  actionLabel: { ...typography.label, color: colors.text },
-  inboxCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.md,
-    marginHorizontal: spacing.lg,
-    marginTop: spacing.lg,
-    padding: spacing.lg,
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
+  inboxCard: { marginHorizontal: spacing.lg, marginTop: spacing.lg },
+  inboxRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
   inboxIcon: { fontSize: 22 },
   inboxTitle: { ...typography.titleCard, color: colors.text },
   inboxSub: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
-  badge: {
-    minWidth: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: colors.accent,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 6,
-  },
-  badgeText: { ...typography.caption, color: colors.textInverse, fontWeight: "700" },
-  emptyCard: {
-    marginHorizontal: spacing.lg,
-    padding: spacing.lg,
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
+  emptyCard: { marginHorizontal: spacing.lg },
   emptyText: { ...typography.bodySmall, color: colors.textMuted },
-  shiftRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.md,
-    marginHorizontal: spacing.lg,
-    marginBottom: spacing.sm,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
+  shiftRow: { marginHorizontal: spacing.lg, marginBottom: spacing.sm, padding: spacing.md },
+  shiftInner: { flexDirection: "row", alignItems: "center", gap: spacing.md },
   dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.textMuted },
   dotLive: { backgroundColor: colors.success },
   shiftName: { ...typography.titleCard, color: colors.text },

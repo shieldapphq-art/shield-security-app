@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { colors, typography, spacing, radius } from "../theme";
 import { supabase } from "../lib/supabase";
+import { fetchApi } from "../lib/api";
 import { getProfileIdAndRole } from "../lib/auth";
 import { safeHaptic } from "../lib/haptics";
 
@@ -182,9 +183,8 @@ Try asking:
     if (!supabase) return;
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      const apiUrl = process.env.EXPO_PUBLIC_API_URL || "http://localhost:3000";
 
-      const response = await fetch(`${apiUrl}/api/ai/chat`, {
+      const response = await fetchApi("/api/ai/chat", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

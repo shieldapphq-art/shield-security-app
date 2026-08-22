@@ -38,10 +38,11 @@ export interface Profile {
   is_active: boolean;
 }
 
-/** Saved physical site under a venue account (e.g. one branch of a chain). */
+/** Saved physical site under a venue or agency account (client site / branch). */
 export interface VenueLocation {
   id: string;
-  venue_id: string;
+  venue_id: string | null;
+  agency_id?: string | null;
   label: string;
   address_line1: string | null;
   city: string | null;

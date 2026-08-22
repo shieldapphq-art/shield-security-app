@@ -24,6 +24,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { supabase } from "../../lib/supabase";
 import { colors, typography, spacing, radius } from "../../theme";
 import { safeHaptic } from "../../lib/haptics";
+import { withAvatarUrls } from "../../lib/avatarUrls";
+import { getLiveVoiceChatIds, subscribeToLiveSessions } from "../../lib/groupCalls";
 import { useCall } from "../../contexts/CallContext";
 import { useTabBar } from "../../contexts/TabBarContext";
 import { useUnreadMessages } from "../../contexts/UnreadMessagesContext";
@@ -31,6 +33,7 @@ import { IncidentRequestCard } from "../../components/messages/IncidentRequestCa
 import { LocationMessageCard, hasLocationCoords } from "../../components/messages/LocationMessageCard";
 import { getCurrentLocation } from "../../services/location";
 import { GuestGate } from "../../components/auth/GuestGate";
+import { VoiceRoom } from "../../components/mission-control/VoiceRoom";
 
 // ——— Types ———
 
@@ -58,6 +61,7 @@ interface ChatMember {
   user_id: string;
   role: string;
   display_name: string | null;
+  avatar_url?: string | null;
 }
 
 interface ChatMessage {
@@ -71,14 +75,6 @@ interface ChatMessage {
   delivered_at?: string;
   read_by?: string[];
 }
-
-type GroupCallInviteMeta = {
-  type: "group_call_invite";
-  channel_name: string;
-  started_by?: string;
-  started_by_name?: string;
-  started_at?: string;
-};
 
 type MissionTimeFilter = "upcoming" | "past";
 
@@ -153,10 +149,6 @@ function compareMissionChats(a: GroupChat, b: GroupChat, sort: MissionListSort):
   }
 }
 
-function makeMissionGroupChannelName(chatId: string): string {
-  return `shield_group_${chatId}`;
-}
-
 export default function MessagesTab() {
   return (
     <GuestGate feature="messages" redirectAfter="/(tabs)/messages">
@@ -168,7 +160,7 @@ export default function MessagesTab() {
 function MessagesTabContent() {
   const insets = useSafeAreaInsets();
   const flatListRef = useRef<FlatList>(null);
-  const { initiateCall, joinGroupVoiceChannel, callState } = useCall();
+  const { initiateCall, callState } = useCall();
   const { hideTabBar, showTabBar } = useTabBar();
   // This screen doubles as a pushed stack screen in the agency shell
   // (agency/mission-control). There's no tab bar there, so the chat list
@@ -189,9 +181,28 @@ function MessagesTabContent() {
 
   // Mission Control (Group Chats)
   const [chats, setChats] = useState<GroupChat[]>([]);
+  const [liveVoiceChatIds, setLiveVoiceChatIds] = useState<Set<string>>(new Set());
   const [activeChat, setActiveChat] = useState<GroupChat | null>(null);
   const [members, setMembers] = useState<ChatMember[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+
+  // Which chats have a live voice room, for the "Live" badge in the list.
+  const chatIdsKey = chats.map((c) => c.id).join(",");
+  useEffect(() => {
+    if (!supabase) return;
+    let cancelled = false;
+    const ids = chatIdsKey ? chatIdsKey.split(",") : [];
+    const refresh = async () => {
+      const set = await getLiveVoiceChatIds(supabase, ids);
+      if (!cancelled) setLiveVoiceChatIds(set);
+    };
+    void refresh();
+    const unsub = subscribeToLiveSessions(supabase, () => void refresh());
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [chatIdsKey]);
 
   // Track completed report shift IDs
   const [completedReportShiftIds, setCompletedReportShiftIds] = useState<Set<string>>(new Set());
@@ -328,7 +339,7 @@ function MessagesTabContent() {
         .limit(100),
     ]);
 
-    setMembers(membersResult.data || []);
+    setMembers(await withAvatarUrls(membersResult.data || [], supabase));
     setMessages(messagesResult.data || []);
 
     // Check which incident report requests have been completed
@@ -683,54 +694,6 @@ function MessagesTabContent() {
     );
   };
 
-  const startMissionGroupCall = async () => {
-    if (!activeChat || !supabase || !userId) return;
-    if (callState !== "idle") {
-      Alert.alert("Call in Progress", "You already have an active call");
-      return;
-    }
-
-    const channelName = makeMissionGroupChannelName(activeChat.id);
-    const startedAtIso = new Date().toISOString();
-    const startedByName = members.find((m) => m.user_id === userId)?.display_name || "Team member";
-    const metadata: GroupCallInviteMeta = {
-      type: "group_call_invite",
-      channel_name: channelName,
-      started_by: userId,
-      started_by_name: startedByName,
-      started_at: startedAtIso,
-    };
-
-    await supabase.from("group_chat_messages").insert({
-      group_chat_id: activeChat.id,
-      sender_id: userId,
-      content: `📞 ${startedByName} started a group call. Tap to join.`,
-      message_type: "system",
-      metadata,
-    });
-
-    await supabase
-      .from("group_chats")
-      .update({ updated_at: startedAtIso })
-      .eq("id", activeChat.id);
-
-    await joinGroupVoiceChannel(channelName, `${activeChat.name} Group Call`);
-  };
-
-  const joinMissionGroupCall = async (msg: ChatMessage) => {
-    const meta = msg.metadata as Partial<GroupCallInviteMeta> | undefined;
-    const channelName = meta?.channel_name;
-    if (!channelName) {
-      Alert.alert("Unavailable", "This group call invite is missing channel details.");
-      return;
-    }
-    if (callState !== "idle") {
-      Alert.alert("Call in Progress", "End your current call first.");
-      return;
-    }
-    await joinGroupVoiceChannel(channelName, `${activeChat?.name || "Mission"} Group Call`);
-  };
-
   const formatTime = (dateStr: string) => {
     return new Date(dateStr).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   };
@@ -851,13 +814,6 @@ function MessagesTabContent() {
               {activeChat.event_date ? ` · ${formatDate(activeChat.event_date)}` : ""}
             </Text>
           </View>
-          <TouchableOpacity
-            style={[styles.headerActionBtn, callState !== "idle" && styles.headerActionBtnDisabled]}
-            onPress={startMissionGroupCall}
-            disabled={callState !== "idle"}
-          >
-            <Text style={styles.headerActionIcon}>📞</Text>
-          </TouchableOpacity>
         </View>
 
         {/* Team Members Bar */}
@@ -892,6 +848,14 @@ function MessagesTabContent() {
           ))}
         </ScrollView>
 
+        {/* Voice room */}
+        <VoiceRoom
+          chatId={activeChat.id}
+          userId={userId}
+          isOwner={members.find((m) => m.user_id === userId)?.role === "owner"}
+          members={members}
+        />
+
         {/* Messages */}
         <FlatList
           ref={flatListRef}
@@ -908,7 +872,6 @@ function MessagesTabContent() {
             // Check if this is an incident report request (can be system message or contain the metadata)
             const isIncidentRequest = msg.metadata?.type === "incident_report_request" || 
               msg.content?.includes("Incident Report Requested");
-            const isGroupCallInvite = msg.metadata?.type === "group_call_invite";
             const shiftId = msg.metadata?.shift_id || (msg.metadata?.shift_ids?.[0]);
             // Get venue_id from message metadata, or fall back to the chat's venue_id
             const venueId = msg.metadata?.venue_id || activeChat?.venue_id;
@@ -922,29 +885,6 @@ function MessagesTabContent() {
                   isCompleted={msg.metadata?.completed === true || (!!shiftId && completedReportShiftIds.has(shiftId))}
                   completedIncidents={msg.metadata?.total_incidents ?? 0}
                 />
-              );
-            }
-
-            if (isGroupCallInvite) {
-              const startedBy = (msg.metadata?.started_by_name as string | undefined) || "Team member";
-              const startedAt = msg.metadata?.started_at as string | undefined;
-              return (
-                <View style={styles.groupCallCard}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.groupCallTitle}>Group Call</Text>
-                    <Text style={styles.groupCallSubtitle}>
-                      {startedBy} started a mission call
-                      {startedAt ? ` · ${formatTime(startedAt)}` : ""}
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    style={[styles.groupCallJoinBtn, callState !== "idle" && styles.groupCallJoinBtnDisabled]}
-                    onPress={() => joinMissionGroupCall(msg)}
-                    disabled={callState !== "idle"}
-                  >
-                    <Text style={styles.groupCallJoinBtnText}>Join</Text>
-                  </TouchableOpacity>
-                </View>
               );
             }
 
@@ -1289,6 +1229,12 @@ function MessagesTabContent() {
                       >
                         {chat.name}
                       </Text>
+                      {liveVoiceChatIds.has(chat.id) && (
+                        <View style={styles.liveVoicePill}>
+                          <View style={styles.liveVoiceDot} />
+                          <Text style={styles.liveVoiceText}>Live</Text>
+                        </View>
+                      )}
                       <Text style={[styles.chatCardTime, hasUnread && styles.chatCardTimeUnread]}>
                         {formatLastSeen(chat.updated_at)}
                       </Text>
@@ -1555,6 +1501,18 @@ const styles = StyleSheet.create({
     color: "#A855F7",
     fontWeight: "600",
   },
+  liveVoicePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: colors.successSoft,
+    borderRadius: radius.full,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    marginRight: spacing.sm,
+  },
+  liveVoiceDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.live },
+  liveVoiceText: { fontSize: 10, color: colors.successLight, fontWeight: "700" },
   chatCardMeta: {
     fontSize: 14,
     color: colors.textMuted,

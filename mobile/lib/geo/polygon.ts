@@ -168,6 +168,60 @@ function pointToSegmentMeters(
   return Math.hypot(px - cx, py - cy);
 }
 
+/**
+ * Square GeoJSON polygon centred on a point. `halfSizeMeters` is centre to edge
+ * (web GeofenceEditor uses 60 → ~120 m square).
+ */
+export function squarePolygonAround(
+  lat: number,
+  lng: number,
+  halfSizeMeters = 60,
+): GeoJsonPolygon {
+  const dLat = halfSizeMeters / 111_320;
+  const dLng = halfSizeMeters / (111_320 * Math.cos((lat * Math.PI) / 180) || 1);
+  const ring: LngLat[] = [
+    [lng - dLng, lat - dLat],
+    [lng + dLng, lat - dLat],
+    [lng + dLng, lat + dLat],
+    [lng - dLng, lat + dLat],
+    [lng - dLng, lat - dLat],
+  ];
+  return { type: "Polygon", coordinates: [ring] };
+}
+
+/** Close an open ring by repeating the first vertex. */
+export function closeRing(points: LngLat[]): LngLat[] {
+  if (points.length === 0) return points;
+  const [fx, fy] = points[0];
+  const [lx, ly] = points[points.length - 1];
+  if (fx === lx && fy === ly) return points;
+  return [...points, points[0]];
+}
+
+/** Build a valid polygon from at least three tap points. */
+export function ringFromPoints(points: LngLat[]): GeoJsonPolygon | null {
+  if (points.length < 3) return null;
+  return { type: "Polygon", coordinates: [closeRing(points)] };
+}
+
+/** Approximate area of the polygon in square metres (shoelace, local planar). */
+export function polygonAreaSqMeters(polygon: unknown): number {
+  const ring = outerRing(polygon);
+  if (!ring) return 0;
+  const lat0 = ring[0][1];
+  const mPerLat = 111_320;
+  const mPerLng = 111_320 * Math.cos((lat0 * Math.PI) / 180);
+  let twiceArea = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0] * mPerLng;
+    const yi = ring[i][1] * mPerLat;
+    const xj = ring[j][0] * mPerLng;
+    const yj = ring[j][1] * mPerLat;
+    twiceArea += xj * yi - xi * yj;
+  }
+  return Math.abs(twiceArea) / 2;
+}
+
 export type GeofenceMode = "polygon" | "radius" | "none";
 
 export interface GeofenceCheckInput {

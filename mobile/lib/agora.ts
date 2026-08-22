@@ -36,6 +36,10 @@ export interface AgoraCallbacks {
   onUserOffline?: (uid: number) => void;
   onError?: (error: string) => void;
   onConnectionStateChanged?: (state: number) => void;
+  /** Volume levels for talking indicators. uid 0 is the local user. */
+  onVolumeIndication?: (speakers: { uid: number; volume: number }[]) => void;
+  /** The current token is about to expire — caller should renew it in place. */
+  onTokenWillExpire?: () => void;
 }
 
 class AgoraService {
@@ -110,6 +114,13 @@ class AgoraService {
       // Set audio profile for voice calls
       this.engine.setAudioProfile(0, 0); // Default profile
 
+      // Report who is talking every 300ms for speaking indicators.
+      try {
+        this.engine.enableAudioVolumeIndication(300, 3, false);
+      } catch {
+        // Older SDKs may not support this; indicators just won't light up.
+      }
+
       this.isInitialized = true;
       console.log('Agora engine initialized successfully');
       return true;
@@ -155,6 +166,25 @@ class AgoraService {
         console.log('Connection state changed:', state, 'reason:', reason);
         this.callbacks.onConnectionStateChanged?.(state);
       },
+
+      onAudioVolumeIndication: (
+        connection: any,
+        speakers: { uid: number; volume: number }[],
+        speakerNumber: number,
+        totalVolume: number
+      ) => {
+        this.callbacks.onVolumeIndication?.(
+          (speakers ?? []).map((s) => ({ uid: s.uid, volume: s.volume }))
+        );
+      },
+
+      // Fires ~30s before the token expires; renew so long rooms never drop.
+      onTokenPrivilegeWillExpire: (_connection: any, _token: string) => {
+        this.callbacks.onTokenWillExpire?.();
+      },
+      onRequestToken: (_connection: any) => {
+        this.callbacks.onTokenWillExpire?.();
+      },
     };
   }
 
@@ -171,11 +201,17 @@ class AgoraService {
   async joinChannel(
     channelName: string,
     token: string,
-    uid: number
+    uid: number,
+    opts?: { publishAudio?: boolean }
   ): Promise<boolean> {
+    // A listener joins without publishing a mic track. Combined with a
+    // subscriber token from the server, they cannot be heard even if the
+    // client is tampered with.
+    const publishAudio = opts?.publishAudio ?? true;
+
     // Simulation mode for Expo Go
     if (!isAgoraAvailable) {
-      console.log('[Simulation] Joining channel:', channelName);
+      console.log('[Simulation] Joining channel:', channelName, 'publishAudio:', publishAudio);
       this.currentChannel = channelName;
       // Simulate successful join after a short delay
       setTimeout(() => {
@@ -195,7 +231,7 @@ class AgoraService {
       // Join channel with token
       this.engine?.joinChannel(token, channelName, uid, {
         clientRoleType: ClientRoleType.ClientRoleBroadcaster,
-        publishMicrophoneTrack: true,
+        publishMicrophoneTrack: publishAudio,
         autoSubscribeAudio: true,
       });
 
@@ -203,6 +239,39 @@ class AgoraService {
     } catch (error) {
       console.error('Failed to join channel:', error);
       return false;
+    }
+  }
+
+  /**
+   * Start or stop publishing the mic without leaving the channel. Used when the
+   * host promotes a listener to speaker (or moves them back down). A publisher
+   * token must already be in force — call renewToken first when promoting.
+   */
+  setPublishAudio(publish: boolean): void {
+    if (!isAgoraAvailable) {
+      console.log('[Simulation] setPublishAudio:', publish);
+      return;
+    }
+    try {
+      this.engine?.updateChannelMediaOptions({
+        publishMicrophoneTrack: publish,
+        autoSubscribeAudio: true,
+      });
+    } catch (error) {
+      console.error('Failed to update publish state:', error);
+    }
+  }
+
+  /** Swap in a token with different privileges (e.g. after being promoted). */
+  renewToken(token: string): void {
+    if (!isAgoraAvailable) {
+      console.log('[Simulation] renewToken');
+      return;
+    }
+    try {
+      this.engine?.renewToken(token);
+    } catch (error) {
+      console.error('Failed to renew token:', error);
     }
   }
 

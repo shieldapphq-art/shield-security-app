@@ -7,6 +7,7 @@ import {
   Modal,
   Animated 
 } from 'react-native';
+import { Image } from 'expo-image';
 import { useCall, formatCallDuration } from '../../contexts/CallContext';
 import { colors, spacing, typography } from '../../theme';
 
@@ -19,6 +20,7 @@ export function ActiveCallScreen() {
     callDuration,
     isIncomingCall,
     isAgoraConnected,
+    groupSession,
     toggleMute, 
     toggleSpeaker,
     endCall 
@@ -26,8 +28,14 @@ export function ActiveCallScreen() {
 
   const pulseAnim = useRef(new Animated.Value(1)).current;
 
-  // Show for calling, connecting, or connected states (but not incoming ringing)
-  const isVisible = ['calling', 'connecting', 'connected'].includes(callState) && !isIncomingCall;
+  // Show for calling, connecting, or connected states (but not incoming ringing).
+  // Group voice rooms are NOT shown here — they live inline in Mission Control
+  // as a Clubhouse-style panel, so this full-screen 1:1 overlay must stay out
+  // of the way when the user is in a room.
+  const isVisible =
+    ['calling', 'connecting', 'connected'].includes(callState) &&
+    !isIncomingCall &&
+    !groupSession;
 
   // Pulse animation when not connected
   useEffect(() => {
@@ -84,9 +92,17 @@ export function ActiveCallScreen() {
             {callState === 'connected' && (
               <View style={styles.connectedRing} />
             )}
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>{initial}</Text>
-            </View>
+            {remoteParticipant.avatarUrl ? (
+              <Image
+                source={{ uri: remoteParticipant.avatarUrl }}
+                style={styles.avatar}
+                contentFit="cover"
+              />
+            ) : (
+              <View style={styles.avatar}>
+                <Text style={styles.avatarText}>{initial}</Text>
+              </View>
+            )}
           </Animated.View>
 
           {/* Participant info */}

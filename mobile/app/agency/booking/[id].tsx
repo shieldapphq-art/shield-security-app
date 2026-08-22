@@ -7,11 +7,15 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, typography, spacing, radius } from "../../../theme";
+import { Avatar } from "../../../components/ui/Avatar";
+import { CallButton } from "../../../components/calling/CallButton";
+import { BookingGeofencePreview } from "../../../components/agency/BookingGeofencePreview";
 import { AGENCY_BOOKINGS, backOr } from "../../../lib/navigation";
 import { useAgencyId } from "../../../hooks/useAgencyId";
 import {
@@ -22,6 +26,7 @@ import {
   resolveShift,
   cancelShiftSlot,
   cancelBooking,
+  updateBooking,
   bookingStatusMeta,
   shiftStatusMeta,
   formatDate,
@@ -32,6 +37,7 @@ import {
   type AgencyShift,
   type RosterGuard,
 } from "../../../lib/agency";
+import { staffingStatusMeta } from "../../../lib/agency/bookingLabels";
 
 export default function AgencyBookingDetail() {
   const insets = useSafeAreaInsets();
@@ -43,11 +49,14 @@ export default function AgencyBookingDetail() {
   const [shifts, setShifts] = useState<AgencyShift[]>([]);
   const [roster, setRoster] = useState<RosterGuard[]>([]);
   const [assignFor, setAssignFor] = useState<AgencyShift | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editBrief, setEditBrief] = useState("");
 
   const load = useCallback(async () => {
     if (!id) return;
     const [{ booking: b, shifts: s }, r] = await Promise.all([
-      fetchBookingDetail(id),
+      fetchBookingDetail(id, agencyId),
       agencyId ? fetchRoster(agencyId) : Promise.resolve([]),
     ]);
     setBooking(b);
@@ -59,6 +68,9 @@ export default function AgencyBookingDetail() {
   useEffect(() => {
     load();
   }, [load]);
+
+  const isOwner = booking?.source === "owned";
+  const editable = isOwner && booking && ["pending", "confirmed"].includes(booking.status);
 
   const runAction = useCallback(
     async (fn: () => Promise<unknown>, successMsg?: string) => {
@@ -75,6 +87,26 @@ export default function AgencyBookingDetail() {
     },
     [load],
   );
+
+  const openEdit = () => {
+    if (!booking) return;
+    setEditName(booking.event_name ?? "");
+    setEditBrief(booking.brief_notes ?? "");
+    setEditOpen(true);
+  };
+
+  const saveEdit = async () => {
+    if (!booking) return;
+    setEditOpen(false);
+    await runAction(
+      () =>
+        updateBooking(booking.id, {
+          event_name: editName.trim(),
+          brief_notes: editBrief.trim() || null,
+        }),
+      "Booking updated.",
+    );
+  };
 
   const onAssign = useCallback(
     (guard: RosterGuard) => {
@@ -95,33 +127,19 @@ export default function AgencyBookingDetail() {
   const confirmCancelShift = (shift: AgencyShift) =>
     Alert.alert("Cancel this slot?", "The guard will be notified.", [
       { text: "Keep", style: "cancel" },
-      {
-        text: "Cancel slot",
-        style: "destructive",
-        onPress: () => runAction(() => cancelShiftSlot(shift.id), "Shift slot cancelled."),
-      },
+      { text: "Cancel slot", style: "destructive", onPress: () => runAction(() => cancelShiftSlot(shift.id), "Shift slot cancelled.") },
     ]);
 
   const manageCoverage = (shift: AgencyShift) =>
     Alert.alert("Manage coverage", "This shift is live. What do you want to do?", [
       { text: "Close", style: "cancel" },
-      {
-        text: "Close early (pay time worked)",
-        onPress: () => runAction(() => resolveShift(shift.id, "close_early"), "Shift closed early."),
-      },
-      {
-        text: "Find urgent cover",
-        onPress: () => runAction(() => resolveShift(shift.id, "find_cover"), "Searching for cover."),
-      },
-      {
-        text: "Cancel shift",
-        style: "destructive",
-        onPress: () => runAction(() => resolveShift(shift.id, "cancel"), "Shift resolved."),
-      },
+      { text: "Close early (pay time worked)", onPress: () => runAction(() => resolveShift(shift.id, "close_early"), "Shift closed early.") },
+      { text: "Find urgent cover", onPress: () => runAction(() => resolveShift(shift.id, "find_cover"), "Searching for cover.") },
+      { text: "Cancel shift", style: "destructive", onPress: () => runAction(() => resolveShift(shift.id, "cancel"), "Shift resolved.") },
     ]);
 
   const confirmCancelBooking = () => {
-    if (!booking) return;
+    if (!booking || !isOwner) return;
     Alert.alert("Cancel booking?", "This cancels all open shifts and notifies assigned guards.", [
       { text: "Keep booking", style: "cancel" },
       {
@@ -152,7 +170,8 @@ export default function AgencyBookingDetail() {
   }
 
   const meta = bookingStatusMeta(booking.status);
-  const cancellable = booking.status === "pending" || booking.status === "confirmed";
+  const staffing = staffingStatusMeta(booking);
+  const cancellable = isOwner && (booking.status === "pending" || booking.status === "confirmed");
 
   return (
     <View style={styles.container}>
@@ -164,28 +183,54 @@ export default function AgencyBookingDetail() {
         <View style={styles.header}>
           <View style={styles.headerTop}>
             <Text style={styles.title}>{booking.event_name ?? "Booking"}</Text>
-            <View style={[styles.statusBadge, { backgroundColor: meta.bg }]}>
-              <Text style={[styles.statusText, { color: meta.color }]}>{meta.label}</Text>
+            <View style={[styles.statusBadge, { backgroundColor: staffing.bg }]}>
+              <Text style={[styles.statusText, { color: staffing.color }]}>{staffing.label}</Text>
             </View>
           </View>
           <Text style={styles.headerMeta}>{formatDate(booking.event_date)}</Text>
           {booking.site_label ? <Text style={styles.headerMeta}>📍 {booking.site_label}</Text> : null}
-          {booking.site_address_text ? (
-            <Text style={styles.headerMetaSmall}>{booking.site_address_text}</Text>
-          ) : null}
+          {booking.site_address_text ? <Text style={styles.headerMetaSmall}>{booking.site_address_text}</Text> : null}
+
           <View style={styles.headerTags}>
+            {booking.source === "staffed" ? <Text style={styles.tagContract}>Venue contract</Text> : null}
             <Text style={booking.self_managed ? styles.tagRoster : styles.tagBoard}>
               {booking.self_managed ? "Roster (self-managed)" : "Job board"}
             </Text>
-            {booking.estimated_total ? (
-              <Text style={styles.estTotal}>Est. {formatGBP(booking.estimated_total)}</Text>
+            {booking.estimated_total ? <Text style={styles.estTotal}>Est. {formatGBP(booking.estimated_total)}</Text> : null}
+          </View>
+
+          <View style={styles.statsRow}>
+            <Stat label="Staff" value={`${booking.filledShifts}/${booking.totalShifts}`} />
+            <Stat label="Status" value={meta.label} />
+            {booking.estimated_total ? <Stat label="Est. cost" value={formatGBP(booking.estimated_total)} /> : null}
+          </View>
+
+          <View style={styles.quickRow}>
+            <TouchableOpacity style={styles.quickBtn} onPress={() => router.push("/agency/mission-control" as never)}>
+              <Text style={styles.quickBtnText}>💬 Mission Control</Text>
+            </TouchableOpacity>
+            {editable ? (
+              <TouchableOpacity style={styles.quickBtn} onPress={openEdit}>
+                <Text style={styles.quickBtnText}>✏️ Edit details</Text>
+              </TouchableOpacity>
             ) : null}
           </View>
         </View>
 
-        <Text style={styles.sectionTitle}>
-          Shifts · {booking.filledShifts}/{booking.totalShifts} filled
-        </Text>
+        {booking.brief_notes ? (
+          <View style={styles.briefCard}>
+            <Text style={styles.sectionTitle}>Shift brief</Text>
+            <Text style={styles.briefText}>{booking.brief_notes}</Text>
+          </View>
+        ) : editable ? (
+          <TouchableOpacity style={styles.briefEmpty} onPress={openEdit}>
+            <Text style={styles.briefEmptyText}>+ Add shift brief</Text>
+          </TouchableOpacity>
+        ) : null}
+
+        <BookingGeofencePreview bookingId={booking.id} editable={Boolean(editable)} />
+
+        <Text style={styles.sectionTitle}>Shifts · {booking.filledShifts}/{booking.totalShifts} filled</Text>
 
         {shifts.map((s) => {
           const sm = shiftStatusMeta(s.status);
@@ -206,28 +251,40 @@ export default function AgencyBookingDetail() {
                 {formatTime(s.scheduled_start)} – {formatTime(s.scheduled_end)}
                 {s.hourly_rate ? ` · ${formatGBP(s.hourly_rate)}/hr` : ""}
               </Text>
-              <Text style={styles.shiftGuard}>{s.personnel_id ? s.guardName ?? "Assigned" : "Unassigned"}</Text>
+              <View style={styles.guardRow}>
+                {s.personnel_id ? (
+                  <>
+                    <Avatar name={s.guardName ?? "?"} avatarUrl={s.guardAvatarUrl} size={32} />
+                    <Text style={styles.shiftGuard}>{s.guardName ?? "Assigned"}</Text>
+                    {s.guardUserId ? (
+                      <CallButton
+                        userId={s.guardUserId}
+                        name={s.guardName ?? "Guard"}
+                        role="personnel"
+                        bookingId={booking.id}
+                        shiftId={s.id}
+                        variant="small"
+                      />
+                    ) : null}
+                  </>
+                ) : (
+                  <Text style={styles.shiftGuard}>Unassigned</Text>
+                )}
+              </View>
 
               <View style={styles.shiftActions}>
-                {unfilled && (
-                  <ActionButton label="Assign guard" onPress={() => setAssignFor(s)} disabled={busy} />
-                )}
+                {unfilled && <ActionButton label="Assign guard" onPress={() => setAssignFor(s)} disabled={busy} />}
                 {assignedNotStarted && (
                   <ActionButton label="Remove" variant="outline" onPress={() => confirmUnassign(s)} disabled={busy} />
                 )}
                 {live && s.status !== "checked_out" && s.status !== "cancelled" && (
                   <ActionButton label="Manage coverage" variant="warn" onPress={() => manageCoverage(s)} disabled={busy} />
                 )}
-                {canCancelSlot && !unfilled && (
+                {canCancelSlot && !unfilled && isOwner && (
                   <ActionButton label="Cancel slot" variant="danger" onPress={() => confirmCancelShift(s)} disabled={busy} />
                 )}
                 {(s.status === "checked_in" || s.status === "checked_out") && (
-                  <ActionButton
-                    label="Track GPS"
-                    variant="outline"
-                    onPress={() => router.push(`/agency/gps/${s.id}`)}
-                    disabled={busy}
-                  />
+                  <ActionButton label="Track GPS" variant="outline" onPress={() => router.push(`/agency/gps/${s.id}`)} disabled={busy} />
                 )}
               </View>
             </View>
@@ -239,6 +296,12 @@ export default function AgencyBookingDetail() {
             <Text style={styles.cancelBookingText}>Cancel booking</Text>
           </TouchableOpacity>
         )}
+
+        {!isOwner && (
+          <Text style={styles.readOnlyNote}>
+            This is a venue contract — you can manage shifts your agency staffs, but only the posting agency can edit or cancel the whole booking.
+          </Text>
+        )}
       </ScrollView>
 
       {busy && (
@@ -247,7 +310,31 @@ export default function AgencyBookingDetail() {
         </View>
       )}
 
-      {/* Assign roster guard picker */}
+      <Modal visible={editOpen} transparent animationType="slide" onRequestClose={() => setEditOpen(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalSheet, { paddingBottom: insets.bottom + spacing.lg }]}>
+            <Text style={styles.modalTitle}>Edit booking</Text>
+            <Text style={styles.fieldLabel}>Event name</Text>
+            <TextInput style={styles.field} value={editName} onChangeText={setEditName} placeholderTextColor={colors.textMuted} />
+            <Text style={styles.fieldLabel}>Shift brief</Text>
+            <TextInput
+              style={[styles.field, styles.multiline]}
+              value={editBrief}
+              onChangeText={setEditBrief}
+              multiline
+              placeholder="Attire, access, reporting instructions…"
+              placeholderTextColor={colors.textMuted}
+            />
+            <TouchableOpacity style={styles.saveBtn} onPress={saveEdit}>
+              <Text style={styles.saveBtnText}>Save changes</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.modalClose} onPress={() => setEditOpen(false)}>
+              <Text style={styles.modalCloseText}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       <Modal visible={!!assignFor} transparent animationType="slide" onRequestClose={() => setAssignFor(null)}>
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalSheet, { paddingBottom: insets.bottom + spacing.lg }]}>
@@ -270,9 +357,7 @@ export default function AgencyBookingDetail() {
               <ScrollView style={{ maxHeight: 360 }}>
                 {roster.map((g) => (
                   <TouchableOpacity key={g.id} style={styles.pickRow} activeOpacity={0.8} onPress={() => onAssign(g)}>
-                    <View style={styles.pickAvatar}>
-                      <Text style={styles.pickAvatarText}>{g.display_name.charAt(0).toUpperCase()}</Text>
-                    </View>
+                    <Avatar name={g.display_name} avatarUrl={g.avatar_url} size={40} />
                     <View style={{ flex: 1 }}>
                       <Text style={styles.pickName}>{g.display_name}</Text>
                       <Text style={styles.pickMeta}>
@@ -291,6 +376,15 @@ export default function AgencyBookingDetail() {
           </View>
         </View>
       </Modal>
+    </View>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.stat}>
+      <Text style={styles.statLabel}>{label}</Text>
+      <Text style={styles.statValue}>{value}</Text>
     </View>
   );
 }
@@ -336,7 +430,15 @@ const styles = StyleSheet.create({
   title: { ...typography.display, fontSize: 24, color: colors.text, flex: 1 },
   headerMeta: { ...typography.bodySmall, color: colors.textSecondary, marginTop: 4 },
   headerMetaSmall: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
-  headerTags: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.md },
+  headerTags: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.md },
+  tagContract: {
+    ...typography.captionMuted,
+    color: colors.warningLight,
+    backgroundColor: colors.warningSoft,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 3,
+    borderRadius: radius.full,
+  },
   tagRoster: {
     ...typography.captionMuted,
     color: colors.secondary,
@@ -344,7 +446,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,
     borderRadius: radius.full,
-    overflow: "hidden",
   },
   tagBoard: {
     ...typography.captionMuted,
@@ -353,12 +454,60 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,
     borderRadius: radius.full,
-    overflow: "hidden",
   },
   estTotal: { ...typography.label, color: colors.text },
+  statsRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.lg },
+  stat: {
+    flex: 1,
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+  },
+  statLabel: { ...typography.caption, color: colors.textMuted },
+  statValue: { ...typography.titleCard, color: colors.text, marginTop: 2 },
+  quickRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.md },
+  quickBtn: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  quickBtnText: { ...typography.label, color: colors.text },
+  briefCard: {
+    marginHorizontal: spacing.lg,
+    marginBottom: spacing.lg,
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.lg,
+  },
+  briefText: { ...typography.body, color: colors.textSecondary, marginTop: spacing.xs, lineHeight: 22 },
+  briefEmpty: {
+    marginHorizontal: spacing.lg,
+    marginBottom: spacing.lg,
+    padding: spacing.lg,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderStyle: "dashed",
+    alignItems: "center",
+  },
+  briefEmptyText: { ...typography.body, color: colors.accent },
   statusBadge: { paddingHorizontal: spacing.sm, paddingVertical: 4, borderRadius: radius.full },
   statusText: { ...typography.captionMuted, fontWeight: "700" },
-  sectionTitle: { ...typography.label, color: colors.textMuted, textTransform: "uppercase", letterSpacing: 1, paddingHorizontal: spacing.lg, marginBottom: spacing.sm },
+  sectionTitle: {
+    ...typography.label,
+    color: colors.textMuted,
+    textTransform: "uppercase",
+    letterSpacing: 1,
+    paddingHorizontal: spacing.lg,
+    marginBottom: spacing.sm,
+  },
   shiftCard: {
     backgroundColor: colors.surface,
     borderWidth: 1,
@@ -371,7 +520,8 @@ const styles = StyleSheet.create({
   shiftTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   shiftRole: { ...typography.titleCard, color: colors.text },
   shiftTime: { ...typography.bodySmall, color: colors.textSecondary, marginTop: 4 },
-  shiftGuard: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
+  guardRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.sm },
+  shiftGuard: { ...typography.body, color: colors.text, flex: 1 },
   shiftActions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.md },
   actionBtn: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderRadius: radius.md, borderWidth: 1 },
   actionBtnText: { ...typography.label, fontWeight: "600" },
@@ -385,15 +535,39 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   cancelBookingText: { ...typography.body, color: colors.errorLight, fontWeight: "600" },
+  readOnlyNote: {
+    ...typography.caption,
+    color: colors.textMuted,
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.lg,
+    lineHeight: 18,
+  },
   busyOverlay: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.3)" },
   emptyText: { ...typography.bodySmall, color: colors.textMuted, textAlign: "center" },
+  fieldLabel: { ...typography.label, color: colors.textMuted, marginBottom: spacing.xs, marginTop: spacing.sm },
+  field: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    color: colors.text,
+    ...typography.body,
+  },
+  multiline: { minHeight: 100, textAlignVertical: "top" },
+  saveBtn: {
+    marginTop: spacing.lg,
+    backgroundColor: colors.accent,
+    paddingVertical: spacing.md,
+    borderRadius: radius.md,
+    alignItems: "center",
+  },
+  saveBtnText: { ...typography.body, color: colors.textInverse, fontWeight: "700" },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "flex-end" },
   modalSheet: { backgroundColor: colors.backgroundAlt, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, padding: spacing.lg },
   modalHandle: { alignSelf: "center", width: 40, height: 4, borderRadius: 2, backgroundColor: colors.border, marginBottom: spacing.lg },
   modalTitle: { ...typography.title, color: colors.text, marginBottom: spacing.md },
   pickRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.borderMuted },
-  pickAvatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.accentSoft, alignItems: "center", justifyContent: "center" },
-  pickAvatarText: { ...typography.titleCard, color: colors.accent, fontWeight: "700" },
   pickName: { ...typography.titleCard, color: colors.text },
   pickMeta: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
   inviteBtn: { marginTop: spacing.lg, backgroundColor: colors.accent, paddingVertical: spacing.md, borderRadius: radius.md, alignItems: "center" },

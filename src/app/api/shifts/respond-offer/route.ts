@@ -10,6 +10,16 @@ import { createClient } from "@supabase/supabase-js";
 import { sendPushNotification } from "@/lib/notifications/push-service";
 import { validateClaimProximity } from "@/lib/shifts/claimProximity";
 import { resolvePersonnelByAuthOrProvidedId } from "@/lib/auth/resolvePersonnel";
+import {
+  ALREADY_ON_BOOKING_MESSAGE,
+  SHIFT_TIME_CLASH_MESSAGE,
+  findGuardSlotOnBooking,
+  findOverlappingLiveShift,
+} from "@/lib/shifts/bookingSlotGuard";
+import {
+  isPersonnelPayoutReady,
+  PAYOUT_SETUP_REQUIRED_MESSAGE,
+} from "@/lib/shifts/payoutReadiness";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
@@ -61,7 +71,7 @@ export async function POST(request: NextRequest) {
     // --- Load the offer ---
     const { data: offer, error: offerErr } = await supabase
       .from("shift_offers")
-      .select("*, shifts(id, booking_id, personnel_id, hourly_rate, scheduled_start, scheduled_end, status, role, agency_id, bookings(id, event_name, venue_id, agency_id, venues(id, name, user_id)))")
+      .select("*, shifts(id, booking_id, personnel_id, hourly_rate, scheduled_start, scheduled_end, status, role, agency_id, bookings(id, event_name, venue_id, agency_id, self_managed, venues(id, name, user_id)))")
       .eq("id", shift_offer_id)
       .single();
 
@@ -73,10 +83,11 @@ export async function POST(request: NextRequest) {
     const personnel = (await resolvePersonnelByAuthOrProvidedId(
       supabase as any,
       user.id,
-      "id, display_name",
+      "id, user_id, display_name",
       personnel_id ?? null,
     )) as {
       id: string;
+      user_id: string | null;
       display_name: string | null;
     } | null;
 
@@ -96,6 +107,23 @@ export async function POST(request: NextRequest) {
           { error: "You must complete verification before accepting shifts." },
           { status: 403 }
         );
+      }
+
+      // Venue board shifts are paid by Shield → require a working payout account.
+      // Agency self-managed shifts are paid via the agency's payroll, so exempt.
+      const offerBooking = (offer as any).shifts?.bookings;
+      const isSelfManaged = offerBooking?.self_managed === true;
+      if (!isSelfManaged) {
+        const payoutReady = await isPersonnelPayoutReady(
+          supabase as any,
+          personnel.user_id,
+        );
+        if (!payoutReady) {
+          return NextResponse.json(
+            { error: PAYOUT_SETUP_REQUIRED_MESSAGE, code: "payout_setup_required" },
+            { status: 403 },
+          );
+        }
       }
     }
 
@@ -139,6 +167,51 @@ export async function POST(request: NextRequest) {
     const shift = (offer as any).shifts;
     if (!shift) {
       return NextResponse.json({ error: "Associated shift not found" }, { status: 404 });
+    }
+
+    const heldSlotId = await findGuardSlotOnBooking(
+      supabase as any,
+      shift.booking_id,
+      personnel.id,
+      shift.scheduled_start,
+    );
+    if (heldSlotId) {
+      await supabase
+        .from("shift_offers")
+        .update({ status: "expired", responded_at: now.toISOString() })
+        .eq("id", shift_offer_id);
+
+      return NextResponse.json(
+        {
+          error: ALREADY_ON_BOOKING_MESSAGE,
+          code: "already_on_booking",
+          shift_id: heldSlotId,
+        },
+        { status: 409 },
+      );
+    }
+
+    const clashId = await findOverlappingLiveShift(
+      supabase as any,
+      personnel.id,
+      shift.scheduled_start,
+      shift.scheduled_end,
+      shift.id,
+    );
+    if (clashId) {
+      await supabase
+        .from("shift_offers")
+        .update({ status: "expired", responded_at: now.toISOString() })
+        .eq("id", shift_offer_id);
+
+      return NextResponse.json(
+        {
+          error: SHIFT_TIME_CLASH_MESSAGE,
+          code: "shift_time_clash",
+          shift_id: clashId,
+        },
+        { status: 409 },
+      );
     }
 
     const proximity = await validateClaimProximity({

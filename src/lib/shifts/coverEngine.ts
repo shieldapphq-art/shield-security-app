@@ -434,14 +434,21 @@ async function resolveBookingContext(
 }> {
   const { data: booking } = await supabase
     .from("bookings")
-    .select("id, venue_id, event_name")
+    .select("id, venue_id, agency_id, event_name, site_label")
     .eq("id", shift.booking_id)
     .maybeSingle() as {
-      data: { id: string; venue_id: string | null; event_name: string | null } | null;
+      data: {
+        id: string;
+        venue_id: string | null;
+        agency_id: string | null;
+        event_name: string | null;
+        site_label: string | null;
+      } | null;
     };
 
   let venueUserId: string | null = null;
-  let venueName = "the venue";
+  let venueName =
+    booking?.site_label?.trim() || booking?.event_name || "the site";
   if (booking?.venue_id) {
     const { data: venue } = await supabase
       .from("venues")
@@ -450,6 +457,14 @@ async function resolveBookingContext(
       .maybeSingle() as { data: { name: string | null; user_id: string | null } | null };
     if (venue?.name) venueName = venue.name;
     venueUserId = venue?.user_id ?? null;
+  } else if (booking?.agency_id) {
+    const { data: agency } = await supabase
+      .from("agencies")
+      .select("name, user_id")
+      .eq("id", booking.agency_id)
+      .maybeSingle() as { data: { name: string | null; user_id: string | null } | null };
+    if (agency?.name) venueName = agency.name;
+    venueUserId = agency?.user_id ?? null;
   }
 
   const { data: gc } = await supabase

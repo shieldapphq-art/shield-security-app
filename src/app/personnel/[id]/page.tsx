@@ -28,7 +28,7 @@ async function getPersonnelWithReviews(
     let avatarUrl = personnelData.profile_image_url || null;
     if (!avatarUrl && personnelData.user_id) {
       const { data: profile } = await supabase
-        .from("profiles")
+        .from("profile_cards")
         .select("avatar_url")
         .eq("id", personnelData.user_id)
         .single();

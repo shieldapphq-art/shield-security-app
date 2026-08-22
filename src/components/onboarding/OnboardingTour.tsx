@@ -289,12 +289,6 @@ export const VENUE_TOUR: TourStep[] = [
     title: 'Manage Bookings',
     description: 'Track all your upcoming and past bookings. Confirm staff and monitor check-ins.',
   },
-  {
-    target: '[data-tour="templates"]',
-    position: 'bottom',
-    title: 'Event Templates',
-    description: 'Save time by creating templates for recurring events with pre-set requirements.',
-  },
 ];
 
 export const AGENCY_TOUR: TourStep[] = [

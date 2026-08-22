@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { getShieldBlogPosts } from "@/data/shield-blog";
 import { useDropdown } from "./useDropdown";
 
 type Role = "venue" | "personnel" | "agency" | "admin";
@@ -55,7 +54,6 @@ function MenuItem({
 export function HelpMenu({ role, dashboardPath }: { role: Role; dashboardPath: string }) {
   const { open, setOpen, ref } = useDropdown();
   const router = useRouter();
-  const posts = getShieldBlogPosts().slice(0, 3);
   const tourId = TOUR_IDS[role];
 
   function replayTour() {
@@ -127,16 +125,18 @@ export function HelpMenu({ role, dashboardPath }: { role: Role; dashboardPath: s
             Contact support
           </MenuItem>
 
-          <MenuItem
-            onClick={askShieldAI}
-            icon={
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456z" />
-              </svg>
-            }
-          >
-            Ask Shield AI
-          </MenuItem>
+          {role !== "venue" && role !== "agency" && (
+            <MenuItem
+              onClick={askShieldAI}
+              icon={
+                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456z" />
+                </svg>
+              }
+            >
+              Ask Shield AI
+            </MenuItem>
+          )}
 
           {tourId && (
             <MenuItem
@@ -151,36 +151,6 @@ export function HelpMenu({ role, dashboardPath }: { role: Role; dashboardPath: s
             </MenuItem>
           )}
 
-          {/* What's new */}
-          <div className="mt-2 border-t border-white/[0.06] pt-2">
-            <div className="px-4 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-              What&apos;s new
-            </div>
-            {posts.map((post) => (
-              <Link
-                key={post.slug}
-                href={`/blog/${post.slug}`}
-                onClick={() => setOpen(false)}
-                className="block px-4 py-2 transition hover:bg-white/[0.04]"
-              >
-                <span className="block truncate text-sm text-zinc-300">{post.title}</span>
-                <span className="block text-[11px] text-zinc-600">
-                  {new Date(post.publishedAt).toLocaleDateString("en-GB", {
-                    day: "numeric",
-                    month: "short",
-                    year: "numeric",
-                  })}
-                </span>
-              </Link>
-            ))}
-            <Link
-              href="/blog"
-              onClick={() => setOpen(false)}
-              className="block px-4 py-2 text-xs font-medium text-shield-400 transition hover:bg-white/[0.04] hover:text-shield-300"
-            >
-              All updates →
-            </Link>
-          </div>
         </div>
       )}
     </div>

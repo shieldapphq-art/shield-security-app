@@ -204,6 +204,120 @@ export function generateInvoicePDF(data: InvoiceData): void {
   openPrintWindow(html, `Invoice_${data.invoiceNumber}`);
 }
 
+export interface RequestData {
+  /** "quote" before a job, "invoice" after the work is done. */
+  docType: "quote" | "invoice";
+  fromVenue: string;
+  toAgency: string;
+  eventName?: string;
+  eventDate?: string | null;
+  eventLocation?: string;
+  notes?: string;
+  lineItems?: Array<{ description: string; staff?: number; hours?: number; rate?: number }>;
+}
+
+/**
+ * Generate a venue -> agency request PDF. This is the document a venue sends to
+ * an agency asking them to quote (before a job) or invoice (after work). It is a
+ * request, not a bill, so it carries no VAT/total demand — the agency prices it.
+ */
+export function generateRequestPDF(data: RequestData): void {
+  const title = data.docType === "invoice" ? "INVOICE REQUEST" : "QUOTE REQUEST";
+  const intro =
+    data.docType === "invoice"
+      ? "Please raise an invoice for the work below."
+      : "Please provide a quote for the requirement below.";
+  const fmtDate = (d?: string | null) =>
+    d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "";
+  const hasLines = Array.isArray(data.lineItems) && data.lineItems.length > 0;
+
+  const html = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <title>${title}</title>
+      <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 40px; color: #1a1a1a; }
+        .header { display: flex; justify-content: space-between; margin-bottom: 32px; }
+        .logo { font-size: 28px; font-weight: bold; color: #6366f1; }
+        .title { font-size: 30px; color: #6366f1; }
+        .intro { font-size: 14px; color: #444; margin-bottom: 28px; }
+        .addresses { display: flex; justify-content: space-between; margin-bottom: 28px; }
+        .address-label { font-size: 12px; color: #666; text-transform: uppercase; margin-bottom: 6px; }
+        .address-name { font-size: 16px; font-weight: 600; }
+        .meta { margin-bottom: 24px; font-size: 14px; color: #444; }
+        .meta div { margin-top: 4px; }
+        table { width: 100%; border-collapse: collapse; margin: 16px 0; }
+        th { text-align: left; padding: 10px 8px; background: #f5f5f5; font-size: 11px; text-transform: uppercase; color: #666; border-bottom: 2px solid #e5e5e5; }
+        td { padding: 10px 8px; border-bottom: 1px solid #e5e5e5; font-size: 14px; }
+        .text-right { text-align: right; }
+        .notes { margin-top: 28px; padding: 18px; background: #f9f9f9; border-radius: 8px; }
+        .notes-title { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+        .notes-text { font-size: 14px; color: #555; white-space: pre-wrap; }
+        @media print { body { padding: 20px; } }
+      </style>
+    </head>
+    <body>
+      <div class="header">
+        <div class="logo">Shield</div>
+        <div class="title">${title}</div>
+      </div>
+      <div class="intro">${intro}</div>
+      <div class="addresses">
+        <div>
+          <div class="address-label">From (venue)</div>
+          <div class="address-name">${data.fromVenue}</div>
+        </div>
+        <div>
+          <div class="address-label">To (agency)</div>
+          <div class="address-name">${data.toAgency || "—"}</div>
+        </div>
+      </div>
+      <div class="meta">
+        ${data.eventName ? `<div><strong>Event:</strong> ${data.eventName}</div>` : ""}
+        ${data.eventDate ? `<div><strong>Date:</strong> ${fmtDate(data.eventDate)}</div>` : ""}
+        ${data.eventLocation ? `<div><strong>Location:</strong> ${data.eventLocation}</div>` : ""}
+      </div>
+      ${
+        hasLines
+          ? `<table>
+        <thead>
+          <tr>
+            <th>Description</th>
+            <th class="text-right">Staff</th>
+            <th class="text-right">Hours</th>
+            <th class="text-right">£/hr</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${data
+            .lineItems!.map(
+              (li) => `
+            <tr>
+              <td>${li.description}</td>
+              <td class="text-right">${li.staff ?? "—"}</td>
+              <td class="text-right">${li.hours ?? "—"}</td>
+              <td class="text-right">${li.rate != null ? `£${li.rate.toFixed(2)}` : "—"}</td>
+            </tr>`,
+            )
+            .join("")}
+        </tbody>
+      </table>`
+          : ""
+      }
+      ${
+        data.notes
+          ? `<div class="notes"><div class="notes-title">Details</div><div class="notes-text">${data.notes}</div></div>`
+          : ""
+      }
+    </body>
+    </html>
+  `;
+
+  openPrintWindow(html, `${title.replace(/\s+/g, "_")}_${data.fromVenue.replace(/\s+/g, "_")}`);
+}
+
 /**
  * Generate Shift Report PDF
  */
@@ -400,6 +514,104 @@ export function generatePostShiftSummaryPDF(data: PostShiftSummaryPDFData): void
     </html>
   `;
   openPrintWindow(html, `PostShiftSummary_${data.event_name.replace(/\s/g, "_")}_${data.event_date}`);
+}
+
+export interface IncidentReportPDFData {
+  reference: string;
+  type: string;
+  severity: string;
+  eventName: string;
+  eventDate: string;
+  occurredAt: string;
+  reportedBy: string;
+  location: string;
+  description: string;
+  actionsTaken: string;
+  witnessCount?: number;
+  policeInvolved: boolean;
+  policeReference?: string;
+  acknowledged: boolean;
+}
+
+/** Incident descriptions are free text written by guards, so escape before interpolating. */
+function esc(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/**
+ * Generate Incident Report PDF (opens print dialog)
+ */
+export function generateIncidentReportPDF(data: IncidentReportPDFData): void {
+  const row = (label: string, value: string) =>
+    `<div class="row"><span class="label">${label}</span><span class="value">${esc(value)}</span></div>`;
+
+  const html = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <title>Incident Report - ${esc(data.reference)}</title>
+      <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 40px; color: #1a1a1a; }
+        .header { margin-bottom: 24px; padding-bottom: 16px; border-bottom: 2px solid #e5e5e5; }
+        .logo { font-size: 24px; font-weight: bold; color: #6366f1; }
+        .title { font-size: 20px; margin-top: 8px; }
+        .meta { font-size: 14px; color: #666; margin-top: 8px; }
+        .badges { margin-top: 12px; }
+        .badge { display: inline-block; padding: 4px 10px; border-radius: 12px; background: #f5f5f5; font-size: 12px; margin-right: 6px; }
+        .section { margin-bottom: 24px; }
+        .section h3 { font-size: 14px; text-transform: uppercase; color: #666; margin-bottom: 8px; }
+        .section p { font-size: 14px; line-height: 1.5; white-space: pre-wrap; }
+        .row { display: flex; padding: 8px 0; border-bottom: 1px solid #eee; font-size: 14px; }
+        .label { width: 180px; color: #666; }
+        .value { font-weight: 500; }
+        .footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid #e5e5e5; font-size: 12px; color: #666; }
+        @media print { body { padding: 20px; } }
+      </style>
+    </head>
+    <body>
+      <div class="header">
+        <div class="logo">Shield</div>
+        <div class="title">Incident Report</div>
+        <div class="meta">${esc(data.eventName)} • ${new Date(data.eventDate).toLocaleDateString("en-GB")}</div>
+        <div class="badges">
+          <span class="badge">${esc(data.type)}</span>
+          <span class="badge">Severity: ${esc(data.severity)}</span>
+          <span class="badge">${data.acknowledged ? "Reviewed" : "Awaiting review"}</span>
+          ${data.policeInvolved ? '<span class="badge">Police involved</span>' : ""}
+        </div>
+      </div>
+
+      <div class="section">
+        <h3>Details</h3>
+        ${row("Reference", data.reference)}
+        ${row("Occurred at", data.occurredAt)}
+        ${row("Location", data.location)}
+        ${row("Reported by", data.reportedBy)}
+        ${row("Witnesses", data.witnessCount != null ? String(data.witnessCount) : "Not recorded")}
+        ${data.policeReference ? row("Police reference", data.policeReference) : ""}
+      </div>
+
+      <div class="section">
+        <h3>Description</h3>
+        <p>${esc(data.description)}</p>
+      </div>
+
+      <div class="section">
+        <h3>Actions taken</h3>
+        <p>${esc(data.actionsTaken)}</p>
+      </div>
+
+      <div class="footer">Generated by Shield • Incident Report • This document may be used as an evidential record.</div>
+    </body>
+    </html>
+  `;
+
+  openPrintWindow(html, `IncidentReport_${data.reference}`);
 }
 
 /**

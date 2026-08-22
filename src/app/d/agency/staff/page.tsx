@@ -55,7 +55,7 @@ export default function StaffRosterPage() {
       const personnel = rows
         .map((row) => row.personnel)
         .filter(Boolean) as NonNullable<AgencyStaffWithPersonnel["personnel"]>[];
-      const enriched = await enrichPersonnelWithAvatars(supabase, personnel as any);
+      const enriched = await enrichPersonnelWithAvatars(supabase, personnel);
       const avatarById = new Map(enriched.map((p) => [p.id, p.avatar_url ?? null]));
       const withAvatars = rows.map((row) =>
         row.personnel

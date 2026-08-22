@@ -1,11 +1,11 @@
+import { router } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
-  Platform,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -26,9 +26,13 @@ export default function AgencySettings() {
 
   const [name, setName] = useState("");
   const [city, setCity] = useState("");
+  const [postcode, setPostcode] = useState("");
   const [phone, setPhone] = useState("");
   const [website, setWebsite] = useState("");
   const [description, setDescription] = useState("");
+  const [commission, setCommission] = useState("");
+  const [isRural, setIsRural] = useState(false);
+  const [isCritical, setIsCritical] = useState(false);
 
   const load = useCallback(async () => {
     if (!agencyId) return;
@@ -37,9 +41,13 @@ export default function AgencySettings() {
       setProfile(p);
       setName(p.name ?? "");
       setCity(p.city ?? "");
+      setPostcode(p.postcode ?? "");
       setPhone(p.phone ?? "");
       setWebsite(p.website ?? "");
       setDescription(p.description ?? "");
+      setCommission(p.default_commission_rate != null ? String(p.default_commission_rate) : "");
+      setIsRural(p.is_rural === true);
+      setIsCritical(p.is_critical === true);
     }
     setLoading(false);
   }, [agencyId]);
@@ -57,15 +65,19 @@ export default function AgencySettings() {
     setSaving(true);
     const { error } = await updateAgencyProfile(agencyId, {
       name: name.trim(),
-      city: city.trim(),
-      phone: phone.trim(),
-      website: website.trim(),
-      description: description.trim(),
+      city: city.trim() || null,
+      postcode: postcode.trim() || null,
+      phone: phone.trim() || null,
+      website: website.trim() || null,
+      description: description.trim() || null,
+      default_commission_rate: commission.trim() ? parseFloat(commission) : null,
+      is_rural: isRural,
+      is_critical: isCritical,
     });
     setSaving(false);
     if (error) Alert.alert("Couldn't save", error);
     else Alert.alert("Saved", "Your agency profile has been updated.");
-  }, [agencyId, name, city, phone, website, description]);
+  }, [agencyId, name, city, postcode, phone, website, description, commission, isRural, isCritical]);
 
   if (loading) {
     return (
@@ -76,71 +88,94 @@ export default function AgencySettings() {
   }
 
   return (
-    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <ScrollView
-        contentContainerStyle={{ paddingTop: insets.top + spacing.sm, paddingHorizontal: spacing.lg, paddingBottom: 48 }}
-        keyboardShouldPersistTaps="handled"
-      >
-        <TouchableOpacity onPress={() => backOr(AGENCY_HOME)} style={styles.back}>
-          <Text style={styles.link}>← Back</Text>
-        </TouchableOpacity>
-        <Text style={styles.title}>Agency settings</Text>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={{ paddingTop: insets.top + spacing.sm, paddingHorizontal: spacing.lg, paddingBottom: 48 }}
+      keyboardShouldPersistTaps="handled"
+    >
+      <TouchableOpacity onPress={() => backOr(AGENCY_HOME)} style={styles.back}>
+        <Text style={styles.link}>← Back</Text>
+      </TouchableOpacity>
+      <Text style={styles.title}>Agency settings</Text>
 
-        {profile && (
-          <View style={styles.statusRow}>
-            <View style={[styles.pill, { backgroundColor: profile.is_verified ? colors.successSoft : colors.warningSoft }]}>
-              <Text style={[styles.pillText, { color: profile.is_verified ? colors.success : colors.warning }]}>
-                {profile.is_verified ? "Verified" : "Unverified"}
-              </Text>
-            </View>
-            {profile.average_rating ? (
-              <Text style={styles.metaText}>★ {profile.average_rating.toFixed(1)}</Text>
-            ) : null}
-            <Text style={styles.metaText}>{profile.total_staff ?? 0} staff</Text>
+      {profile && (
+        <View style={styles.statusRow}>
+          <View style={[styles.pill, { backgroundColor: profile.is_verified ? colors.successSoft : colors.warningSoft }]}>
+            <Text style={[styles.pillText, { color: profile.is_verified ? colors.success : colors.warning }]}>
+              {profile.is_verified ? "Verified" : "Unverified"}
+            </Text>
           </View>
-        )}
+          {profile.average_rating ? <Text style={styles.metaText}>★ {profile.average_rating.toFixed(1)}</Text> : null}
+          <Text style={styles.metaText}>{profile.total_staff ?? 0} staff</Text>
+        </View>
+      )}
 
-        <Field label="Agency name">
-          <TextInput style={styles.input} value={name} onChangeText={setName} placeholderTextColor={colors.textMuted} />
-        </Field>
-        <Field label="City">
-          <TextInput style={styles.input} value={city} onChangeText={setCity} placeholderTextColor={colors.textMuted} />
-        </Field>
-        <Field label="Phone">
-          <TextInput
-            style={styles.input}
-            value={phone}
-            onChangeText={setPhone}
-            keyboardType="phone-pad"
-            placeholderTextColor={colors.textMuted}
-          />
-        </Field>
-        <Field label="Website">
-          <TextInput
-            style={styles.input}
-            value={website}
-            onChangeText={setWebsite}
-            autoCapitalize="none"
-            placeholder="https://…"
-            placeholderTextColor={colors.textMuted}
-          />
-        </Field>
-        <Field label="About">
-          <TextInput
-            style={[styles.input, styles.multiline]}
-            value={description}
-            onChangeText={setDescription}
-            multiline
-            placeholder="Tell venues and guards about your agency…"
-            placeholderTextColor={colors.textMuted}
-          />
-        </Field>
+      <Text style={styles.section}>Profile</Text>
+      <Field label="Agency name">
+        <TextInput style={styles.input} value={name} onChangeText={setName} placeholderTextColor={colors.textMuted} />
+      </Field>
+      <Field label="City">
+        <TextInput style={styles.input} value={city} onChangeText={setCity} placeholderTextColor={colors.textMuted} />
+      </Field>
+      <Field label="Postcode">
+        <TextInput style={styles.input} value={postcode} onChangeText={setPostcode} autoCapitalize="characters" placeholderTextColor={colors.textMuted} />
+      </Field>
+      <Field label="Phone">
+        <TextInput style={styles.input} value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholderTextColor={colors.textMuted} />
+      </Field>
+      <Field label="Website">
+        <TextInput style={styles.input} value={website} onChangeText={setWebsite} autoCapitalize="none" placeholder="https://…" placeholderTextColor={colors.textMuted} />
+      </Field>
+      <Field label="Default commission (%)">
+        <TextInput style={styles.input} value={commission} onChangeText={setCommission} keyboardType="decimal-pad" placeholderTextColor={colors.textMuted} />
+      </Field>
+      <Field label="About">
+        <TextInput
+          style={[styles.input, styles.multiline]}
+          value={description}
+          onChangeText={setDescription}
+          multiline
+          placeholder="Tell venues and guards about your agency…"
+          placeholderTextColor={colors.textMuted}
+        />
+      </Field>
 
-        <TouchableOpacity style={[styles.save, saving && { opacity: 0.6 }]} onPress={save} disabled={saving}>
-          <Text style={styles.saveText}>{saving ? "Saving…" : "Save changes"}</Text>
-        </TouchableOpacity>
-      </ScrollView>
-    </KeyboardAvoidingView>
+      <Text style={styles.section}>Cover sourcing</Text>
+      <Text style={styles.sectionSub}>These preferences help Shield find cover when you post urgent gaps.</Text>
+      <View style={styles.toggleRow}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.toggleLabel}>Rural / remote sites</Text>
+          <Text style={styles.toggleSub}>Wider search radius for hard-to-reach locations</Text>
+        </View>
+        <Switch value={isRural} onValueChange={setIsRural} trackColor={{ true: colors.accent }} />
+      </View>
+      <View style={styles.toggleRow}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.toggleLabel}>Critical events</Text>
+          <Text style={styles.toggleSub}>Prioritise faster cover for high-stakes bookings</Text>
+        </View>
+        <Switch value={isCritical} onValueChange={setIsCritical} trackColor={{ true: colors.accent }} />
+      </View>
+
+      <TouchableOpacity style={styles.linkRow} onPress={() => router.push("/agency/saved-sites")}>
+        <Text style={styles.linkRowLabel}>📍 Saved places</Text>
+        <Text style={styles.chevron}>›</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity style={styles.linkRow} onPress={() => router.push("/insurance")}>
+        <Text style={styles.linkRowLabel}>🛡️ Insurance verification</Text>
+        <Text style={styles.chevron}>›</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity style={styles.linkRow} onPress={() => router.push("/agency/billing")}>
+        <Text style={styles.linkRowLabel}>💷 Quotes & invoices</Text>
+        <Text style={styles.chevron}>›</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity style={[styles.save, saving && { opacity: 0.6 }]} onPress={save} disabled={saving}>
+        <Text style={styles.saveText}>{saving ? "Saving…" : "Save changes"}</Text>
+      </TouchableOpacity>
+    </ScrollView>
   );
 }
 
@@ -163,6 +198,8 @@ const styles = StyleSheet.create({
   pill: { paddingHorizontal: spacing.md, paddingVertical: 4, borderRadius: radius.full },
   pillText: { ...typography.captionMuted, fontWeight: "700" },
   metaText: { ...typography.caption, color: colors.textSecondary },
+  section: { ...typography.label, color: colors.textMuted, textTransform: "uppercase", letterSpacing: 1, marginTop: spacing.lg, marginBottom: spacing.sm },
+  sectionSub: { ...typography.caption, color: colors.textMuted, marginBottom: spacing.md },
   field: { marginBottom: spacing.lg },
   label: { ...typography.label, color: colors.textSecondary, marginBottom: spacing.xs },
   input: {
@@ -176,6 +213,32 @@ const styles = StyleSheet.create({
     ...typography.body,
   },
   multiline: { minHeight: 100, textAlignVertical: "top" },
-  save: { backgroundColor: colors.accent, paddingVertical: 16, borderRadius: radius.md, alignItems: "center", marginTop: spacing.sm },
+  toggleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
+  },
+  toggleLabel: { ...typography.body, color: colors.text, fontWeight: "600" },
+  toggleSub: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
+  linkRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.lg,
+    marginTop: spacing.md,
+    marginBottom: spacing.lg,
+  },
+  linkRowLabel: { ...typography.body, color: colors.text, flex: 1 },
+  chevron: { ...typography.title, color: colors.textMuted },
+  save: { backgroundColor: colors.accent, paddingVertical: 16, borderRadius: radius.md, alignItems: "center" },
   saveText: { ...typography.body, color: colors.textInverse, fontWeight: "700" },
 });

@@ -35,11 +35,12 @@ export type NotificationType =
   | "new_message"
   | "new_review"
   | "license_expiry"
-  | "referral_reward"
   | "marketing"
   | "incoming_call"
   | "missed_call"
-  | "agency_invitation";
+  | "agency_invitation"
+  | "voice_room_started"
+  | "voice_room_speaker";
 
 // Expo push notification endpoint
 const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
@@ -204,12 +205,6 @@ export const NotificationTemplates = {
     body: `Your SIA license expires in ${daysLeft} days. Renew now!`,
   }),
 
-  referralReward: (amount: number) => ({
-    type: "referral_reward" as NotificationType,
-    title: "Referral Bonus! 🎁",
-    body: `You earned £${(amount / 100).toFixed(0)} from a successful referral`,
-  }),
-
   incomingCall: (callerName: string, callId: string) => ({
     type: "incoming_call" as NotificationType,
     title: "Incoming Call 📞",
@@ -222,5 +217,19 @@ export const NotificationTemplates = {
     title: "Missed Call 📵",
     body: `You missed a call from ${callerName}`,
     data: { call_id: callId },
+  }),
+
+  voiceRoomStarted: (chatName: string, hostName: string, chatId: string) => ({
+    type: "voice_room_started" as NotificationType,
+    title: "Voice room live 🎙️",
+    body: `${hostName} started a voice room in ${chatName}. Tap to join.`,
+    data: { chat_id: chatId },
+  }),
+
+  voiceRoomSpeaker: (chatName: string, chatId: string) => ({
+    type: "voice_room_speaker" as NotificationType,
+    title: "You're a speaker 🎙️",
+    body: `The host brought you up to speak in ${chatName}.`,
+    data: { chat_id: chatId },
   }),
 };

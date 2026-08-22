@@ -1,5 +1,6 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../database.types';
+import { avatarUrlsByOwnerId } from './avatarUrls';
 
 type TypedSupabaseClient = SupabaseClient<any>;
 
@@ -23,6 +24,7 @@ export interface GroupChatMember {
   user_id: string;
   role: 'owner' | 'manager' | 'member';
   display_name: string | null;
+  avatar_url: string | null;
   joined_at: string;
   last_read_at: string | null;
   is_muted: boolean;
@@ -162,9 +164,18 @@ export async function getGroupChat(
       .order('role', { ascending: true })
   ]);
 
+  const rawMembers = (membersResult.data as GroupChatMember[] | null) || [];
+  const avatarByOwner = await avatarUrlsByOwnerId(
+    supabase,
+    rawMembers.map((m) => m.user_id),
+  );
+
   return {
     chat: chatResult.data,
-    members: membersResult.data || []
+    members: rawMembers.map((m) => ({
+      ...m,
+      avatar_url: m.avatar_url ?? avatarByOwner.get(m.user_id) ?? null,
+    })),
   };
 }
 

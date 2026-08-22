@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { motion } from "framer-motion";
 import { useAgencyProfile } from "@/hooks/useAgency";
-import { QUOTES_STORAGE_KEY } from "@/components/agency/QuoteBuilder";
+import { getUserMessage } from "@/lib/error-handler";
 import {
   downloadInvoicePdf,
   exportInvoicesCsv,
@@ -12,130 +12,34 @@ import {
   quoteLineTotal,
   type InvoiceExport,
 } from "@/lib/agency/financialExports";
-
-const INVOICES_STORAGE_KEY = "shield-agency-invoices";
-
-type InvoiceLineItem = {
-  id: string;
-  description: string;
-  date: string;
-  staffName: string;
-  hours: number;
-  rate: number;
-};
+import {
+  fetchBillableShifts,
+  fetchInvoices,
+  fetchQuotes,
+  billableQuotesForInvoice,
+  coerceFloatField,
+  coerceIntField,
+  invoicedShiftIds,
+  nextInvoiceNumber,
+  saveInvoice,
+  staffLineTotal,
+  updateInvoiceStatus,
+  type BillableShift,
+  type Invoice,
+  type InvoiceLineItem,
+  type NumericField,
+  type Quote,
+} from "@/lib/agency/quotesInvoices";
 
 type ManualLineItem = {
   id: string;
   description: string;
-  quantity: number;
-  hours: number;
-  rate: number;
-};
-
-type StoredQuote = {
-  id: string;
-  clientName: string;
-  clientEmail: string;
-  clientReference?: string;
-  clientAddress?: string;
-  eventName: string;
-  eventDate: string;
-  lineItems: ManualLineItem[];
-  status: string;
-};
-
-type Invoice = {
-  id: string;
-  invoiceNumber: string;
-  clientName: string;
-  clientEmail: string;
-  clientAddress: string;
-  clientReference: string;
-  lineItems: InvoiceLineItem[];
-  subtotal: number;
-  vatRate: number;
-  vat: number;
-  total: number;
-  status: "draft" | "sent" | "paid" | "overdue";
-  issueDate: string;
-  dueDate: string;
-  paidDate?: string;
-  notes?: string;
-  source?: "manual" | "shifts" | "quote";
+  quantity: NumericField;
+  hours: NumericField;
+  rate: NumericField;
 };
 
 type CreateTab = "manual" | "quotes" | "shifts";
-
-const mockInvoices: Invoice[] = [
-  {
-    id: "1",
-    invoiceNumber: "INV-2026-001",
-    clientName: "The Grand Club",
-    clientEmail: "accounts@grandclub.com",
-    clientAddress: "123 Broad Street, Birmingham, B1 2AB",
-    clientReference: "PO-GRAND-NYE",
-    lineItems: [
-      { id: "1", description: "Door Security - NYE Event", date: "2025-12-31", staffName: "Marcus Johnson", hours: 8, rate: 18 },
-      { id: "2", description: "Door Security - NYE Event", date: "2025-12-31", staffName: "David Chen", hours: 8, rate: 18 },
-      { id: "3", description: "VIP Security - NYE Event", date: "2025-12-31", staffName: "James Wilson", hours: 8, rate: 22 },
-    ],
-    subtotal: 464,
-    vatRate: 20,
-    vat: 92.80,
-    total: 556.80,
-    status: "paid",
-    issueDate: "2026-01-01",
-    dueDate: "2026-01-15",
-    paidDate: "2026-01-10",
-  },
-  {
-    id: "2",
-    invoiceNumber: "INV-2026-002",
-    clientName: "Birmingham Arena",
-    clientEmail: "finance@bhmarena.co.uk",
-    clientAddress: "King Edwards Road, Birmingham, B1 2AA",
-    clientReference: "BA-INV-002",
-    lineItems: [
-      { id: "1", description: "Event Security - Concert", date: "2026-01-18", staffName: "Marcus Johnson", hours: 6, rate: 16 },
-      { id: "2", description: "Event Security - Concert", date: "2026-01-18", staffName: "Sarah Williams", hours: 6, rate: 16 },
-      { id: "3", description: "Event Security - Concert", date: "2026-01-18", staffName: "Emma Thompson", hours: 6, rate: 16 },
-      { id: "4", description: "Backstage Security - Concert", date: "2026-01-18", staffName: "David Chen", hours: 8, rate: 20 },
-    ],
-    subtotal: 448,
-    vatRate: 20,
-    vat: 89.60,
-    total: 537.60,
-    status: "sent",
-    issueDate: "2026-01-19",
-    dueDate: "2026-02-02",
-  },
-  {
-    id: "3",
-    invoiceNumber: "INV-2026-003",
-    clientName: "Mailbox Tower",
-    clientEmail: "building@mailboxtower.com",
-    clientAddress: "The Mailbox, Birmingham, B1 1RF",
-    clientReference: "MB-W4",
-    lineItems: [
-      { id: "1", description: "Corporate Security - Week 4", date: "2026-01-20", staffName: "Sarah Williams", hours: 40, rate: 15 },
-      { id: "2", description: "Corporate Security - Week 4", date: "2026-01-20", staffName: "Emma Thompson", hours: 40, rate: 15 },
-    ],
-    subtotal: 1200,
-    vatRate: 20,
-    vat: 240,
-    total: 1440,
-    status: "overdue",
-    issueDate: "2026-01-06",
-    dueDate: "2026-01-20",
-  },
-];
-
-// Mock completed shifts that can be turned into invoices
-const mockCompletedShifts = [
-  { id: "s1", venue: "Pryzm", date: "2026-01-25", staff: "Marcus Johnson", hours: 6, rate: 17 },
-  { id: "s2", venue: "Pryzm", date: "2026-01-25", staff: "David Chen", hours: 6, rate: 17 },
-  { id: "s3", venue: "The Grand Club", date: "2026-01-26", staff: "James Wilson", hours: 7, rate: 18 },
-];
 
 function toExportInvoice(invoice: Invoice): InvoiceExport {
   return {
@@ -161,29 +65,23 @@ function toExportInvoice(invoice: Invoice): InvoiceExport {
 }
 
 function manualLineSubtotal(items: ManualLineItem[]): number {
-  return items.reduce((sum, item) => sum + quoteLineTotal(item), 0);
+  return items.reduce((sum, item) => sum + staffLineTotal(item), 0);
 }
 
 function manualToInvoiceLineItems(items: ManualLineItem[], defaultDate: string): InvoiceLineItem[] {
-  return items.map((item, idx) => ({
-    id: String(idx),
-    description: item.description,
-    date: defaultDate,
-    staffName: item.quantity > 1 ? `${item.quantity} staff` : "—",
-    hours: item.quantity * item.hours,
-    rate: item.rate,
-  }));
-}
-
-function nextInvoiceNumber(existing: Invoice[]): string {
-  const year = new Date().getFullYear();
-  const prefix = `INV-${year}-`;
-  const nums = existing
-    .map((inv) => inv.invoiceNumber.match(/INV-\d+-(\d+)/)?.[1])
-    .filter(Boolean)
-    .map((n) => parseInt(n!, 10));
-  const next = (nums.length ? Math.max(...nums) : 0) + 1;
-  return `${prefix}${String(next).padStart(3, "0")}`;
+  return items.map((item, idx) => {
+    const quantity = coerceIntField(item.quantity, 1);
+    const hours = coerceIntField(item.hours, 1);
+    const rate = coerceFloatField(item.rate, 0);
+    return {
+      id: String(idx),
+      description: item.description,
+      date: defaultDate,
+      staffName: quantity > 1 ? `${quantity} staff` : "—",
+      hours: quantity * hours,
+      rate,
+    };
+  });
 }
 
 function buildInvoicePayload(params: {
@@ -197,13 +95,14 @@ function buildInvoicePayload(params: {
   dueDate: string;
   notes?: string;
   source: Invoice["source"];
+  quoteId?: string | null;
   vatRate?: number;
-}): Invoice {
+}): Omit<Invoice, "id"> {
   const subtotal = params.lineItems.reduce((sum, item) => sum + item.hours * item.rate, 0);
   const vatRate = params.vatRate ?? 20;
   const vat = subtotal * (vatRate / 100);
   return {
-    id: String(Date.now() + Math.random()),
+    quoteId: params.quoteId ?? null,
     invoiceNumber: params.invoiceNumber,
     clientName: params.clientName,
     clientEmail: params.clientEmail,
@@ -233,17 +132,20 @@ const emptyManualLine = (): ManualLineItem => ({
 const inputClass =
   "w-full bg-white/5 border border-white/10 rounded-lg px-4 py-2 text-white focus:border-shield-500 focus:outline-none transition text-sm";
 
-export function InvoiceGenerator() {
+export function InvoiceGenerator({ initialQuoteId }: { initialQuoteId?: string | null } = {}) {
   const { data: agency } = useAgencyProfile();
   const agencyName = agency?.name ?? "Your Agency";
-  const [invoices, setInvoices] = useState<Invoice[]>(mockInvoices);
-  const [completedShifts] = useState(mockCompletedShifts);
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [completedShifts, setCompletedShifts] = useState<BillableShift[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [previewInvoice, setPreviewInvoice] = useState<Invoice | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createTab, setCreateTab] = useState<CreateTab>("manual");
   const [selectedShifts, setSelectedShifts] = useState<string[]>([]);
-  const [storedQuotes, setStoredQuotes] = useState<StoredQuote[]>([]);
+  const [storedQuotes, setStoredQuotes] = useState<Quote[]>([]);
   const [selectedQuoteId, setSelectedQuoteId] = useState<string | null>(null);
 
   const defaultDue = useMemo(() => {
@@ -262,51 +164,84 @@ export function InvoiceGenerator() {
     lineItems: [emptyManualLine()] as ManualLineItem[],
   });
 
-  const loadQuotes = useCallback(() => {
+  const reload = useCallback(async () => {
+    if (!agency?.id) return;
     try {
-      const raw = localStorage.getItem(QUOTES_STORAGE_KEY);
-      if (raw) setStoredQuotes(JSON.parse(raw));
-    } catch {
-      setStoredQuotes([]);
+      const [loadedInvoices, loadedQuotes] = await Promise.all([
+        fetchInvoices(),
+        fetchQuotes(),
+      ]);
+      setInvoices(loadedInvoices);
+      setStoredQuotes(loadedQuotes);
+      setCompletedShifts(
+        await fetchBillableShifts(agency.id, invoicedShiftIds(loadedInvoices)),
+      );
+      setError(null);
+    } catch (err) {
+      setError(getUserMessage(err));
+    } finally {
+      setLoading(false);
     }
-  }, []);
+  }, [agency?.id]);
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(INVOICES_STORAGE_KEY);
-      if (stored) setInvoices(JSON.parse(stored));
-    } catch {
-      /* keep defaults */
-    }
-    loadQuotes();
-  }, [loadQuotes]);
+    void reload();
+  }, [reload]);
 
   useEffect(() => {
     if (showCreateModal) {
-      loadQuotes();
       setManualForm((f) => ({
         ...f,
         invoiceNumber: f.invoiceNumber || nextInvoiceNumber(invoices),
       }));
     }
-  }, [showCreateModal, invoices, loadQuotes]);
+  }, [showCreateModal, invoices]);
 
   const billableQuotes = useMemo(
-    () => storedQuotes.filter((q) => q.status === "accepted" || q.status === "sent"),
-    [storedQuotes],
+    () => billableQuotesForInvoice(storedQuotes, invoices),
+    [storedQuotes, invoices],
   );
 
-  const persistInvoices = useCallback((next: Invoice[]) => {
-    setInvoices(next);
-    try {
-      localStorage.setItem(INVOICES_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      /* ignore */
-    }
-  }, []);
+  useEffect(() => {
+    if (!initialQuoteId || loading) return;
+    const quote = billableQuotes.find((q) => q.id === initialQuoteId);
+    if (!quote) return;
+    setShowCreateModal(true);
+    setCreateTab("quotes");
+    setSelectedQuoteId(initialQuoteId);
+  }, [initialQuoteId, loading, billableQuotes]);
 
-  const updateInvoice = (id: string, patch: Partial<Invoice>) => {
-    persistInvoices(invoices.map((inv) => (inv.id === id ? { ...inv, ...patch } : inv)));
+  const updateInvoice = async (
+    id: string,
+    status: Invoice["status"],
+    paidDate?: string,
+  ) => {
+    try {
+      await updateInvoiceStatus(id, status, paidDate);
+      setInvoices((prev) =>
+        prev.map((inv) => (inv.id === id ? { ...inv, status, paidDate } : inv)),
+      );
+    } catch (err) {
+      setError(getUserMessage(err));
+    }
+  };
+
+  const createInvoice = async (payload: Omit<Invoice, "id">) => {
+    if (!agency?.id) {
+      setError("No agency profile is linked to this account.");
+      return false;
+    }
+    setSaving(true);
+    try {
+      await saveInvoice(agency.id, payload);
+      await reload();
+      return true;
+    } catch (err) {
+      setError(getUserMessage(err));
+      return false;
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleDownloadPdf = (invoice: Invoice, e: React.MouseEvent) => {
@@ -319,9 +254,9 @@ export function InvoiceGenerator() {
     setPreviewInvoice(invoice);
   };
 
-  const handleSendInvoice = (invoice: Invoice, e: React.MouseEvent) => {
+  const handleSendInvoice = async (invoice: Invoice, e: React.MouseEvent) => {
     e.stopPropagation();
-    updateInvoice(invoice.id, { status: "sent" });
+    await updateInvoice(invoice.id, "sent");
     const subject = encodeURIComponent(`Invoice ${invoice.invoiceNumber} from ${agencyName}`);
     const body = encodeURIComponent(
       `Hi ${invoice.clientName},\n\nPlease find invoice ${invoice.invoiceNumber} for £${invoice.total.toFixed(2)}.\nDue date: ${new Date(invoice.dueDate).toLocaleDateString("en-GB")}\n\nUse Download PDF in Shield for the full breakdown.\n\nRegards,\n${agencyName}`,
@@ -329,12 +264,9 @@ export function InvoiceGenerator() {
     window.location.href = `mailto:${invoice.clientEmail}?subject=${subject}&body=${body}`;
   };
 
-  const handleMarkPaid = (invoice: Invoice, e: React.MouseEvent) => {
+  const handleMarkPaid = async (invoice: Invoice, e: React.MouseEvent) => {
     e.stopPropagation();
-    updateInvoice(invoice.id, {
-      status: "paid",
-      paidDate: new Date().toISOString().split("T")[0],
-    });
+    await updateInvoice(invoice.id, "paid", new Date().toISOString().split("T")[0]);
   };
 
   const handleSendReminder = (invoice: Invoice, e: React.MouseEvent) => {
@@ -374,68 +306,78 @@ export function InvoiceGenerator() {
     );
   };
 
-  const createInvoiceFromShifts = () => {
+  const createInvoiceFromShifts = async () => {
     const selected = completedShifts.filter((s) => selectedShifts.includes(s.id));
     if (selected.length === 0) return;
 
-    const venues = [...new Set(selected.map((s) => s.venue))];
-    const created: Invoice[] = [];
+    // One invoice per client, since a client will not pay for another's shifts.
+    const clients = [...new Set(selected.map((s) => s.clientName))];
+    const issued: Invoice[] = [...invoices];
 
-    venues.forEach((venue) => {
-      const venueShifts = selected.filter((s) => s.venue === venue);
-      const lineItems = venueShifts.map((s, idx) => ({
-        id: String(idx),
-        description: "Security Services",
-        date: s.date,
-        staffName: s.staff,
-        hours: s.hours,
-        rate: s.rate,
-      }));
+    for (const client of clients) {
+      const clientShifts = selected.filter((s) => s.clientName === client);
+      const payload = buildInvoicePayload({
+        invoiceNumber: nextInvoiceNumber(issued),
+        clientName: client,
+        clientEmail: "",
+        clientAddress: "",
+        clientReference: "",
+        lineItems: clientShifts.map((s, idx) => ({
+          id: String(idx),
+          description: "Security services",
+          date: s.date,
+          staffName: s.staffName,
+          hours: s.hours,
+          rate: s.rate,
+          shiftId: s.id,
+        })),
+        issueDate: new Date().toISOString().split("T")[0],
+        dueDate: defaultDue,
+        source: "shifts",
+      });
 
-      created.push(
-        buildInvoicePayload({
-          invoiceNumber: nextInvoiceNumber([...created, ...invoices]),
-          clientName: venue,
-          clientEmail: `accounts@${venue.toLowerCase().replace(/\s/g, "")}.com`,
-          clientAddress: "",
-          clientReference: "",
-          lineItems,
-          issueDate: new Date().toISOString().split("T")[0],
-          dueDate: defaultDue,
-          source: "shifts",
-        }),
-      );
-    });
+      const ok = await createInvoice(payload);
+      if (!ok) return;
+      issued.push({ ...payload, id: payload.invoiceNumber });
+    }
 
-    persistInvoices([...created, ...invoices]);
     setSelectedShifts([]);
     setShowCreateModal(false);
   };
 
-  const createInvoiceFromQuote = () => {
+  const createInvoiceFromQuote = async () => {
     const quote = billableQuotes.find((q) => q.id === selectedQuoteId);
     if (!quote) return;
 
     const lineItems = manualToInvoiceLineItems(quote.lineItems, quote.eventDate);
-    const invoice = buildInvoicePayload({
-      invoiceNumber: nextInvoiceNumber(invoices),
-      clientName: quote.clientName,
-      clientEmail: quote.clientEmail,
-      clientAddress: quote.clientAddress ?? "",
-      clientReference: quote.clientReference ?? quote.id,
-      lineItems,
-      issueDate: new Date().toISOString().split("T")[0],
-      dueDate: defaultDue,
-      notes: `Event: ${quote.eventName} (${new Date(quote.eventDate).toLocaleDateString("en-GB")})`,
-      source: "quote",
-    });
+    const created = await createInvoice(
+      buildInvoicePayload({
+        invoiceNumber: nextInvoiceNumber(invoices),
+        clientName: quote.clientName,
+        clientEmail: quote.clientEmail,
+        clientAddress: quote.clientAddress ?? "",
+        clientReference: quote.clientReference || quote.quoteNumber,
+        lineItems,
+        issueDate: new Date().toISOString().split("T")[0],
+        dueDate: defaultDue,
+        notes: quote.eventDate
+          ? `Event: ${quote.eventName} (${new Date(quote.eventDate).toLocaleDateString("en-GB")})`
+          : `Event: ${quote.eventName}`,
+        source: "quote",
+        quoteId: quote.id,
+      }),
+    );
 
-    persistInvoices([invoice, ...invoices]);
+    if (!created) return;
     setSelectedQuoteId(null);
     setShowCreateModal(false);
   };
 
-  const updateManualLine = (id: string, field: keyof ManualLineItem, value: string | number) => {
+  const updateManualLine = (
+    id: string,
+    field: keyof ManualLineItem,
+    value: string | NumericField,
+  ) => {
     setManualForm((f) => ({
       ...f,
       lineItems: f.lineItems.map((item) =>
@@ -444,24 +386,26 @@ export function InvoiceGenerator() {
     }));
   };
 
-  const createManualInvoice = () => {
+  const createManualInvoice = async () => {
     if (!manualForm.clientName.trim()) return;
 
     const lineItems = manualToInvoiceLineItems(manualForm.lineItems, manualForm.issueDate);
-    const invoice = buildInvoicePayload({
-      invoiceNumber: manualForm.invoiceNumber || nextInvoiceNumber(invoices),
-      clientName: manualForm.clientName,
-      clientEmail: manualForm.clientEmail,
-      clientAddress: manualForm.clientAddress,
-      clientReference: manualForm.clientReference,
-      lineItems,
-      issueDate: manualForm.issueDate,
-      dueDate: manualForm.dueDate,
-      notes: manualForm.notes || undefined,
-      source: "manual",
-    });
+    const created = await createInvoice(
+      buildInvoicePayload({
+        invoiceNumber: manualForm.invoiceNumber || nextInvoiceNumber(invoices),
+        clientName: manualForm.clientName,
+        clientEmail: manualForm.clientEmail,
+        clientAddress: manualForm.clientAddress,
+        clientReference: manualForm.clientReference,
+        lineItems,
+        issueDate: manualForm.issueDate,
+        dueDate: manualForm.dueDate,
+        notes: manualForm.notes || undefined,
+        source: "manual",
+      }),
+    );
 
-    persistInvoices([invoice, ...invoices]);
+    if (!created) return;
     setShowCreateModal(false);
     setManualForm({
       invoiceNumber: "",
@@ -501,6 +445,12 @@ export function InvoiceGenerator() {
         </motion.button>
       </div>
 
+      {error && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+          {error}
+        </div>
+      )}
+
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="glass rounded-xl p-4">
@@ -530,7 +480,8 @@ export function InvoiceGenerator() {
             </div>
             <div className="flex-1">
               <p className="font-medium text-white">
-                {completedShifts.length} completed shifts not yet invoiced
+                {completedShifts.length} completed shift
+                {completedShifts.length === 1 ? "" : "s"} not yet invoiced
               </p>
               <p className="text-sm text-zinc-400">
                 £{completedShifts.reduce((sum, s) => sum + (s.hours * s.rate), 0).toLocaleString()} in unbilled work
@@ -705,31 +656,79 @@ export function InvoiceGenerator() {
                       />
                       <input
                         type="number"
+                        inputMode="numeric"
                         className={`col-span-4 sm:col-span-2 ${inputClass} !py-2 text-center`}
                         value={item.quantity}
-                        onChange={(e) => updateManualLine(item.id, "quantity", parseInt(e.target.value) || 0)}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw === "") {
+                            updateManualLine(item.id, "quantity", "");
+                            return;
+                          }
+                          const n = parseInt(raw, 10);
+                          if (!Number.isNaN(n) && n >= 0) {
+                            updateManualLine(item.id, "quantity", n);
+                          }
+                        }}
+                        onBlur={() => {
+                          if (coerceIntField(item.quantity, 1) < 1) {
+                            updateManualLine(item.id, "quantity", 1);
+                          }
+                        }}
                         aria-label="Staff count"
                         min={1}
                       />
                       <input
                         type="number"
+                        inputMode="numeric"
                         className={`col-span-4 sm:col-span-2 ${inputClass} !py-2 text-center`}
                         value={item.hours}
-                        onChange={(e) => updateManualLine(item.id, "hours", parseInt(e.target.value) || 0)}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw === "") {
+                            updateManualLine(item.id, "hours", "");
+                            return;
+                          }
+                          const n = parseInt(raw, 10);
+                          if (!Number.isNaN(n) && n >= 0) {
+                            updateManualLine(item.id, "hours", n);
+                          }
+                        }}
+                        onBlur={() => {
+                          if (coerceIntField(item.hours, 1) < 1) {
+                            updateManualLine(item.id, "hours", 1);
+                          }
+                        }}
                         aria-label="Hours"
                         min={1}
                       />
                       <input
                         type="number"
+                        inputMode="decimal"
                         className={`col-span-4 sm:col-span-2 ${inputClass} !py-2 text-center`}
                         value={item.rate}
-                        onChange={(e) => updateManualLine(item.id, "rate", parseFloat(e.target.value) || 0)}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw === "") {
+                            updateManualLine(item.id, "rate", "");
+                            return;
+                          }
+                          const n = parseFloat(raw);
+                          if (!Number.isNaN(n) && n >= 0) {
+                            updateManualLine(item.id, "rate", n);
+                          }
+                        }}
+                        onBlur={() => {
+                          if (coerceFloatField(item.rate, 0) <= 0) {
+                            updateManualLine(item.id, "rate", 15);
+                          }
+                        }}
                         aria-label="Hourly rate"
                         min={0}
                         step={0.5}
                       />
                       <span className="col-span-3 sm:col-span-1 text-right text-sm text-emerald-400 tabular-nums">
-                        £{quoteLineTotal(item).toFixed(0)}
+                        £{staffLineTotal(item).toFixed(0)}
                       </span>
                       <button
                         type="button"
@@ -769,11 +768,11 @@ export function InvoiceGenerator() {
                 <motion.button
                   type="button"
                   onClick={createManualInvoice}
-                  disabled={!manualForm.clientName.trim()}
+                  disabled={saving || !manualForm.clientName.trim()}
                   className="bg-shield-500 hover:bg-shield-600 disabled:bg-zinc-700 text-white px-6 py-2 rounded-xl font-medium"
                   whileTap={{ scale: 0.98 }}
                 >
-                  Create invoice
+                  {saving ? "Saving…" : "Create invoice"}
                 </motion.button>
               </div>
             </div>
@@ -782,12 +781,12 @@ export function InvoiceGenerator() {
           {createTab === "quotes" && (
             <div>
               <p className="text-sm text-zinc-400 mb-4">
-                Turn a sent or accepted quote into a draft invoice. Client details and line items
-                carry over automatically.
+                Turn a quote into a draft invoice. Client details and line items carry over
+                automatically — draft, sent, and accepted quotes are all eligible.
               </p>
               {billableQuotes.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-white/10 p-8 text-center text-sm text-zinc-500">
-                  No sent or accepted quotes yet. Create a quote first, or use a manual invoice.
+                  No quotes available to invoice. Create a quote first, or use a manual invoice.
                 </div>
               ) : (
                 <div className="space-y-2 mb-6 max-h-72 overflow-y-auto">
@@ -809,7 +808,7 @@ export function InvoiceGenerator() {
                             <p className="font-medium text-white">{quote.clientName}</p>
                             <p className="text-sm text-zinc-400">{quote.eventName}</p>
                             <p className="text-xs text-zinc-500 mt-1">
-                              {quote.id}
+                              {quote.quoteNumber}
                               {quote.clientReference ? ` · Ref: ${quote.clientReference}` : ""} ·{" "}
                               {quote.status}
                             </p>
@@ -828,11 +827,11 @@ export function InvoiceGenerator() {
                 <motion.button
                   type="button"
                   onClick={createInvoiceFromQuote}
-                  disabled={!selectedQuoteId}
+                  disabled={saving || !selectedQuoteId}
                   className="bg-shield-500 hover:bg-shield-600 disabled:bg-zinc-700 text-white px-6 py-2 rounded-xl font-medium"
                   whileTap={{ scale: 0.98 }}
                 >
-                  Create from quote
+                  {saving ? "Saving…" : "Create from quote"}
                 </motion.button>
               </div>
             </div>
@@ -868,9 +867,9 @@ export function InvoiceGenerator() {
                         )}
                       </div>
                       <div className="flex-1">
-                        <p className="font-medium text-white">{shift.venue}</p>
+                        <p className="font-medium text-white">{shift.clientName}</p>
                         <p className="text-sm text-zinc-400">
-                          {shift.staff} • {new Date(shift.date).toLocaleDateString("en-GB")} • {shift.hours}hrs
+                          {shift.staffName} • {new Date(shift.date).toLocaleDateString("en-GB")} • {shift.hours}hrs
                         </p>
                       </div>
                       <p className="font-semibold text-emerald-400">
@@ -902,12 +901,12 @@ export function InvoiceGenerator() {
                 <motion.button
                   type="button"
                   onClick={createInvoiceFromShifts}
-                  disabled={selectedShifts.length === 0}
+                  disabled={saving || selectedShifts.length === 0}
                   className="bg-shield-500 hover:bg-shield-600 disabled:bg-zinc-700 disabled:cursor-not-allowed text-white px-6 py-2 rounded-xl font-medium transition"
                   whileHover={{ scale: selectedShifts.length > 0 ? 1.02 : 1 }}
                   whileTap={{ scale: selectedShifts.length > 0 ? 0.98 : 1 }}
                 >
-                  Generate invoice
+                  {saving ? "Saving…" : "Generate invoice"}
                 </motion.button>
               </div>
             </>
@@ -918,6 +917,17 @@ export function InvoiceGenerator() {
       {/* Invoices List */}
       <div className="space-y-4">
         <h3 className="text-lg font-semibold text-white">Recent Invoices</h3>
+        {loading && (
+          <div className="glass rounded-xl p-8 text-center text-zinc-400">Loading invoices…</div>
+        )}
+        {!loading && invoices.length === 0 && (
+          <div className="glass rounded-xl p-8 text-center">
+            <p className="text-white">No invoices yet</p>
+            <p className="mt-2 text-sm text-zinc-400">
+              Create one manually, from an accepted quote, or from completed shifts.
+            </p>
+          </div>
+        )}
         {invoices.map(invoice => (
           <div
             key={invoice.id}
@@ -931,6 +941,11 @@ export function InvoiceGenerator() {
                   <span className={`text-xs px-2 py-1 rounded-full ${getStatusColor(invoice.status)}`}>
                     {invoice.status}
                   </span>
+                  {invoice.requestedByVenue ? (
+                    <span className="text-xs px-2 py-1 rounded-full bg-purple-500/20 text-purple-300">
+                      Requested by venue
+                    </span>
+                  ) : null}
                 </div>
                 <h3 className="text-lg font-semibold text-white">{invoice.clientName}</h3>
                 {invoice.clientReference ? (
@@ -940,6 +955,9 @@ export function InvoiceGenerator() {
                   {invoice.lineItems.length} line item{invoice.lineItems.length > 1 ? "s" : ""} • 
                   Issued {new Date(invoice.issueDate).toLocaleDateString("en-GB")}
                 </p>
+                {invoice.requestedByVenue && invoice.requestNotes ? (
+                  <p className="text-xs text-purple-300/80 mt-0.5">“{invoice.requestNotes}”</p>
+                ) : null}
                 {invoice.status === "overdue" && (
                   <p className="text-sm text-red-400 mt-1">
                     ⚠️ Overdue by {Math.floor((Date.now() - new Date(invoice.dueDate).getTime()) / (1000 * 60 * 60 * 24))} days

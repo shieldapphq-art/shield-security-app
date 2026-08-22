@@ -17,13 +17,20 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { colors, typography, spacing, radius } from "../theme";
+import { roleLabel } from "../lib/roles";
 import { supabase } from "../lib/supabase";
 import { getProfileIdAndRole, getPersonnelId, isPersonnelVerified, isPersonnelBankConnected } from "../lib/auth";
 import { safeHaptic } from "../lib/haptics";
 import { getApiBaseUrl } from "../lib/api";
 import { getClaimAvailabilityWarning } from "../lib/shiftAvailabilityClaimCheck";
 import { claimShiftWithLocation } from "../lib/shiftClaim";
-import { isClaimableOnMarketplace } from "../lib/shiftMarketplace";
+import {
+  bookingDayHoldKey,
+  excludeBookingsGuardHolds,
+  groupOpenShifts,
+  isClaimableOnMarketplace,
+  type GroupedShift,
+} from "../lib/shiftMarketplace";
 import { bookingDisplayName } from "../lib/bookingDisplay";
 import { locationSummaryOneLine } from "../lib/bookingLocation";
 import { ScheduledShifts } from "../components/ScheduledShifts";
@@ -45,6 +52,9 @@ interface Shift {
   brief_notes?: string | null;
 }
 
+/** One job on the board, standing for every identical open slot behind it. */
+type AvailableJob = GroupedShift<Shift>;
+
 function extractAttireRequirement(briefNotes?: string | null): string | null {
   if (!briefNotes) return null;
   const match = briefNotes.match(/Attire requirement:\s*(.+)/i);
@@ -61,8 +71,8 @@ export default function JobsScreen() {
 
 function JobsScreenContent() {
   const insets = useSafeAreaInsets();
-  const [availableShifts, setAvailableShifts] = useState<Shift[]>([]);
-  const [myShifts, setMyShifts] = useState<Shift[]>([]);
+  const [availableShifts, setAvailableShifts] = useState<AvailableJob[]>([]);
+  const [scheduledRefreshKey, setScheduledRefreshKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [claiming, setClaiming] = useState<string | null>(null);
@@ -138,32 +148,11 @@ function JobsScreenContent() {
       
       console.log("📦 Jobs: Available shifts:", available?.length, "Error:", availableError?.message);
 
-      // Fetch my CONFIRMED shifts (open-board claims). Agency-rostered shifts
-      // are surfaced separately by the ScheduledShifts section above, so we
-      // exclude any shift that has an active assignment to avoid showing it twice.
-      const { data: assignedRows } = await supabase
-        .from("shift_assignments")
-        .select("shift_id")
-        .eq("personnel_id", personnelId)
-        .in("status", ["pending", "accepted"]);
-      const assignedShiftIds = new Set(
-        (assignedRows || []).map((r: any) => r.shift_id).filter(Boolean),
-      );
-
-      const { data: mineRaw, error: mineError } = await supabase
-        .from("shifts")
-        .select("id, booking_id, role, hourly_rate, scheduled_start, scheduled_end, created_at")
-        .eq("personnel_id", personnelId)
-        .gte("scheduled_end", new Date().toISOString())
-        .in("status", ["accepted", "checked_in"]);
-
-      const mine = (mineRaw || []).filter((s: any) => !assignedShiftIds.has(s.id));
-
-      console.log("📦 Jobs: My shifts:", mine?.length, "Error:", mineError?.message);
-
-      // Get booking details
-      const allShifts = [...(available || []), ...(mine || [])];
-      const bookingIds = [...new Set(allShifts.map((s) => s.booking_id).filter(Boolean))];
+      // The guard's own shifts are rendered by ScheduledShifts, which owns that
+      // list for both this screen and Explore.
+      const bookingIds = [
+        ...new Set((available || []).map((s) => s.booking_id).filter(Boolean)),
+      ];
 
       let bookingsMap: Record<string, any> = {};
       if (bookingIds.length > 0) {
@@ -301,8 +290,26 @@ function JobsScreenContent() {
         }
       }
 
+      // One slot per booking *day* — other days of a multi-day event stay open.
+      let heldBookingDays = new Set<string>();
+      if (bookingIds.length > 0) {
+        const { data: heldRows } = await supabase
+          .from("shifts")
+          .select("booking_id, scheduled_start")
+          .eq("personnel_id", personnelId)
+          .in("booking_id", bookingIds)
+          .in("status", ["pending", "accepted", "checked_in"]);
+        heldBookingDays = new Set(
+          (heldRows || [])
+            .filter((r: { booking_id?: string; scheduled_start?: string }) => r.booking_id && r.scheduled_start)
+            .map((r: { booking_id: string; scheduled_start: string }) =>
+              bookingDayHoldKey(r.booking_id, r.scheduled_start),
+            ),
+        );
+      }
+
       const nowMs = Date.now();
-      const sortedAvailable = (available || [])
+      const claimable = (available || [])
         .filter((s) => {
           const booking = bookingsMap[s.booking_id] || {};
           return isClaimableOnMarketplace(
@@ -322,16 +329,20 @@ function JobsScreenContent() {
             },
           );
         })
-        .map(formatShift)
-        .sort((a, b) => {
-          if (b.hourly_rate !== a.hourly_rate) return b.hourly_rate - a.hourly_rate;
-          const bCreated = b.created_at ? new Date(b.created_at).getTime() : 0;
-          const aCreated = a.created_at ? new Date(a.created_at).getTime() : 0;
-          if (bCreated !== aCreated) return bCreated - aCreated;
-          return new Date(a.scheduled_start).getTime() - new Date(b.scheduled_start).getTime();
-        });
+        .map(formatShift);
+
+      // Collapse a booking's identical slots into one listing — a job needing
+      // 18 guards is 18 shift rows, but it is still one job to the guard.
+      const sortedAvailable = groupOpenShifts(
+        excludeBookingsGuardHolds(claimable, heldBookingDays),
+      ).sort((a, b) => {
+        if (b.hourly_rate !== a.hourly_rate) return b.hourly_rate - a.hourly_rate;
+        const bCreated = b.created_at ? new Date(b.created_at).getTime() : 0;
+        const aCreated = a.created_at ? new Date(a.created_at).getTime() : 0;
+        if (bCreated !== aCreated) return bCreated - aCreated;
+        return new Date(a.scheduled_start).getTime() - new Date(b.scheduled_start).getTime();
+      });
       setAvailableShifts(sortedAvailable);
-      setMyShifts((mine || []).map(formatShift));
     } catch (e) {
       console.error("Error loading jobs:", e);
     } finally {
@@ -378,7 +389,7 @@ function JobsScreenContent() {
     return ((new Date(end).getTime() - new Date(start).getTime()) / 3600000).toFixed(1);
   };
 
-  const claimShift = async (shift: Shift) => {
+  const claimShift = async (shift: AvailableJob) => {
     if (!personnel || !supabase) return;
 
     const verified = await isPersonnelVerified(supabase, personnel.id);
@@ -430,7 +441,22 @@ function JobsScreenContent() {
 
               if (!supabase) return;
               try {
-                await claimShiftWithLocation(shift.id, personnel.id);
+                // The listing covers several identical slots, so losing the
+                // race on one just means taking the next one.
+                let claimed = false;
+                let lastError: unknown = null;
+                for (const slotId of shift.shift_ids) {
+                  try {
+                    await claimShiftWithLocation(slotId, personnel.id);
+                    claimed = true;
+                    break;
+                  } catch (slotError: any) {
+                    lastError = slotError;
+                    const slotMsg = String(slotError?.message || "").toLowerCase();
+                    if (!slotMsg.includes("already been claimed")) break;
+                  }
+                }
+                if (!claimed) throw lastError;
 
                 safeHaptic("success");
 
@@ -463,7 +489,7 @@ function JobsScreenContent() {
                     user_id: ownerUserId,
                     type: "shift",
                     title: "✅ Shift Confirmed!",
-                    body: `${personnel.display_name} accepted the ${shift.role} shift for ${shift.event_name}`,
+                    body: `${personnel.display_name} accepted the ${roleLabel(shift.role)} shift for ${shift.event_name}`,
                     data: { booking_id: shift.booking_id },
                   });
                 }
@@ -476,8 +502,20 @@ function JobsScreenContent() {
                   console.log("Mission Control chat (non-critical):", chatErr);
                 }
 
-                setAvailableShifts((prev) => prev.filter((s) => s.id !== shift.id));
-                setMyShifts((prev) => [...prev, shift]);
+                // Hide only this day's remaining parallel slots — other days stay.
+                const claimedDayKey = bookingDayHoldKey(
+                  shift.booking_id,
+                  shift.scheduled_start,
+                );
+                setAvailableShifts((prev) =>
+                  prev.filter(
+                    (s) =>
+                      bookingDayHoldKey(s.booking_id, s.scheduled_start) !==
+                      claimedDayKey,
+                  ),
+                );
+                // Pull the shift into My Shifts now rather than on the next poll.
+                setScheduledRefreshKey((k) => k + 1);
 
                 Alert.alert("✅ Shift Claimed!", "You're confirmed for this job. Mission Control is now active!");
                 setTab("my-shifts");
@@ -486,7 +524,18 @@ function JobsScreenContent() {
                 const msg = String(e?.message || "");
                 if (msg.toLowerCase().includes("already been claimed")) {
                   safeHaptic("error");
-                  Alert.alert("Too Slow!", "This shift was just claimed by another guard.");
+                  Alert.alert(
+                    "Too Slow!",
+                    shift.positions > 1
+                      ? "Every position on this job has just been filled."
+                      : "This shift was just claimed by another guard.",
+                  );
+                  setAvailableShifts((prev) => prev.filter((s) => s.id !== shift.id));
+                  setClaiming(null);
+                  return;
+                }
+                if (msg.toLowerCase().includes("already on this job")) {
+                  Alert.alert("Already booked", msg);
                   setAvailableShifts((prev) => prev.filter((s) => s.id !== shift.id));
                   setClaiming(null);
                   return;
@@ -615,7 +664,7 @@ function JobsScreenContent() {
         <View style={styles.liveBanner}>
           <View style={styles.liveDot} />
           <Text style={styles.liveText}>
-            {availableShifts.length} shift{availableShifts.length !== 1 ? "s" : ""} available - claim now!
+            {availableShifts.length} job{availableShifts.length !== 1 ? "s" : ""} available - claim now!
           </Text>
         </View>
       )}
@@ -641,7 +690,7 @@ function JobsScreenContent() {
           }}
         >
           <Text style={[styles.tabText, tab === "my-shifts" && styles.tabTextActive]}>
-            My Shifts ({myShifts.length + scheduledCount})
+            My Shifts ({scheduledCount})
           </Text>
         </TouchableOpacity>
       </View>
@@ -702,8 +751,15 @@ function JobsScreenContent() {
                           </Text>
                         </View>
                         <View style={styles.detailChip}>
-                          <Text style={styles.detailChipText}>{shift.role}</Text>
+                          <Text style={styles.detailChipText}>{roleLabel(shift.role)}</Text>
                         </View>
+                        {shift.positions > 1 ? (
+                          <View style={styles.positionsChip}>
+                            <Text style={styles.positionsChipText}>
+                              👥 {shift.positions} spots left
+                            </Text>
+                          </View>
+                        ) : null}
                         {shift.attire_requirement ? (
                           <View style={styles.attireChip}>
                             <Text style={styles.attireChipText}>👔 {shift.attire_requirement}</Text>
@@ -730,77 +786,12 @@ function JobsScreenContent() {
           </>
         )}
 
-        {/* My Shifts */}
+        {/* My Shifts — claimed and agency-rostered alike */}
         {tab === "my-shifts" && (
-          <>
-            {/* Agency-scheduled shifts awaiting accept/decline */}
-            <ScheduledShifts hideWhenEmpty onCountChange={setScheduledCount} />
-
-            {myShifts.length === 0 ? (
-              scheduledCount === 0 ? (
-                <View style={styles.emptyState}>
-                  <Text style={styles.emptyIcon}>🗓️</Text>
-                  <Text style={styles.emptyTitle}>No upcoming shifts</Text>
-                  <Text style={styles.emptySubtitle}>Claim a shift from the Available tab</Text>
-                </View>
-              ) : null
-            ) : (
-              myShifts.map((shift) => {
-                const hours = getHours(shift.scheduled_start, shift.scheduled_end);
-                const pay = (shift.hourly_rate * parseFloat(hours)).toFixed(0);
-
-                return (
-                  <TouchableOpacity
-                    key={shift.id}
-                    style={styles.myShiftCard}
-                    activeOpacity={0.9}
-                    onPress={() => router.push(`/job/${shift.id}`)}
-                  >
-                    <View style={styles.confirmedBadge}>
-                      <Text style={styles.confirmedBadgeText}>CONFIRMED</Text>
-                    </View>
-
-                    <View style={styles.shiftHeader}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.shiftTitle}>{shift.event_name}</Text>
-                        <Text style={styles.shiftVenue}>
-                          {shift.venue_name} • {shift.venue_city}
-                        </Text>
-                        {shift.address_line ? (
-                          <Text style={styles.shiftAddress} numberOfLines={2}>
-                            📍 {shift.address_line}
-                          </Text>
-                        ) : null}
-                      </View>
-                      <View style={styles.payContainer}>
-                        <Text style={styles.payAmount}>£{pay}</Text>
-                        <Text style={styles.payRate}>{hours}h</Text>
-                      </View>
-                    </View>
-
-                    <View style={styles.shiftDetails}>
-                      <View style={styles.myShiftChip}>
-                        <Text style={styles.myShiftChipText}>📅 {formatDate(shift.scheduled_start)}</Text>
-                      </View>
-                      <View style={styles.myShiftChip}>
-                        <Text style={styles.myShiftChipText}>
-                          🕐 {formatTime(shift.scheduled_start)} - {formatTime(shift.scheduled_end)}
-                        </Text>
-                      </View>
-                      <View style={styles.myShiftChip}>
-                        <Text style={styles.myShiftChipText}>{shift.role}</Text>
-                      </View>
-                      {shift.attire_requirement ? (
-                        <View style={styles.myShiftChip}>
-                          <Text style={styles.myShiftChipText}>👔 {shift.attire_requirement}</Text>
-                        </View>
-                      ) : null}
-                    </View>
-                  </TouchableOpacity>
-                );
-              })
-            )}
-          </>
+          <ScheduledShifts
+            onCountChange={setScheduledCount}
+            refreshKey={scheduledRefreshKey}
+          />
         )}
 
         <View style={{ height: insets.bottom + 20 }} />
@@ -1013,6 +1004,20 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "600",
   },
+  positionsChip: {
+    backgroundColor: "rgba(16, 185, 129, 0.15)",
+    borderWidth: 1,
+    borderColor: "rgba(52, 211, 153, 0.35)",
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+  },
+  positionsChipText: {
+    ...typography.body,
+    color: "#6EE7B7",
+    fontSize: 13,
+    fontWeight: "600",
+  },
   claimButton: {
     backgroundColor: "#10B981",
     paddingVertical: spacing.lg,
@@ -1025,37 +1030,5 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: "bold",
     color: "#000",
-  },
-  myShiftCard: {
-    backgroundColor: "rgba(16, 185, 129, 0.1)",
-    borderWidth: 1,
-    borderColor: "rgba(16, 185, 129, 0.3)",
-    borderRadius: radius.xl,
-    padding: spacing.lg,
-    marginBottom: spacing.md,
-  },
-  confirmedBadge: {
-    alignSelf: "flex-start",
-    backgroundColor: "#10B981",
-    paddingVertical: spacing.xs,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.full,
-    marginBottom: spacing.md,
-  },
-  confirmedBadgeText: {
-    fontSize: 12,
-    fontWeight: "bold",
-    color: "#000",
-  },
-  myShiftChip: {
-    backgroundColor: "rgba(0, 0, 0, 0.3)",
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.md,
-  },
-  myShiftChipText: {
-    ...typography.body,
-    color: colors.text,
-    fontSize: 14,
   },
 });

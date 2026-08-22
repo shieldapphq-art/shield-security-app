@@ -9,9 +9,16 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { supabase } from "../../lib/supabase";
-import { colors, typography, spacing, radius } from "../../theme";
+import { colors, typography, spacing } from "../../theme";
+import {
+  AGENCY_TAB_BAR_SPACE,
+  AgencyMenuGroup,
+  AgencyMenuItem,
+  AgencyScreenHeader,
+  AgencySectionTitle,
+  AgencySurface,
+} from "../../components/agency/AgencyChrome";
 import { useAgencyId } from "../../hooks/useAgencyId";
 import { tracked } from "../../stores/useConnectivityStore";
 import { reportError } from "../../lib/monitoring";
@@ -22,11 +29,9 @@ import {
   formatDateTime,
   type AgencyNotification,
 } from "../../lib/agency";
-
-const TAB_BAR_SPACE = 120;
+import { notificationRoute } from "../../lib/agency/attentionInbox";
 
 export default function AgencyMore() {
-  const insets = useSafeAreaInsets();
   const { agencyName, userId } = useAgencyId();
   const { unreadCount: unreadMessages } = useUnreadMessages();
   const [loading, setLoading] = useState(true);
@@ -61,8 +66,8 @@ export default function AgencyMore() {
       setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, is_read: true } : x)));
       await markNotificationRead(n.id);
     }
-    const bookingId = n.data?.booking_id as string | undefined;
-    if (bookingId) router.push(`/agency/booking/${bookingId}`);
+    const route = notificationRoute(n);
+    if (route) router.push(route as never);
   }, []);
 
   const signOut = useCallback(async () => {
@@ -74,13 +79,15 @@ export default function AgencyMore() {
   }, []);
 
   const unread = notifications.filter((n) => !n.is_read);
+  const previewNotes = notifications.slice(0, 5);
 
   return (
     <View style={styles.container}>
-      <View style={{ paddingTop: insets.top + spacing.lg, paddingHorizontal: spacing.lg }}>
-        <Text style={styles.title}>More</Text>
-        <Text style={styles.subtitle}>{agencyName ?? "Your agency"}</Text>
-      </View>
+      <AgencyScreenHeader
+        eyebrow="Agency hub"
+        title="More"
+        subtitle={agencyName ?? "Your agency"}
+      />
 
       {loading ? (
         <View style={styles.centered}>
@@ -88,48 +95,48 @@ export default function AgencyMore() {
         </View>
       ) : (
         <ScrollView
-          contentContainerStyle={{ padding: spacing.lg, paddingBottom: TAB_BAR_SPACE }}
+          contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: AGENCY_TAB_BAR_SPACE }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
         >
-          <Text style={styles.sectionTitle}>Menu</Text>
-          <View style={styles.menuCard}>
-            <MenuRow icon="⚡" label="Cover" hint="Fill empty shifts" onPress={() => router.push("/agency/cover" as never)} />
-            <MenuRow icon="🔎" label="Find staff" hint="Scout the network" onPress={() => router.push("/agency/find-staff" as never)} />
-            <MenuRow
+          <AgencySectionTitle title="Menu" />
+          <AgencyMenuGroup>
+            <AgencyMenuItem icon="💷" label="Quotes & invoices" onPress={() => router.push("/agency/billing" as never)} />
+            <AgencyMenuItem icon="🔔" label="Attention inbox" hint="SOS, cover, attendance" onPress={() => router.push("/agency/attention" as never)} />
+            <AgencyMenuItem icon="📋" label="Incidents & reports" onPress={() => router.push("/agency/incidents" as never)} />
+            <AgencyMenuItem icon="⚡" label="Cover" hint="Fill empty shifts" onPress={() => router.push("/agency/cover" as never)} />
+            <AgencyMenuItem icon="🔎" label="Find staff" hint="Scout the network" onPress={() => router.push("/agency/find-staff" as never)} />
+            <AgencyMenuItem
               icon="💬"
               label="Mission control"
               hint={unreadMessages > 0 ? undefined : "Group chats"}
               badge={unreadMessages}
               onPress={() => router.push("/agency/mission-control" as never)}
             />
-            <MenuRow icon="🗺️" label="Live map" hint="All guards on one map" onPress={() => router.push("/agency/live-map" as never)} />
-            <MenuRow icon="🗓️" label="Schedule shifts" onPress={() => router.push("/agency/scheduler")} />
-            <MenuRow icon="📢" label="Post a job" onPress={() => router.push("/agency/post-job")} />
-            <MenuRow icon="⚙️" label="Agency settings" onPress={() => router.push("/agency/settings")} last />
-          </View>
+            <AgencyMenuItem icon="🗺️" label="Live map" hint="All guards on one map" onPress={() => router.push("/agency/live-map" as never)} />
+            <AgencyMenuItem icon="🗓️" label="Schedule shifts" onPress={() => router.push("/agency/scheduler")} />
+            <AgencyMenuItem icon="📢" label="Post a job" onPress={() => router.push("/agency/post-job")} />
+            <AgencyMenuItem icon="⚙️" label="Agency settings" onPress={() => router.push("/agency/settings")} last />
+          </AgencyMenuGroup>
 
-          <View style={styles.inboxHeader}>
-            <Text style={styles.sectionTitle}>Attention inbox</Text>
-            {unread.length > 0 && (
-              <View style={styles.unreadPill}>
-                <Text style={styles.unreadPillText}>{unread.length} new</Text>
-              </View>
-            )}
-          </View>
+          <AgencySectionTitle
+            title="Recent alerts"
+            actionLabel={unread.length > 0 ? `View all (${unread.length})` : "View all"}
+            onAction={() => router.push("/agency/attention" as never)}
+          />
 
-          {notifications.length === 0 ? (
-            <View style={styles.emptyCard}>
+          {previewNotes.length === 0 ? (
+            <AgencySurface>
               <Text style={styles.emptyText}>You&apos;re all caught up.</Text>
-            </View>
+            </AgencySurface>
           ) : (
-            notifications.map((n) => (
-              <TouchableOpacity
+            previewNotes.map((n) => (
+              <AgencySurface
                 key={n.id}
-                style={[styles.noteRow, !n.is_read && styles.noteRowUnread]}
-                activeOpacity={0.8}
+                accent={!n.is_read}
+                style={styles.noteRow}
                 onPress={() => onNotificationPress(n)}
               >
-                {!n.is_read && <View style={styles.noteDot} />}
+                {!n.is_read ? <View style={styles.noteDot} /> : null}
                 <View style={{ flex: 1 }}>
                   <Text style={styles.noteTitle} numberOfLines={1}>
                     {n.title ?? "Notification"}
@@ -141,7 +148,7 @@ export default function AgencyMore() {
                   ) : null}
                   <Text style={styles.noteTime}>{formatDateTime(n.created_at)}</Text>
                 </View>
-              </TouchableOpacity>
+              </AgencySurface>
             ))
           )}
 
@@ -154,75 +161,11 @@ export default function AgencyMore() {
   );
 }
 
-function MenuRow({
-  icon,
-  label,
-  hint,
-  badge,
-  onPress,
-  last,
-}: {
-  icon: string;
-  label: string;
-  hint?: string;
-  badge?: number;
-  onPress: () => void;
-  last?: boolean;
-}) {
-  return (
-    <TouchableOpacity style={[styles.menuRow, !last && styles.menuRowBorder]} activeOpacity={0.7} onPress={onPress}>
-      <Text style={styles.menuIcon}>{icon}</Text>
-      <Text style={styles.menuLabel}>{label}</Text>
-      {badge !== undefined && badge > 0 ? (
-        <View style={styles.menuBadge}>
-          <Text style={styles.menuBadgeText}>{badge > 99 ? "99+" : badge}</Text>
-        </View>
-      ) : null}
-      {hint ? <Text style={styles.menuHint}>{hint}</Text> : null}
-      <Text style={styles.chevron}>›</Text>
-    </TouchableOpacity>
-  );
-}
-
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
+  container: { flex: 1, backgroundColor: "transparent" },
   centered: { flex: 1, alignItems: "center", justifyContent: "center", paddingTop: 80 },
-  title: { ...typography.display, color: colors.text },
-  subtitle: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
-  sectionTitle: { ...typography.label, color: colors.textMuted, textTransform: "uppercase", letterSpacing: 1, marginBottom: spacing.sm, marginTop: spacing.lg },
-  menuCard: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, overflow: "hidden" },
-  menuRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.lg },
-  menuRowBorder: { borderBottomWidth: 1, borderBottomColor: colors.borderMuted },
-  menuIcon: { fontSize: 20, width: 26, textAlign: "center" },
-  menuLabel: { ...typography.body, color: colors.text, flex: 1 },
-  menuHint: { ...typography.caption, color: colors.textMuted },
-  menuBadge: {
-    minWidth: 20,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: radius.full,
-    backgroundColor: colors.error,
-    alignItems: "center",
-  },
-  menuBadgeText: { fontSize: 11, fontWeight: "800", color: colors.text },
-  chevron: { ...typography.title, color: colors.textMuted },
-  inboxHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  unreadPill: { backgroundColor: colors.accentSoft, paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.full, marginTop: spacing.lg },
-  unreadPillText: { ...typography.captionMuted, color: colors.accent, fontWeight: "700" },
-  emptyCard: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.lg },
   emptyText: { ...typography.bodySmall, color: colors.textMuted },
-  noteRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: spacing.sm,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    marginBottom: spacing.sm,
-  },
-  noteRowUnread: { borderColor: colors.borderActive, backgroundColor: colors.accentSoft },
+  noteRow: { marginBottom: spacing.sm, flexDirection: "row", alignItems: "flex-start", gap: spacing.sm, padding: spacing.md },
   noteDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.accent, marginTop: 6 },
   noteTitle: { ...typography.titleCard, color: colors.text },
   noteBody: { ...typography.caption, color: colors.textSecondary, marginTop: 2 },
@@ -230,7 +173,7 @@ const styles = StyleSheet.create({
   signOut: {
     marginTop: spacing.xl,
     padding: spacing.lg,
-    borderRadius: radius.md,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: colors.error,
     alignItems: "center",

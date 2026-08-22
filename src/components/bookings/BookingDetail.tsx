@@ -17,6 +17,7 @@ import { BookingGeofenceCard } from "@/components/maps/BookingGeofenceCard";
 import { CheckpointManager } from "@/components/maps/CheckpointManager";
 import { AgencyBookingManage, AgencyShiftActions } from "@/components/agency/AgencyBookingManage";
 import { ShiftBriefSection } from "@/components/bookings/ShiftBriefSection";
+import { VenueBookingAgencyRequest } from "@/components/venue/VenueBookingAgencyRequest";
 import { useAgencyProfile } from "@/hooks/useAgency";
 import {
   computeShiftPay,
@@ -24,6 +25,9 @@ import {
   shiftHasRecordedWork,
   workPayStatusText,
 } from "@/lib/shifts/shiftPay";
+import { requestIncidentReport } from "@/lib/shifts/requestIncidentReport";
+import { PersonnelAvatar } from "@/components/ui/PersonnelAvatar";
+import { enrichPersonnelWithAvatars } from "@/lib/db/avatarUrls";
 import type { BookingWithShifts, Shift, GeoJsonPolygon } from "@/lib/database.types";
 
 interface ShiftWithReportStatus extends Shift {
@@ -93,8 +97,9 @@ export function BookingDetail({ bookingId, basePath }: BookingDetailProps) {
           .in("id", personnelIds);
         
         if (personnelData) {
+          const withAvatars = await enrichPersonnelWithAvatars(supabase, personnelData);
           const details: Record<string, any> = {};
-          personnelData.forEach(p => {
+          withAvatars.forEach(p => {
             details[p.id] = p;
           });
           setPersonnelDetails(details);
@@ -169,52 +174,14 @@ export function BookingDetail({ bookingId, basePath }: BookingDetailProps) {
     setActionLoading(null);
   };
 
-  const handleRequestIncidentReport = async (shiftId: string, personnelUserId: string) => {
+  const handleRequestIncidentReport = async (shiftId: string) => {
     setRequestingReport(shiftId);
     try {
-      const currentUser = (await supabase.auth.getUser()).data.user;
-      
-      // Update the shift to request incident report
-      const { error } = await supabase
-        .from("shifts")
-        .update({
-          incident_report_requested: true,
-          incident_report_requested_at: new Date().toISOString(),
-          incident_report_requested_by: currentUser?.id,
-        })
-        .eq("id", shiftId);
-
-      if (error) throw error;
-
-      // Find the Mission Control chat for this booking
-      const { data: missionControlChat } = await supabase
-        .from("group_chats")
-        .select("id")
-        .eq("booking_id", booking?.id)
-        .eq("chat_type", "mission_control")
-        .single();
-
-      if (missionControlChat) {
-        // Send a message in Mission Control requesting the incident report
-        await supabase.from("group_chat_messages").insert({
-          group_chat_id: missionControlChat.id,
-          sender_id: currentUser?.id,
-          content: `📋 **Incident Report Requested**\n\nPlease submit a post-shift incident report for this shift. Tap here to fill out the report.`,
-          message_type: "system",
-          metadata: { 
-            type: "incident_report_request",
-            shift_id: shiftId,
-            venue_id: booking?.venue_id,
-            action: "request_incident_report"
-          },
-        });
-
-        // Update the chat's updated_at
-        await supabase
-          .from("group_chats")
-          .update({ updated_at: new Date().toISOString() })
-          .eq("id", missionControlChat.id);
-      }
+      await requestIncidentReport(supabase, {
+        shiftId,
+        bookingId: booking?.id ?? null,
+        venueId: booking?.venue_id ?? null,
+      });
 
       // Update local state
       setBooking(prev => {
@@ -364,6 +331,20 @@ export function BookingDetail({ bookingId, basePath }: BookingDetailProps) {
         />
       )}
 
+      {!isAgency && (
+        <VenueBookingAgencyRequest
+          bookingId={booking.id}
+          eventName={booking.event_name}
+          eventDate={booking.event_date}
+          mode={
+            booking.status === "completed" ||
+            booking.shifts?.some((s) => s.status === "checked_out")
+              ? "invoice"
+              : "quote"
+          }
+        />
+      )}
+
       {/* Compact Stats Row */}
       <div className="flex items-center gap-4 text-sm">
         <div className="flex items-center gap-1.5">
@@ -466,11 +447,12 @@ export function BookingDetail({ bookingId, basePath }: BookingDetailProps) {
                 >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-full bg-shield-500/20 flex items-center justify-center flex-shrink-0">
-                        <span className="text-shield-400 font-bold">
-                          {personnelName[0]?.toUpperCase() || "?"}
-                        </span>
-                      </div>
+                      <PersonnelAvatar
+                        name={personnelName}
+                        avatarUrl={personnel?.avatar_url}
+                        size="sm"
+                        className="rounded-full"
+                      />
                       <div>
                         <p className="text-white font-medium text-sm">
                           {personnelName}
@@ -549,7 +531,7 @@ export function BookingDetail({ bookingId, basePath }: BookingDetailProps) {
                         </div>
                       ) : personnelUserId ? (
                         <motion.button
-                          onClick={() => handleRequestIncidentReport(shift.id, personnelUserId)}
+                          onClick={() => handleRequestIncidentReport(shift.id)}
                           disabled={requestingReport === shift.id}
                           className="w-full flex items-center justify-center gap-2 bg-purple-500/20 hover:bg-purple-500/30 text-purple-400 py-2 rounded-lg text-sm font-medium transition disabled:opacity-50"
                           whileTap={{ scale: 0.98 }}

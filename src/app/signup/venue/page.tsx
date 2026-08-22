@@ -108,7 +108,8 @@ export default function VenueSignUp() {
     try {
       const params = new URLSearchParams({ q: query });
       if (countryCode) params.set("country", countryCode.toLowerCase());
-      const res = await fetch(`/api/geocode/suggest?${params.toString()}`);
+      // forward, not suggest: suggest returns no coordinates.
+      const res = await fetch(`/api/geocode/forward?${params.toString()}`);
       if (!res.ok) return null;
       const data = await res.json();
       const first = Array.isArray(data.results) ? data.results[0] : null;

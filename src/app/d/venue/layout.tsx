@@ -5,7 +5,8 @@ import { getProfileRole, getRoleDashboardPath } from "@/lib/auth";
 import { guestPreviewRole } from "@/lib/auth/dashboardAccess";
 import { VenueSidebar, VenueMobileNav } from "@/components/venue/VenueSidebar";
 import { OnboardingTour, VENUE_TOUR } from "@/components/onboarding/OnboardingTour";
-import { ShieldAIFloating } from "@/components/ai/ShieldAIFloating";
+import { VoiceRoomProvider } from "@/contexts/VoiceRoomContext";
+import { VoiceRoomBar } from "@/components/mission-control/VoiceRoomBar";
 async function getVenueDetails(supabase: any, userId: string) {
   // Resolve profile ID reliably
   const { data: profile, error: profileError } = await supabase
@@ -76,35 +77,37 @@ export default async function VenueDashboardLayout({
   const venue = user ? await getVenueDetails(supabase, user.id) : null;
 
   return (
-    <div className="relative min-h-screen">
-      {/* Background */}
-      <div className="fixed inset-0 -z-10">
-        <div className="gradient-bg absolute inset-0" />
-        <div className="mesh-gradient absolute inset-0 opacity-50" />
-        <div className="grid-pattern absolute inset-0 opacity-20" />
-      </div>
-
-      {/* Sidebar (desktop) */}
-      <VenueSidebar 
-        venueName={venue?.name} 
-        isVerified={venue?.is_active ?? false} 
-      />
-
-      {/* Main content */}
-      <main className="lg:pl-64">
-        <div className="min-h-screen pb-20 lg:pb-0">
-          {children}
+    <VoiceRoomProvider>
+      <div className="relative min-h-screen">
+        {/* Background */}
+        <div className="fixed inset-0 -z-10">
+          <div className="gradient-bg absolute inset-0" />
+          <div className="mesh-gradient absolute inset-0 opacity-50" />
+          <div className="grid-pattern absolute inset-0 opacity-20" />
         </div>
-      </main>
 
-      {/* Mobile bottom navigation */}
-      <VenueMobileNav />
+        {/* Sidebar (desktop) */}
+        <VenueSidebar 
+          venueName={venue?.name} 
+          isVerified={venue?.is_active ?? false} 
+        />
 
-      {/* First-run guided tour */}
-      <OnboardingTour steps={VENUE_TOUR} tourId="venue-v1" />
+        {/* Main content */}
+        <main className="lg:pl-64">
+          <div className="min-h-screen pb-20 lg:pb-0">
+            {children}
+          </div>
+        </main>
 
-      {/* Always-available AI helper */}
-      <ShieldAIFloating userRole="venue" userName={venue?.name ?? undefined} />
-    </div>
+        {/* Mobile bottom navigation */}
+        <VenueMobileNav />
+
+        {/* First-run guided tour */}
+        <OnboardingTour steps={VENUE_TOUR} tourId="venue-v1" />
+
+        {/* Persistent voice-room controls */}
+        <VoiceRoomBar />
+      </div>
+    </VoiceRoomProvider>
   );
 }

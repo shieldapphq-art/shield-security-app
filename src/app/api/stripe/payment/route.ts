@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
-import { getStripe, PLATFORM_CONFIG, calculatePaymentFees } from "@/lib/stripe";
+import { getStripe } from "@/lib/stripe";
 
 // Admin client to bypass RLS for transaction inserts
 const supabaseAdmin = createClient(
@@ -45,93 +45,23 @@ async function getAuthenticatedUser(request: NextRequest) {
   return user;
 }
 
-// POST: Create payment intent for a booking
-export async function POST(request: NextRequest) {
-  try {
-    const user = await getAuthenticatedUser(request);
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const body = await request.json();
-    const { booking_id, amount, payee_id, description } = body;
-
-    if (!booking_id || !amount || !payee_id) {
-      return NextResponse.json(
-        { error: "Missing required fields: booking_id, amount, payee_id" },
-        { status: 400 }
-      );
-    }
-
-    // Get payee's Stripe account (using admin to bypass RLS)
-    const { data: payeeStripeAccount } = await supabaseAdmin
-      .from("stripe_accounts")
-      .select("stripe_account_id, charges_enabled")
-      .eq("user_id", payee_id)
-      .single();
-
-    if (!payeeStripeAccount || !payeeStripeAccount.charges_enabled) {
-      return NextResponse.json(
-        { error: "Payee has not completed payment setup" },
-        { status: 400 }
-      );
-    }
-
-    // Calculate fees
-    const fees = calculatePaymentFees(amount);
-
-    // Create Payment Intent with automatic transfer to connected account
-    const stripe = await getStripe();
-    const paymentIntent = await stripe.paymentIntents.create({
-      amount: fees.grossAmount,
-      currency: PLATFORM_CONFIG.currency,
-      automatic_payment_methods: {
-        enabled: true,
-      },
-      application_fee_amount: fees.platformFee,
-      transfer_data: {
-        destination: payeeStripeAccount.stripe_account_id,
-      },
-      metadata: {
-        booking_id,
-        payer_id: user.id,
-        payee_id,
-        platform_fee: fees.platformFee.toString(),
-        net_amount: fees.netAmount.toString(),
-      },
-      description: description || `Payment for booking ${booking_id}`,
-    });
-
-    // Create pending transaction record (using admin to bypass RLS)
-    const { error: insertError } = await supabaseAdmin.from("transactions").insert({
-      stripe_payment_intent_id: paymentIntent.id,
-      payer_id: user.id,
-      payee_id,
-      booking_id,
-      gross_amount: fees.grossAmount,
-      platform_fee: fees.platformFee,
-      net_amount: fees.netAmount,
-      type: "payment",
-      status: "pending",
-      description: description || `Payment for booking`,
-    });
-
-    if (insertError) {
-      console.error("Failed to create transaction record:", insertError);
-    }
-
-    return NextResponse.json({
-      client_secret: paymentIntent.client_secret,
-      payment_intent_id: paymentIntent.id,
-      amount: fees.grossAmount,
-      platform_fee: fees.platformFee,
-      net_amount: fees.netAmount,
-    });
-  } catch (error: any) {
-    console.error("Error creating payment intent:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
+// POST: RETIRED.
+//
+// This route created a destination-charge PaymentIntent that immediately paid
+// the first assigned guard's Connect account, bypassing escrow, the 48h
+// confirmation window, and multi-guard bookings. Shield now runs a single money
+// path: booking-payment (platform hold) -> venue confirm / 48h auto-confirm ->
+// weekly guard payout batch. The destination-charge flow is disabled to prevent
+// two conflicting rails from operating at once.
+export async function POST() {
+  return NextResponse.json(
+    {
+      error:
+        "This payment method has been retired. Bookings are now paid upfront to the platform and released to guards after the shift is confirmed.",
+      code: "payment_rail_retired",
+    },
+    { status: 410 },
+  );
 }
 
 // GET: Get payment status

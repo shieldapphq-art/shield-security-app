@@ -29,6 +29,8 @@ import {
   type ShiftMissionSummary,
 } from "@/lib/mission-control/chatBuckets";
 import { CallButton } from "@/components/calling/CallButton";
+import { VoiceRoom } from "@/components/mission-control/VoiceRoom";
+import { useLiveVoiceChats } from "@/hooks/useLiveVoiceChats";
 
 export default function MissionControlPage() {
   const supabase = useSupabase();
@@ -42,6 +44,7 @@ export default function MissionControlPage() {
   const [bucketTab, setBucketTab] = useState<MissionBucket>("live");
   const [passedSubFilter, setPassedSubFilter] = useState<PassedSubFilter>("all");
   const [activeChat, setActiveChat] = useState<GroupChat | null>(null);
+  const liveVoiceChatIds = useLiveVoiceChats(chats.map((c) => c.id));
   const [activeShiftCover, setActiveShiftCover] = useState<{
     searching: number;
     failed: number;
@@ -563,9 +566,14 @@ export default function MissionControlPage() {
                           ) : null}
                         </p>
                       </div>
-                      {rowMeta.bucket === "live" && chat.is_active && (
+                      {liveVoiceChatIds.has(chat.id) ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                          Live
+                        </span>
+                      ) : rowMeta.bucket === "live" && chat.is_active ? (
                         <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" title="Live" />
-                      )}
+                      ) : null}
                     </div>
                   </button>
                 );
@@ -680,6 +688,14 @@ export default function MissionControlPage() {
                 ) : null}
               </div>
             ) : null}
+            <div className="mt-1">
+              <VoiceRoom
+                chatId={activeChat.id}
+                userId={userId}
+                isOwner={members.find((m) => m.user_id === userId)?.role === "owner"}
+                members={members}
+              />
+            </div>
           </div>
 
           {/* Messages */}

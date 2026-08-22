@@ -9,6 +9,7 @@ import {
   type SiteLocationValue,
 } from "@/components/maps/SiteLocationPicker";
 import { PersonnelAvatar } from "@/components/ui/PersonnelAvatar";
+import { SECURITY_ROLES, roleLabel } from "@/lib/roles";
 
 type SlotStatus = "unassigned" | "awaiting" | "confirmed" | "declined";
 
@@ -355,7 +356,7 @@ export function ShiftScheduler() {
                           )}
                           {member.skills.length > 0 && (
                             <span className="text-xs text-zinc-500 truncate">
-                              {member.skills.slice(0, 2).join(", ")}
+                              {member.skills.slice(0, 2).map(roleLabel).join(", ")}
                             </span>
                           )}
                         </div>
@@ -430,7 +431,7 @@ export function ShiftScheduler() {
                         <div className="flex items-center justify-between gap-3 flex-wrap">
                           <div className="flex items-center gap-2">
                             <span className="text-xs bg-white/10 px-2 py-1 rounded text-zinc-300">
-                              {shift.role}
+                              {roleLabel(shift.role)}
                             </span>
                             <span className="text-xs text-emerald-400">£{shift.hourly_rate}/hr</span>
                           </div>
@@ -519,6 +520,7 @@ export function ShiftScheduler() {
         {showAddShift && (
           <NewShiftModal
             defaultDate={selectedDate}
+            agencyId={agency?.id ?? null}
             getToken={getToken}
             onClose={() => setShowAddShift(false)}
             onCreated={async (date) => {
@@ -535,26 +537,56 @@ export function ShiftScheduler() {
 
 function NewShiftModal({
   defaultDate,
+  agencyId,
   getToken,
   onClose,
   onCreated,
 }: {
   defaultDate: string;
+  agencyId: string | null;
   getToken: () => Promise<string | null>;
   onClose: () => void;
   onCreated: (date: string) => void;
 }) {
+  const supabase = useSupabase();
   const [eventName, setEventName] = useState("");
   const [date, setDate] = useState(defaultDate);
   const [startTime, setStartTime] = useState("18:00");
   const [endTime, setEndTime] = useState("23:00");
   const [siteLocation, setSiteLocation] = useState<SiteLocationValue | null>(null);
-  const [role, setRole] = useState("Security Officer");
+  const [savedSites, setSavedSites] = useState<
+    { id: string; label: string; address_line1: string | null; city: string | null; postcode: string | null; latitude: number; longitude: number }[]
+  >([]);
+  const [siteSource, setSiteSource] = useState<"saved" | "new">("new");
+  const [selectedSavedId, setSelectedSavedId] = useState<string | null>(null);
+  const [saveNewSite, setSaveNewSite] = useState(true);
+  const [role, setRole] = useState<string>(SECURITY_ROLES[0].id);
   const [rate, setRate] = useState("18");
   const [count, setCount] = useState("1");
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!agencyId || !supabase) return;
+    let cancelled = false;
+    (async () => {
+      const { data, error } = await supabase
+        .from("venue_locations")
+        .select("id, label, address_line1, city, postcode, latitude, longitude")
+        .eq("agency_id", agencyId)
+        .order("label");
+      if (cancelled || error || !data) return;
+      setSavedSites(data);
+      if (data.length > 0) {
+        setSiteSource("saved");
+        setSelectedSavedId(data[0].id);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [agencyId, supabase]);
 
   const submit = async () => {
     setErr(null);
@@ -562,8 +594,43 @@ function NewShiftModal({
       setErr("Please fill in the event name, date, times and role.");
       return;
     }
+    const saved = siteSource === "saved" ? savedSites.find((s) => s.id === selectedSavedId) : null;
+    const resolved = saved
+      ? {
+          label: saved.label,
+          addressText: [saved.address_line1, saved.city, saved.postcode].filter(Boolean).join(", ") || saved.label,
+          lat: saved.latitude,
+          lng: saved.longitude,
+          venueLocationId: saved.id as string | null,
+        }
+      : siteLocation
+        ? {
+            label: siteLocation.label,
+            addressText: siteLocation.addressText,
+            lat: siteLocation.lat,
+            lng: siteLocation.lng,
+            venueLocationId: null as string | null,
+          }
+        : null;
+
     setSubmitting(true);
     try {
+      let venueLocationId = resolved?.venueLocationId ?? null;
+      if (siteSource === "new" && saveNewSite && resolved && agencyId && supabase) {
+        const { data: inserted } = await supabase
+          .from("venue_locations")
+          .insert({
+            agency_id: agencyId,
+            label: resolved.label || "Client site",
+            address_line1: resolved.addressText || null,
+            latitude: resolved.lat,
+            longitude: resolved.lng,
+          })
+          .select("id")
+          .single();
+        if (inserted?.id) venueLocationId = inserted.id;
+      }
+
       const token = await getToken();
       const res = await fetch("/api/agency/scheduled-booking", {
         method: "POST",
@@ -576,10 +643,11 @@ function NewShiftModal({
           date,
           start_time: startTime,
           end_time: endTime,
-          location_text: siteLocation?.addressText || null,
-          site_label: siteLocation?.label || null,
-          site_latitude: siteLocation?.lat ?? null,
-          site_longitude: siteLocation?.lng ?? null,
+          location_text: resolved?.addressText || null,
+          site_label: resolved?.label || null,
+          site_latitude: resolved?.lat ?? null,
+          site_longitude: resolved?.lng ?? null,
+          venue_location_id: venueLocationId,
           role: role.trim(),
           hourly_rate: Number(rate),
           count: Number(count),
@@ -651,12 +719,77 @@ function NewShiftModal({
           </div>
 
           <Field label="Site location">
-            <SiteLocationPicker value={siteLocation} onChange={setSiteLocation} />
+            <div className="grid grid-cols-2 gap-2 mb-3">
+              <button
+                type="button"
+                onClick={() => setSiteSource("saved")}
+                disabled={savedSites.length === 0}
+                className={`rounded-xl p-3 text-left text-sm transition border ${
+                  savedSites.length === 0
+                    ? "border-white/5 opacity-50 cursor-not-allowed"
+                    : siteSource === "saved"
+                      ? "border-shield-500/60 bg-shield-500/10"
+                      : "border-white/10 bg-white/[0.02] hover:border-white/20"
+                }`}
+              >
+                <p className="font-medium text-white">Saved site</p>
+                <p className="text-[11px] text-zinc-400 mt-0.5">
+                  {savedSites.length === 0
+                    ? "None saved yet"
+                    : `${savedSites.length} ${savedSites.length === 1 ? "site" : "sites"}`}
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSiteSource("new")}
+                className={`rounded-xl p-3 text-left text-sm transition border ${
+                  siteSource === "new"
+                    ? "border-shield-500/60 bg-shield-500/10"
+                    : "border-white/10 bg-white/[0.02] hover:border-white/20"
+                }`}
+              >
+                <p className="font-medium text-white">New place</p>
+                <p className="text-[11px] text-zinc-400 mt-0.5">Search an address</p>
+              </button>
+            </div>
+            {siteSource === "saved" && savedSites.length > 0 ? (
+              <select
+                value={selectedSavedId || ""}
+                onChange={(e) => setSelectedSavedId(e.target.value || null)}
+                className="modal-input"
+              >
+                {savedSites.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                    {s.city ? ` — ${s.city}` : ""}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <>
+                <SiteLocationPicker value={siteLocation} onChange={setSiteLocation} />
+                <label className="mt-2 flex items-center gap-2 text-xs text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={saveNewSite}
+                    onChange={(e) => setSaveNewSite(e.target.checked)}
+                    className="rounded border-white/20"
+                  />
+                  Save this place for next time
+                </label>
+              </>
+            )}
           </Field>
 
           <div className="grid grid-cols-3 gap-3">
             <Field label="Role">
-              <input value={role} onChange={(e) => setRole(e.target.value)} className="modal-input" />
+              <select value={role} onChange={(e) => setRole(e.target.value)} className="modal-input">
+                {SECURITY_ROLES.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
             </Field>
             <Field label="Rate (£/hr)">
               <input type="number" min="1" value={rate} onChange={(e) => setRate(e.target.value)} className="modal-input" />

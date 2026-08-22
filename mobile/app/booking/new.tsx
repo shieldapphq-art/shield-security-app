@@ -23,6 +23,9 @@ const ROLES = [
   { id: "cctv_operator", label: "CCTV Operator", icon: "📹", defaultRate: 17 },
 ];
 
+const ATTIRE_NONE = "";
+const ATTIRE_CUSTOM = "__custom__";
+
 const ATTIRE_OPTIONS = [
   { id: "smart_black", label: "Smart black uniform", note: "Black shirt/trousers, polished footwear, SIA displayed." },
   { id: "formal_suit", label: "Formal suit", note: "Suit and tie or business formal presentation." },
@@ -32,7 +35,13 @@ const ATTIRE_OPTIONS = [
   { id: "smart_casual", label: "Smart casual", note: "Clean smart-casual attire per venue policy." },
 ];
 
-type RoleSelection = { roleId: string; count: number; rate: number };
+function resolveAttireLabel(attireId: string, customAttire: string): string {
+  if (attireId === ATTIRE_CUSTOM) return customAttire.trim();
+  if (!attireId) return "";
+  return ATTIRE_OPTIONS.find((a) => a.id === attireId)?.label || "";
+}
+
+type RoleSelection = { roleId: string; count: number | ""; rate: number | "" };
 type PersonnelItem = {
   id: string; display_name: string; shield_score: number | null;
   total_shifts: number | null; hourly_rate: number | null; city: string | null;
@@ -44,6 +53,51 @@ const STEPS = [
   { id: 3, title: "Assign" },
   { id: 4, title: "Review" },
 ];
+
+const MAX_BOOKING_DAYS = 31;
+
+function toISODate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function startOfDay(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+function eachLocalDate(start: Date, end: Date): Date[] {
+  const dates: Date[] = [];
+  const cur = startOfDay(start);
+  const last = startOfDay(end);
+  if (last < cur) last.setTime(cur.getTime());
+  while (cur <= last && dates.length < MAX_BOOKING_DAYS) {
+    dates.push(new Date(cur));
+    cur.setDate(cur.getDate() + 1);
+  }
+  return dates;
+}
+
+function formatDateRange(start: Date, end: Date): string {
+  const dates = eachLocalDate(start, end);
+  const fmt = (d: Date) =>
+    d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+  if (dates.length <= 1) {
+    return start.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+  }
+  return `${fmt(dates[0])} – ${fmt(dates[dates.length - 1])} (${dates.length} days)`;
+}
+
+function buildRotaLines(dates: Date[], startTime: Date, endTime: Date, hoursPerDay: number) {
+  if (!dates.length || hoursPerDay <= 0) return [];
+  const fmtTime = (d: Date) => d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const slot = `${fmtTime(startTime)}–${fmtTime(endTime)}`;
+  return dates.map((day) => ({
+    key: toISODate(day),
+    label: `${day.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })} · ${slot} (${hoursPerDay.toFixed(1)} hrs)`,
+  }));
+}
 
 // ─── Progress ───
 function ProgressIndicator({ currentStep }: { currentStep: number }) {
@@ -74,50 +128,98 @@ function ProgressIndicator({ currentStep }: { currentStep: number }) {
 
 // ─── Step 1: Event ───
 function EventStep({
-  eventName, setEventName, eventDate, setEventDate, startTime, setStartTime, endTime, setEndTime,
+  eventName, setEventName, eventDate, setEventDate, eventEndDate, setEventEndDate, startTime, setStartTime, endTime, setEndTime,
 }: {
   eventName: string; setEventName: (s: string) => void;
   eventDate: Date; setEventDate: (d: Date) => void;
+  eventEndDate: Date; setEventEndDate: (d: Date) => void;
   startTime: Date; setStartTime: (d: Date) => void;
   endTime: Date; setEndTime: (d: Date) => void;
 }) {
   const [showDate, setShowDate] = useState(false);
+  const [showEndDate, setShowEndDate] = useState(false);
   const [showStart, setShowStart] = useState(false);
   const [showEnd, setShowEnd] = useState(false);
   const fmtDate = (d: Date) => d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
   const fmtTime = (d: Date) => d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-  const hours = Math.max(0, (endTime.getTime() - startTime.getTime()) / 3_600_000);
+  let hours = (endTime.getTime() - startTime.getTime()) / 3_600_000;
+  if (hours <= 0) hours += 24;
+  const dayCount = eachLocalDate(eventDate, eventEndDate).length;
+  const bookingDays = eachLocalDate(eventDate, eventEndDate);
+  const rotaLines = buildRotaLines(bookingDays, startTime, endTime, hours);
+  const totalHoursPerGuard = hours * dayCount;
 
   return (
     <View style={s.stepContent}>
       <Text style={s.stepTitle}>Event details</Text>
-      <Text style={s.stepSub}>Tell us about your event</Text>
+      <Text style={s.stepSub}>Set which days need cover, then the daily shift times</Text>
 
       <Text style={s.label}>Event Name</Text>
       <TextInput style={s.field} value={eventName} onChangeText={setEventName} placeholder="e.g. Friday Night, VIP Launch" placeholderTextColor={colors.textMuted} />
 
-      <TouchableOpacity style={s.dateCard} onPress={() => { setShowDate(true); setShowStart(false); setShowEnd(false); }}>
+      <Text style={[s.label, { marginTop: spacing.md }]}>Which days need cover?</Text>
+      <Text style={{ ...typography.caption, color: colors.textMuted, marginBottom: spacing.sm }}>
+        First and last calendar day. Each day in between gets the same shift — not one long shift split across days.
+      </Text>
+
+      <TouchableOpacity style={s.dateCard} onPress={() => { setShowDate(true); setShowEndDate(false); setShowStart(false); setShowEnd(false); }}>
         <View style={s.dateIcon}><Text style={{ fontSize: 20 }}>📅</Text></View>
         <View style={{ flex: 1 }}>
-          <Text style={s.dateLbl}>Event Date</Text>
+          <Text style={s.dateLbl}>First day</Text>
           <Text style={s.dateVal}>{fmtDate(eventDate)}</Text>
         </View>
         <Text style={{ fontSize: 20, color: colors.textMuted }}>›</Text>
       </TouchableOpacity>
       {showDate && (
         <DateTimePicker value={eventDate} mode="date" display={Platform.OS === "ios" ? "spinner" : "default"}
-          onChange={(_e, d) => { if (Platform.OS !== "ios") setShowDate(false); if (d) setEventDate(d); }}
+          onChange={(_e, d) => {
+            if (Platform.OS !== "ios") setShowDate(false);
+            if (d) {
+              setEventDate(d);
+              if (startOfDay(eventEndDate) < startOfDay(d)) setEventEndDate(d);
+            }
+          }}
           minimumDate={new Date()} themeVariant="dark" />
       )}
 
+      <TouchableOpacity style={s.dateCard} onPress={() => { setShowEndDate(true); setShowDate(false); setShowStart(false); setShowEnd(false); }}>
+        <View style={s.dateIcon}><Text style={{ fontSize: 20 }}>📅</Text></View>
+        <View style={{ flex: 1 }}>
+          <Text style={s.dateLbl}>Last day</Text>
+          <Text style={s.dateVal}>{fmtDate(eventEndDate)}</Text>
+        </View>
+        <Text style={{ fontSize: 20, color: colors.textMuted }}>›</Text>
+      </TouchableOpacity>
+      {showEndDate && (
+        <DateTimePicker value={eventEndDate} mode="date" display={Platform.OS === "ios" ? "spinner" : "default"}
+          onChange={(_e, d) => {
+            if (Platform.OS !== "ios") setShowEndDate(false);
+            if (d) {
+              setEventEndDate(d);
+              if (startOfDay(d) < startOfDay(eventDate)) setEventDate(d);
+            }
+          }}
+          minimumDate={eventDate} themeVariant="dark" />
+      )}
+      {dayCount === 1 && (
+        <Text style={{ ...typography.caption, color: colors.textMuted, marginBottom: spacing.md }}>
+          One-day booking — use the same date for both, or extend the last day for multiple days.
+        </Text>
+      )}
+
+      <Text style={[s.label, { marginTop: spacing.sm }]}>Daily shift times</Text>
+      <Text style={{ ...typography.caption, color: colors.textMuted, marginBottom: spacing.sm }}>
+        Same clock times every day — e.g. 13:00–18:00 is five hours on each day, not five hours total.
+      </Text>
+
       <View style={s.timeRow}>
-        <TouchableOpacity style={[s.timeCard, { flex: 1 }]} onPress={() => { setShowStart(true); setShowEnd(false); setShowDate(false); }}>
-          <Text style={s.timeLbl}>Start</Text>
+        <TouchableOpacity style={[s.timeCard, { flex: 1 }]} onPress={() => { setShowStart(true); setShowEnd(false); setShowDate(false); setShowEndDate(false); }}>
+          <Text style={s.timeLbl}>From</Text>
           <Text style={s.timeVal}>{fmtTime(startTime)}</Text>
         </TouchableOpacity>
         <Text style={{ color: colors.textMuted, fontSize: 18, marginHorizontal: spacing.sm }}>→</Text>
-        <TouchableOpacity style={[s.timeCard, { flex: 1 }]} onPress={() => { setShowEnd(true); setShowStart(false); setShowDate(false); }}>
-          <Text style={s.timeLbl}>End</Text>
+        <TouchableOpacity style={[s.timeCard, { flex: 1 }]} onPress={() => { setShowEnd(true); setShowStart(false); setShowDate(false); setShowEndDate(false); }}>
+          <Text style={s.timeLbl}>Until</Text>
           <Text style={s.timeVal}>{fmtTime(endTime)}</Text>
         </TouchableOpacity>
       </View>
@@ -135,9 +237,32 @@ function EventStep({
       {hours > 0 && (
         <View style={s.durationCard}>
           <Text style={{ fontSize: 16, marginRight: spacing.sm }}>⏱️</Text>
-          <Text style={{ ...typography.body, color: colors.textMuted }}>
-            Duration: <Text style={{ color: colors.accent, fontWeight: "600" }}>{hours.toFixed(1)} hours</Text>
+          <Text style={{ ...typography.body, color: colors.textMuted, flex: 1 }}>
+            <Text style={{ color: colors.text, fontWeight: "600" }}>{hours.toFixed(1)} hrs per shift</Text>
+            {dayCount > 1 ? (
+              <Text>
+                {" "}· {dayCount} shifts ·{" "}
+                <Text style={{ color: colors.accent, fontWeight: "600" }}>{totalHoursPerGuard.toFixed(1)} hrs total per guard</Text>
+              </Text>
+            ) : null}
           </Text>
+        </View>
+      )}
+
+      {rotaLines.length > 0 && hours > 0 && (
+        <View style={s.rotaCard}>
+          <Text style={s.rotaTitle}>Rota preview</Text>
+          <Text style={s.rotaSub}>
+            {dayCount === 1 ? "One shift will be posted:" : `${dayCount} separate shifts (one per day):`}
+          </Text>
+          {rotaLines.map((line) => (
+            <Text key={line.key} style={s.rotaLine}>• {line.label}</Text>
+          ))}
+          {dayCount > 1 && (
+            <Text style={s.rotaHint}>
+              Guards can claim each day separately, or one guard can take multiple days if available.
+            </Text>
+          )}
         </View>
       )}
     </View>
@@ -150,66 +275,80 @@ function StaffStep({
   setRoles,
   attireRequirement,
   setAttireRequirement,
+  customAttire,
+  setCustomAttire,
+  notes,
+  setNotes,
 }: {
   roles: RoleSelection[];
   setRoles: (r: RoleSelection[]) => void;
   attireRequirement: string;
   setAttireRequirement: (v: string) => void;
+  customAttire: string;
+  setCustomAttire: (v: string) => void;
+  notes: string;
+  setNotes: (v: string) => void;
 }) {
-  const toggleRole = (roleId: string) => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const exists = roles.find((r) => r.roleId === roleId);
-    if (exists) {
-      if (roles.length <= 1) return;
-      setRoles(roles.filter((r) => r.roleId !== roleId));
-    } else {
-      const def = ROLES.find((r) => r.id === roleId);
-      setRoles([...roles, { roleId, count: 1, rate: def?.defaultRate ?? 16 }]);
-    }
+  const qty = (n: number | "") => (n === "" ? 0 : Number(n) || 0);
+  const resolvedAttire = resolveAttireLabel(attireRequirement, customAttire);
+
+  const addType = (roleId: string) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const def = ROLES.find((r) => r.id === roleId);
+    setRoles([...roles, { roleId, count: 1, rate: def?.defaultRate ?? 16 }]);
   };
 
-  const updateRole = (roleId: string, field: "count" | "rate", value: number) => {
-    setRoles(roles.map((r) => r.roleId === roleId ? { ...r, [field]: Math.max(field === "count" ? 1 : 1, value) } : r));
+  const updateRole = (index: number, field: "count" | "rate", value: number | "") => {
+    setRoles(roles.map((r, i) => (i === index ? { ...r, [field]: value } : r)));
   };
+
+  const removeAt = (index: number) => {
+    if (roles.length <= 1) return;
+    setRoles(roles.filter((_, i) => i !== index));
+  };
+
+  const attireChips = [
+    { id: ATTIRE_NONE, label: "No specific dress code" },
+    ...ATTIRE_OPTIONS.map((opt) => ({ id: opt.id, label: opt.label })),
+    { id: ATTIRE_CUSTOM, label: "Other — write your own" },
+  ];
 
   return (
     <View style={s.stepContent}>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
         <Text style={s.stepTitle}>Staff Requirements</Text>
         <Text style={{ ...typography.caption, color: colors.textMuted }}>
-          {roles.reduce((sum, r) => sum + r.count, 0)} staff total
+          {roles.reduce((sum, r) => sum + qty(r.count), 0)} staff total
         </Text>
-        </View>
-      <Text style={s.stepSub}>Add the roles and quantities you need</Text>
+      </View>
+      <Text style={s.stepSub}>
+        Pick the types you need — Door Supervisor, Security Guard, or CCTV — and how many of each.
+      </Text>
 
-      {/* Role chips */}
-      <Text style={s.label}>Role</Text>
+      <Text style={s.label}>Add a type</Text>
       <View style={s.roleChipRow}>
-        {ROLES.map((role) => {
-          const selected = roles.some((r) => r.roleId === role.id);
-          return (
-        <TouchableOpacity
-              key={role.id}
-              style={[s.roleChip, selected && s.roleChipActive]}
-              onPress={() => toggleRole(role.id)}
-              activeOpacity={0.7}
-            >
-              <Text style={[s.roleChipText, selected && s.roleChipTextActive]}>{role.label}</Text>
-        </TouchableOpacity>
-          );
-        })}
+        {ROLES.map((role) => (
+          <TouchableOpacity
+            key={role.id}
+            style={s.roleChip}
+            onPress={() => addType(role.id)}
+            activeOpacity={0.7}
+          >
+            <Text style={s.roleChipText}>+ {role.label}</Text>
+          </TouchableOpacity>
+        ))}
       </View>
 
-      {/* Per-role config */}
-      {roles.map((sel) => {
+      {roles.map((sel, index) => {
         const def = ROLES.find((r) => r.id === sel.roleId);
+        const canRemove = roles.length > 1;
         return (
-          <View key={sel.roleId} style={s.roleConfigCard}>
+          <View key={`${sel.roleId}-${index}`} style={s.roleConfigCard}>
             <View style={s.roleConfigHeader}>
               <Text style={{ fontSize: 18, marginRight: 8 }}>{def?.icon}</Text>
               <Text style={s.roleConfigTitle}>{def?.label}</Text>
-              {roles.length > 1 && (
-                <TouchableOpacity onPress={() => toggleRole(sel.roleId)} hitSlop={12}>
+              {canRemove && (
+                <TouchableOpacity onPress={() => removeAt(index)} hitSlop={12}>
                   <Text style={{ color: colors.error, fontSize: 14, fontWeight: "700" }}>✕</Text>
                 </TouchableOpacity>
               )}
@@ -218,11 +357,32 @@ function StaffStep({
               <View style={{ flex: 1 }}>
                 <Text style={s.roleConfigLabel}>Quantity</Text>
                 <View style={s.counterRow}>
-                  <TouchableOpacity style={s.counterBtn} onPress={() => updateRole(sel.roleId, "count", sel.count - 1)}>
+                  <TouchableOpacity
+                    style={s.counterBtn}
+                    onPress={() => updateRole(index, "count", Math.max(1, qty(sel.count) - 1))}
+                  >
                     <Text style={s.counterBtnText}>−</Text>
                   </TouchableOpacity>
-                  <Text style={s.counterVal}>{sel.count}</Text>
-                  <TouchableOpacity style={s.counterBtn} onPress={() => updateRole(sel.roleId, "count", sel.count + 1)}>
+                  <TextInput
+                    style={s.counterInput}
+                    value={sel.count === "" ? "" : String(sel.count)}
+                    keyboardType="number-pad"
+                    onChangeText={(t) => {
+                      if (t === "") {
+                        updateRole(index, "count", "");
+                        return;
+                      }
+                      const n = parseInt(t, 10);
+                      if (!Number.isNaN(n) && n >= 0) updateRole(index, "count", n);
+                    }}
+                    onBlur={() => {
+                      if (qty(sel.count) < 1) updateRole(index, "count", 1);
+                    }}
+                  />
+                  <TouchableOpacity
+                    style={s.counterBtn}
+                    onPress={() => updateRole(index, "count", qty(sel.count) + 1)}
+                  >
                     <Text style={s.counterBtnText}>+</Text>
                   </TouchableOpacity>
                 </View>
@@ -233,26 +393,35 @@ function StaffStep({
                   <Text style={{ color: colors.accent, fontWeight: "700", marginRight: 2 }}>£</Text>
                   <TextInput
                     style={s.rateInput}
-                    value={String(sel.rate)}
-                    onChangeText={(t) => updateRole(sel.roleId, "rate", parseInt(t) || 0)}
+                    value={sel.rate === "" ? "" : String(sel.rate)}
+                    onChangeText={(t) => {
+                      if (t === "") {
+                        updateRole(index, "rate", "");
+                        return;
+                      }
+                      const n = parseInt(t, 10);
+                      if (!Number.isNaN(n) && n >= 0) updateRole(index, "rate", n);
+                    }}
                     keyboardType="number-pad"
                   />
                   <Text style={{ ...typography.caption, color: colors.textMuted }}>/hr</Text>
                 </View>
               </View>
-      </View>
+            </View>
           </View>
         );
       })}
 
-      {/* Brief notes */}
-      <Text style={[s.label, { marginTop: spacing.lg }]}>Required Attire</Text>
+      <Text style={[s.label, { marginTop: spacing.lg }]}>Attire (optional)</Text>
+      <Text style={{ ...typography.caption, color: colors.textMuted, marginBottom: spacing.sm }}>
+        Pick a usual dress code, write your own, or skip if you don't mind.
+      </Text>
       <View style={s.roleChipRow}>
-        {ATTIRE_OPTIONS.map((opt) => {
+        {attireChips.map((opt) => {
           const active = attireRequirement === opt.id;
           return (
             <TouchableOpacity
-              key={opt.id}
+              key={opt.id || "none"}
               style={[s.roleChip, active && s.roleChipActive]}
               onPress={() => setAttireRequirement(opt.id)}
               activeOpacity={0.75}
@@ -262,17 +431,32 @@ function StaffStep({
           );
         })}
       </View>
-      <View style={s.attireNotice}>
-        <Text style={s.attireNoticeTitle}>🔔 Guard notification preview</Text>
-        <Text style={s.attireNoticeText}>
-          Attire required: {ATTIRE_OPTIONS.find((a) => a.id === attireRequirement)?.label || "Smart black uniform"}.
+      {attireRequirement === ATTIRE_CUSTOM && (
+        <TextInput
+          style={s.field}
+          value={customAttire}
+          onChangeText={setCustomAttire}
+          placeholder="e.g. Black polo, venue lanyard, no trainers"
+          placeholderTextColor={colors.textMuted}
+        />
+      )}
+      {resolvedAttire ? (
+        <View style={s.attireNotice}>
+          <Text style={s.attireNoticeTitle}>Guard notification preview</Text>
+          <Text style={s.attireNoticeText}>Guards will be told "{resolvedAttire}".</Text>
+        </View>
+      ) : (
+        <Text style={{ ...typography.caption, color: colors.textMuted, marginBottom: spacing.md }}>
+          No dress code will be sent with the job alert.
         </Text>
-      </View>
+      )}
 
       <Text style={[s.label, { marginTop: spacing.lg }]}>Brief Notes (optional)</Text>
       <TextInput
         style={[s.field, { minHeight: 70, textAlignVertical: "top" }]}
-        placeholder="Any special requirements, dress code, areas to focus on..."
+        value={notes}
+        onChangeText={setNotes}
+        placeholder="Any special requirements, areas to focus on..."
         placeholderTextColor={colors.textMuted}
         multiline
       />
@@ -304,7 +488,7 @@ function AssignStep({
         <Text style={s.assignEmoji}>🚀</Text>
         <View style={s.assignInfo}>
           <Text style={s.assignTitle}>Post to Job Board</Text>
-          <Text style={s.assignDesc}>All security guards get notified instantly. First to claim gets the shift — like Uber.</Text>
+          <Text style={s.assignDesc}>All security guards get notified instantly. First to claim gets the shift.</Text>
               </View>
         <View style={[s.assignCheck, postToBoard && s.assignCheckActive]}>
           {postToBoard && <Text style={s.assignCheckTick}>✓</Text>}
@@ -381,19 +565,24 @@ function AssignStep({
 
 // ─── Step 4: Review ───
 function ReviewStep({
-  eventName, eventDate, startTime, endTime, roles, notes, setNotes, attireRequirement,
+  eventName, eventDate, eventEndDate, startTime, endTime, roles, notes, setNotes, attireLabel,
   postToBoard, selectSpecific, selectedStaffCount,
 }: {
-  eventName: string; eventDate: Date; startTime: Date; endTime: Date;
-  roles: RoleSelection[]; notes: string; setNotes: (s: string) => void; attireRequirement: string;
+  eventName: string; eventDate: Date; eventEndDate: Date; startTime: Date; endTime: Date;
+  roles: RoleSelection[]; notes: string; setNotes: (s: string) => void; attireLabel: string;
   postToBoard: boolean; selectSpecific: boolean; selectedStaffCount: number;
 }) {
-  const hours = Math.max(0, (endTime.getTime() - startTime.getTime()) / 3_600_000);
-  const subtotal = roles.reduce((sum, r) => sum + r.count * r.rate * hours, 0);
+  let hours = (endTime.getTime() - startTime.getTime()) / 3_600_000;
+  if (hours <= 0) hours += 24;
+  const dayCount = eachLocalDate(eventDate, eventEndDate).length;
+  const bookingDays = eachLocalDate(eventDate, eventEndDate);
+  const rotaLines = buildRotaLines(bookingDays, startTime, endTime, hours);
+  const totalHoursPerGuard = hours * dayCount;
+  const n = (v: number | "") => (v === "" ? 0 : Number(v) || 0);
+  const subtotal = roles.reduce((sum, r) => sum + n(r.count) * n(r.rate) * hours, 0) * dayCount;
   const fee = subtotal * 0.05;
   const total = subtotal + fee;
-  const totalStaff = roles.reduce((sum, r) => sum + r.count, 0);
-  const attireLabel = ATTIRE_OPTIONS.find((a) => a.id === attireRequirement)?.label || "Smart black uniform";
+  const totalStaff = roles.reduce((sum, r) => sum + n(r.count), 0);
   const assignLabel = postToBoard && selectSpecific
     ? "Job Board + Specific Staff"
     : postToBoard ? "Job Board (all guards notified)" : `Specific Staff (${selectedStaffCount} selected)`;
@@ -415,12 +604,17 @@ function ReviewStep({
         <View style={s.reviewRow}>
           <Text style={s.reviewIcon}>📅</Text>
           <View style={{ flex: 1 }}>
-            <Text style={s.reviewLbl}>Date & Time</Text>
-            <Text style={s.reviewVal}>{eventDate.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}</Text>
+            <Text style={s.reviewLbl}>Cover & daily shift</Text>
+            <Text style={s.reviewVal}>{formatDateRange(eventDate, eventEndDate)}</Text>
             <Text style={s.reviewSub}>
               {startTime.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })} –{" "}
-              {endTime.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })} ({hours.toFixed(1)} hrs)
+              {endTime.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })} · {hours.toFixed(1)} hrs
+              {dayCount > 1 ? " each day" : ""}
+              {dayCount > 1 ? ` · ${dayCount} shifts · ${totalHoursPerGuard.toFixed(1)} hrs total per guard` : ""}
             </Text>
+            {dayCount > 1 && rotaLines.map((line) => (
+              <Text key={line.key} style={[s.reviewSub, { marginTop: 4 }]}>{line.label}</Text>
+            ))}
           </View>
         </View>
         <View style={s.reviewDiv} />
@@ -428,20 +622,24 @@ function ReviewStep({
           <Text style={s.reviewIcon}>🛡️</Text>
           <View style={{ flex: 1 }}>
             <Text style={s.reviewLbl}>Job Board posting</Text>
-            {roles.map((r) => {
+            {roles.map((r, i) => {
               const def = ROLES.find((d) => d.id === r.roleId);
-              return <Text key={r.roleId} style={s.reviewVal}>{r.count}× {def?.label || "Security"} @ £{r.rate}/hr</Text>;
+              return <Text key={`${r.roleId}-${i}`} style={s.reviewVal}>{n(r.count)}× {def?.label || "Security"} @ £{n(r.rate)}/hr</Text>;
             })}
           </View>
         </View>
-        <View style={s.reviewDiv} />
-        <View style={s.reviewRow}>
-          <Text style={s.reviewIcon}>👔</Text>
-          <View style={{ flex: 1 }}>
-            <Text style={s.reviewLbl}>Attire requirement</Text>
-            <Text style={s.reviewVal}>{attireLabel}</Text>
-          </View>
-        </View>
+        {attireLabel ? (
+          <>
+            <View style={s.reviewDiv} />
+            <View style={s.reviewRow}>
+              <Text style={s.reviewIcon}>👔</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={s.reviewLbl}>Attire</Text>
+                <Text style={s.reviewVal}>{attireLabel}</Text>
+              </View>
+            </View>
+          </>
+        ) : null}
         <View style={s.reviewDiv} />
         <View style={s.reviewRow}>
           <Text style={s.reviewIcon}>📋</Text>
@@ -458,7 +656,7 @@ function ReviewStep({
 
       <View style={s.priceCard}>
         <View style={s.priceRow}>
-          <Text style={s.priceLbl}>{totalStaff} staff × {hours.toFixed(1)} hrs</Text>
+          <Text style={s.priceLbl}>{totalStaff} staff × {hours.toFixed(1)} hrs per shift{dayCount > 1 ? ` × ${dayCount} shifts` : ""}</Text>
           <Text style={s.priceVal}>£{subtotal.toFixed(2)}</Text>
         </View>
         <View style={s.priceRow}>
@@ -517,11 +715,13 @@ export default function NewBookingScreen() {
 
   const [eventName, setEventName] = useState("");
   const [eventDate, setEventDate] = useState(new Date());
+  const [eventEndDate, setEventEndDate] = useState(new Date());
   const [startTime, setStartTime] = useState(new Date());
   const [endTime, setEndTime] = useState(new Date(Date.now() + 6 * 3_600_000));
   const [roles, setRoles] = useState<RoleSelection[]>([{ roleId: "door_supervisor", count: 2, rate: 18 }]);
   const [notes, setNotes] = useState("");
-  const [attireRequirement, setAttireRequirement] = useState("smart_black");
+  const [attireRequirement, setAttireRequirement] = useState(ATTIRE_NONE);
+  const [customAttire, setCustomAttire] = useState("");
   const [postToBoard, setPostToBoard] = useState(true);
   const [selectSpecific, setSelectSpecific] = useState(false);
   const [selectedStaff, setSelectedStaff] = useState<string[]>([]);
@@ -555,7 +755,11 @@ export default function NewBookingScreen() {
 
   const canContinue = () => {
     if (step === 1) return eventName.trim().length > 0;
-    if (step === 2) return roles.length > 0;
+    if (step === 2) {
+      const rolesOk = roles.length > 0 && roles.every((r) => Number(r.count) >= 1 && Number(r.rate) > 0);
+      const attireOk = attireRequirement !== ATTIRE_CUSTOM || customAttire.trim().length > 0;
+      return rolesOk && attireOk;
+    }
     if (step === 3) return postToBoard || (selectSpecific && selectedStaff.length > 0);
     return true;
   };
@@ -574,22 +778,28 @@ export default function NewBookingScreen() {
       const venueId = await getVenueId(supabase, profile.profileId);
       if (!venueId) throw new Error("Venue not found");
 
-      const start = new Date(eventDate); start.setHours(startTime.getHours(), startTime.getMinutes(), 0, 0);
-      const end = new Date(eventDate); end.setHours(endTime.getHours(), endTime.getMinutes(), 0, 0);
-      let hours = (end.getTime() - start.getTime()) / 3_600_000;
-      if (hours <= 0) hours += 24;
-      const scheduledEnd = new Date(start);
-      scheduledEnd.setHours(endTime.getHours(), endTime.getMinutes(), 0, 0);
-      if (scheduledEnd <= start) scheduledEnd.setDate(scheduledEnd.getDate() + 1);
-      if (scheduledEnd.getTime() <= Date.now()) {
+      const datesToBook = eachLocalDate(eventDate, eventEndDate).filter((day) => {
+        const startAt = new Date(day);
+        startAt.setHours(startTime.getHours(), startTime.getMinutes(), 0, 0);
+        const endAt = new Date(day);
+        endAt.setHours(endTime.getHours(), endTime.getMinutes(), 0, 0);
+        if (endAt <= startAt) endAt.setDate(endAt.getDate() + 1);
+        return endAt.getTime() > Date.now();
+      });
+      if (datesToBook.length === 0) {
         throw new Error("Shift must end in the future. Please choose a later time or date.");
       }
-      const subtotalPounds = roles.reduce((sum, r) => sum + r.count * r.rate * hours, 0);
+      const dayCount = datesToBook.length;
+      const start = new Date(datesToBook[0]); start.setHours(startTime.getHours(), startTime.getMinutes(), 0, 0);
+      const end = new Date(datesToBook[0]); end.setHours(endTime.getHours(), endTime.getMinutes(), 0, 0);
+      let hours = (end.getTime() - start.getTime()) / 3_600_000;
+      if (hours <= 0) hours += 24;
+      const subtotalPounds = roles.reduce((sum, r) => sum + Number(r.count || 0) * Number(r.rate || 0) * hours, 0) * dayCount;
       const feePounds = subtotalPounds * 0.05;
       const grandTotalPounds = subtotalPounds + feePounds;
       const totalPence = Math.round(grandTotalPounds * 100);
-      const attireLabel = ATTIRE_OPTIONS.find((a) => a.id === attireRequirement)?.label || "Smart black uniform";
-      const attireNote = `Attire requirement: ${attireLabel}`;
+      const attireLabel = resolveAttireLabel(attireRequirement, customAttire);
+      const attireNote = attireLabel ? `Attire requirement: ${attireLabel}` : "";
       const bookingNotes = [notes?.trim(), attireNote].filter(Boolean).join("\n");
 
       if (totalPence < 100) throw new Error("Booking total must be at least £1.00");
@@ -633,13 +843,17 @@ export default function NewBookingScreen() {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
       const canonicalStaffRequirements = toCanonicalStaffRequirements(
-        roles.map((r) => ({ role: r.roleId, count: r.count, rate: r.rate }))
+        roles.map((r) => ({
+          role: r.roleId,
+          count: Math.max(1, Number(r.count) || 1),
+          rate: Number(r.rate) || 0,
+        }))
       );
 
       const { data: bookingRow, error } = await supabase.from("bookings").insert({
         venue_id: venueId,
         event_name: eventName || "Security Booking",
-        event_date: eventDate.toISOString().split("T")[0],
+        event_date: toISODate(datesToBook[0]),
         start_time: startTime.toTimeString().slice(0, 5),
         end_time: endTime.toTimeString().slice(0, 5),
         status: "pending",
@@ -653,53 +867,56 @@ export default function NewBookingScreen() {
       }).select("id").single();
       if (error) throw error;
 
-      // ── Step 4: Create shifts ──
+      // ── Step 4: Create shifts (one set of slots per day) ──
       if (bookingRow?.id) {
-        const startAt = new Date(eventDate);
-        startAt.setHours(startTime.getHours(), startTime.getMinutes(), 0, 0);
-        const endAt = new Date(eventDate);
-        endAt.setHours(endTime.getHours(), endTime.getMinutes(), 0, 0);
-        if (endAt <= startAt) endAt.setDate(endAt.getDate() + 1);
-
         const roleSlots = canonicalStaffRequirements.flatMap((r) =>
           Array.from({ length: r.count }, () => ({ role: r.role, rate: r.rate_pence / 100 }))
         );
 
         const shiftsToInsert: any[] = [];
         let unassignedShiftCount = 0;
-        let assigned = 0;
 
-        if (selectSpecific && selectedStaff.length > 0) {
-          for (const personnelId of selectedStaff) {
-            if (assigned >= roleSlots.length) break;
-            const slot = roleSlots[assigned];
-            shiftsToInsert.push({
-              booking_id: bookingRow.id,
-              personnel_id: personnelId,
-              role: slot.role,
-              hourly_rate: slot.rate,
-              scheduled_start: startAt.toISOString(),
-              scheduled_end: endAt.toISOString(),
-              status: "pending",
-            });
-            assigned += 1;
+        for (const day of datesToBook) {
+          const startAt = new Date(day);
+          startAt.setHours(startTime.getHours(), startTime.getMinutes(), 0, 0);
+          const endAt = new Date(day);
+          endAt.setHours(endTime.getHours(), endTime.getMinutes(), 0, 0);
+          if (endAt <= startAt) endAt.setDate(endAt.getDate() + 1);
+
+          let assigned = 0;
+
+          if (selectSpecific && selectedStaff.length > 0) {
+            for (const personnelId of selectedStaff) {
+              if (assigned >= roleSlots.length) break;
+              const slot = roleSlots[assigned];
+              shiftsToInsert.push({
+                booking_id: bookingRow.id,
+                personnel_id: personnelId,
+                role: slot.role,
+                hourly_rate: slot.rate,
+                scheduled_start: startAt.toISOString(),
+                scheduled_end: endAt.toISOString(),
+                status: "pending",
+              });
+              assigned += 1;
+            }
           }
-        }
 
-        const shouldPostRemainder = postToBoard || assigned < roleSlots.length;
-        if (shouldPostRemainder) {
-          for (let i = assigned; i < roleSlots.length; i += 1) {
-            const slot = roleSlots[i];
-            shiftsToInsert.push({
-              booking_id: bookingRow.id,
-              personnel_id: null,
-              role: slot.role,
-              hourly_rate: slot.rate,
-              scheduled_start: startAt.toISOString(),
-              scheduled_end: endAt.toISOString(),
-              status: "pending",
-            });
-            unassignedShiftCount += 1;
+          const shouldPostRemainder = postToBoard || assigned < roleSlots.length;
+          if (shouldPostRemainder) {
+            for (let i = assigned; i < roleSlots.length; i += 1) {
+              const slot = roleSlots[i];
+              shiftsToInsert.push({
+                booking_id: bookingRow.id,
+                personnel_id: null,
+                role: slot.role,
+                hourly_rate: slot.rate,
+                scheduled_start: startAt.toISOString(),
+                scheduled_end: endAt.toISOString(),
+                status: "pending",
+              });
+              unassignedShiftCount += 1;
+            }
           }
         }
 
@@ -786,7 +1003,7 @@ export default function NewBookingScreen() {
                       status: "pending",
                       hourly_rate: firstShift.hourly_rate,
                       venue_name: offerLabel,
-                      shift_date: eventDate.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }),
+                      shift_date: formatDateRange(eventDate, eventEndDate),
                       start_time: startTime.toTimeString().slice(0, 5),
                       end_time: endTime.toTimeString().slice(0, 5),
                       expires_at: expiresAt,
@@ -815,8 +1032,10 @@ export default function NewBookingScreen() {
                 user_id: p.user_id,
                 type: "shift",
                 title: "New shift available",
-                body: `${eventName || "Security Booking"} • Attire: ${attireLabel}`,
-                data: { booking_id: bookingRow.id, attire_requirement: attireRequirement },
+                body: attireLabel
+                  ? `${eventName || "Security Booking"} • Attire: ${attireLabel}`
+                  : `${eventName || "Security Booking"}`,
+                data: { booking_id: bookingRow.id, attire_requirement: attireLabel || null },
               }));
             if (rows.length > 0) await supabase.from("notifications").insert(rows);
           } catch (notifyInsertErr) {
@@ -846,10 +1065,36 @@ export default function NewBookingScreen() {
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 100 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <Animated.View style={{ transform: [{ translateX: slideAnim }] }}>
-          {step === 1 && <EventStep eventName={eventName} setEventName={setEventName} eventDate={eventDate} setEventDate={setEventDate} startTime={startTime} setStartTime={setStartTime} endTime={endTime} setEndTime={setEndTime} />}
-          {step === 2 && <StaffStep roles={roles} setRoles={setRoles} attireRequirement={attireRequirement} setAttireRequirement={setAttireRequirement} />}
+          {step === 1 && <EventStep eventName={eventName} setEventName={setEventName} eventDate={eventDate} setEventDate={setEventDate} eventEndDate={eventEndDate} setEventEndDate={setEventEndDate} startTime={startTime} setStartTime={setStartTime} endTime={endTime} setEndTime={setEndTime} />}
+          {step === 2 && (
+            <StaffStep
+              roles={roles}
+              setRoles={setRoles}
+              attireRequirement={attireRequirement}
+              setAttireRequirement={setAttireRequirement}
+              customAttire={customAttire}
+              setCustomAttire={setCustomAttire}
+              notes={notes}
+              setNotes={setNotes}
+            />
+          )}
           {step === 3 && <AssignStep postToBoard={postToBoard} setPostToBoard={setPostToBoard} selectSpecific={selectSpecific} setSelectSpecific={setSelectSpecific} selectedStaff={selectedStaff} toggleStaff={toggleStaff} personnel={personnel} loadingStaff={loadingStaff} />}
-          {step === 4 && <ReviewStep eventName={eventName} eventDate={eventDate} startTime={startTime} endTime={endTime} roles={roles} notes={notes} setNotes={setNotes} attireRequirement={attireRequirement} postToBoard={postToBoard} selectSpecific={selectSpecific} selectedStaffCount={selectedStaff.length} />}
+          {step === 4 && (
+            <ReviewStep
+              eventName={eventName}
+              eventDate={eventDate}
+              eventEndDate={eventEndDate}
+              startTime={startTime}
+              endTime={endTime}
+              roles={roles}
+              notes={notes}
+              setNotes={setNotes}
+              attireLabel={resolveAttireLabel(attireRequirement, customAttire)}
+              postToBoard={postToBoard}
+              selectSpecific={selectSpecific}
+              selectedStaffCount={selectedStaff.length}
+            />
+          )}
           {isConfirm && <ConfirmationStep />}
         </Animated.View>
       </ScrollView>
@@ -917,6 +1162,11 @@ const s = StyleSheet.create({
   timeLbl: { ...typography.caption, color: colors.textMuted, marginBottom: 4 },
   timeVal: { ...typography.title, color: colors.text, fontSize: 20 },
   durationCard: { flexDirection: "row", alignItems: "center", backgroundColor: "rgba(45,212,191,0.1)", borderRadius: radius.md, padding: spacing.md, marginTop: spacing.sm },
+  rotaCard: { backgroundColor: "rgba(167,139,250,0.08)", borderRadius: radius.lg, borderWidth: 1, borderColor: "rgba(167,139,250,0.25)", padding: spacing.md, marginTop: spacing.md },
+  rotaTitle: { ...typography.body, color: colors.text, fontWeight: "700", marginBottom: spacing.xs },
+  rotaSub: { ...typography.caption, color: colors.textMuted, marginBottom: spacing.sm },
+  rotaLine: { ...typography.bodySmall, color: colors.textSecondary, marginBottom: spacing.xs },
+  rotaHint: { ...typography.caption, color: colors.accent, marginTop: spacing.sm, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: "rgba(167,139,250,0.2)" },
 
   roleChipRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginBottom: spacing.md },
   roleChip: { paddingHorizontal: spacing.md, paddingVertical: 8, borderRadius: radius.full, backgroundColor: colors.surface, borderWidth: 1.5, borderColor: colors.border },
@@ -933,6 +1183,7 @@ const s = StyleSheet.create({
   counterBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center" },
   counterBtnText: { fontSize: 20, color: colors.accent },
   counterVal: { ...typography.title, color: colors.text, fontSize: 22, minWidth: 30, textAlign: "center" },
+  counterInput: { ...typography.title, color: colors.text, fontSize: 22, minWidth: 40, textAlign: "center", paddingVertical: 0 },
   rateWrap: { flexDirection: "row", alignItems: "center", backgroundColor: colors.surfaceElevated, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, paddingHorizontal: spacing.sm, height: 36 },
   rateInput: { ...typography.body, color: colors.text, fontWeight: "600", minWidth: 30, textAlign: "center", padding: 0 },
 

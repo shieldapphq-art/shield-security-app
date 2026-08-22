@@ -14,6 +14,7 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 import { colors, gradients, typography, spacing, radius } from "../../theme";
+import { roleLabel } from "../../lib/roles";
 import { LiveIndicator } from "../ui/LiveIndicator";
 
 const { width } = Dimensions.get("window");
@@ -378,7 +379,7 @@ export function EnhancedTodayShift({
             </View>
             <View style={styles.todayShiftRole}>
               <Text style={styles.todayShiftRoleLabel}>Role</Text>
-              <Text style={styles.todayShiftRoleValue}>{role}</Text>
+              <Text style={styles.todayShiftRoleValue}>{roleLabel(role)}</Text>
             </View>
             <View style={styles.todayShiftPay}>
               <Text style={styles.todayShiftPayLabel}>Rate</Text>

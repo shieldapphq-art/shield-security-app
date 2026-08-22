@@ -83,6 +83,93 @@ export function isClaimableOnMarketplace(
   return true;
 }
 
+/**
+ * A booking that needs 18 guards is stored as 18 separate `shifts` rows, so a
+ * raw feed shows the same job 18 times. Everything below collapses those rows
+ * back into one listing per job.
+ */
+export type GroupableShift = {
+  id: string;
+  booking_id: string;
+  role: string;
+  scheduled_start: string;
+  scheduled_end: string;
+};
+
+export type GroupedShift<T> = T & {
+  /** How many identical open slots this one listing stands for. */
+  positions: number;
+  /** Every slot behind the listing, so a lost race can retry the next one. */
+  shift_ids: string[];
+};
+
+/**
+ * Slots only merge when the role and the hours match too — a booking can ask
+ * for the same role across a day and a night shift, and those are two jobs.
+ */
+export function openShiftGroupKey(shift: GroupableShift): string {
+  return [
+    shift.booking_id,
+    shift.role,
+    shift.scheduled_start,
+    shift.scheduled_end,
+  ].join("|");
+}
+
+export function groupOpenShifts<T extends GroupableShift>(
+  shifts: T[],
+): GroupedShift<T>[] {
+  const groups = new Map<string, GroupedShift<T>>();
+
+  for (const shift of shifts) {
+    const key = openShiftGroupKey(shift);
+    const existing = groups.get(key);
+    if (existing) {
+      existing.positions += 1;
+      existing.shift_ids.push(shift.id);
+      continue;
+    }
+    groups.set(key, { ...shift, positions: 1, shift_ids: [shift.id] });
+  }
+
+  return [...groups.values()];
+}
+
+/**
+ * A guard works one slot per booking *per day*. After they claim Friday, hide
+ * only Friday's remaining parallel positions — Saturday+ of the same event stay
+ * visible. `held` is booking_id + London YYYY-MM-DD keys.
+ */
+export function excludeBookingsGuardHolds<
+  T extends { booking_id: string; scheduled_start: string },
+>(
+  shifts: T[],
+  heldBookingDays: Iterable<string>,
+): T[] {
+  const held =
+    heldBookingDays instanceof Set
+      ? heldBookingDays
+      : new Set(heldBookingDays);
+  return shifts.filter((shift) => {
+    const day = londonDateKey(shift.scheduled_start);
+    return !held.has(`${shift.booking_id}|${day}`);
+  });
+}
+
+/** YYYY-MM-DD in Europe/London — must match bookingSlotGuard / DB index. */
+export function londonDateKey(iso: string): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/London",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(iso));
+}
+
+export function bookingDayHoldKey(bookingId: string, scheduledStart: string): string {
+  return `${bookingId}|${londonDateKey(scheduledStart)}`;
+}
+
 export function coverEligibleRemainingMinutes(
   scheduledEnd: string,
   nowMs: number = Date.now(),

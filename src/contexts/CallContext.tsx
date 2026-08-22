@@ -3,9 +3,15 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { useSupabase } from '@/hooks/useSupabase';
 import { useUser } from '@/hooks/useSupabase';
-import { CallService, CallState, getCallService, resetCallService } from '@/lib/calling/call-service';
+import type { CallState } from '@/lib/calling/call-service';
 import { SignalingService } from '@/lib/calling/signaling';
+import { AgoraVoiceClient, fetchAgoraToken, callChannelName } from '@/lib/calling/agoraClient';
+import { agoraUidFromUserId } from '@/lib/db/groupCalls';
 import type { Call, UserRole } from '@/lib/database.types';
+
+// SDP is unused now that media runs on Agora, but the signaling layer still
+// expects an offer/answer payload to trigger ring/accept on the other side.
+const AGORA_SIGNAL_PLACEHOLDER = { type: 'agora' } as unknown as RTCSessionDescriptionInit;
 
 interface CallParticipant {
   userId: string;
@@ -49,63 +55,59 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const [isIncomingCall, setIsIncomingCall] = useState(false);
   const [callDuration, setCallDuration] = useState(0);
   const [hasAudioPermission, setHasAudioPermission] = useState(false);
-  const [pendingOffer, setPendingOffer] = useState<RTCSessionDescriptionInit | null>(null);
   
   // Refs
-  const callServiceRef = useRef<CallService | null>(null);
+  const agoraRef = useRef<AgoraVoiceClient | null>(null);
   const signalingRef = useRef<SignalingService | null>(null);
   const durationIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const ringtoneRef = useRef<HTMLAudioElement | null>(null);
 
-  // Initialize services
+  // Join the Agora media channel for a 1:1 call. Both parties publish (it is a
+  // two-way call), so both request a publisher token. This is the same channel
+  // the mobile app joins, which is what finally makes web↔mobile audio work.
+  const joinCallMedia = useCallback(async (callId: string): Promise<boolean> => {
+    if (!user) return false;
+    try {
+      const uid = agoraUidFromUserId(user.id);
+      const tok = await fetchAgoraToken(supabase, {
+        channelName: callChannelName(callId),
+        uid,
+        role: 'publisher',
+      });
+      const client = new AgoraVoiceClient();
+      await client.join({
+        appId: tok.appId,
+        channel: tok.channelName,
+        token: tok.token,
+        uid,
+        canPublish: true,
+      });
+      agoraRef.current = client;
+      return true;
+    } catch (error) {
+      console.error('Failed to join call media:', error);
+      return false;
+    }
+  }, [user, supabase]);
+
+  const startDurationTimer = () => {
+    if (durationIntervalRef.current) clearInterval(durationIntervalRef.current);
+    durationIntervalRef.current = setInterval(() => setCallDuration((prev) => prev + 1), 1000);
+  };
+
+  // Initialize signaling
   useEffect(() => {
     if (!user) return;
 
-    callServiceRef.current = getCallService();
     signalingRef.current = new SignalingService(supabase, user.id);
 
-    // Set up call service handlers
-    callServiceRef.current.setHandlers({
-      onStateChange: (state) => {
-        setCallState(state);
-        
-        // Start duration timer when connected
-        if (state === 'connected') {
-          durationIntervalRef.current = setInterval(() => {
-            setCallDuration(prev => prev + 1);
-          }, 1000);
-          stopRingtone();
-        }
-        
-        // Cleanup on end
-        if (state === 'ended' || state === 'failed') {
-          if (durationIntervalRef.current) {
-            clearInterval(durationIntervalRef.current);
-          }
-          stopRingtone();
-        }
-      },
-      onRemoteStream: (stream) => {
-        // Play remote audio
-        const audio = new Audio();
-        audio.srcObject = stream;
-        audio.play().catch(console.error);
-      },
-      onIceCandidate: async (candidate) => {
-        await signalingRef.current?.sendIceCandidate(candidate);
-      },
-      onError: (error) => {
-        console.error('Call error:', error);
-        setCallState('failed');
-      },
-    });
-
-    // Set up signaling handlers
+    // Set up signaling handlers. Media is Agora; signals only carry
+    // ring/accept/decline/hangup now (SDP/ICE payloads are ignored).
     signalingRef.current.setHandlers({
-      onIncomingCall: async (call, offer) => {
+      onIncomingCall: async (call) => {
         // Fetch caller info
         const { data: profile } = await supabase
-          .from('profiles')
+          .from('profile_cards')
           .select('display_name, avatar_url, role')
           .eq('id', call.caller_user_id)
           .single();
@@ -117,18 +119,17 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           role: (call.caller_role as UserRole) || 'personnel',
           avatarUrl: profile?.avatar_url || undefined,
         });
-        setPendingOffer(offer);
         setIsIncomingCall(true);
         setCallState('ringing');
         playRingtone();
       },
-      onCallAnswered: async (answer) => {
-        await callServiceRef.current?.handleAnswer(answer);
+      onCallAnswered: async () => {
+        // Caller side: the callee picked up and has joined the channel.
+        stopRingtone();
+        setCallState('connected');
+        startDurationTimer();
       },
-      onIceCandidate: async (candidate) => {
-        await callServiceRef.current?.addIceCandidate(candidate);
-      },
-      onCallEnded: (reason) => {
+      onCallEnded: () => {
         cleanup();
       },
       onCallRejected: () => {
@@ -143,7 +144,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       signalingRef.current?.unsubscribe();
       cleanup();
     };
-  }, [user, supabase]);
+  }, [user, supabase]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Ringtone functions
   const playRingtone = () => {
@@ -171,22 +172,30 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     setRemoteParticipant(null);
     setIsIncomingCall(false);
     setCallDuration(0);
-    setPendingOffer(null);
     setIsMuted(false);
     stopRingtone();
     
     if (durationIntervalRef.current) {
       clearInterval(durationIntervalRef.current);
+      durationIntervalRef.current = null;
     }
     
-    callServiceRef.current?.endCall();
+    void agoraRef.current?.leave();
+    agoraRef.current = null;
   }, []);
 
   // Request audio permission
   const requestAudioPermission = useCallback(async (): Promise<boolean> => {
-    const result = await callServiceRef.current?.requestAudioPermission() || false;
-    setHasAudioPermission(result);
-    return result;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+      setHasAudioPermission(true);
+      return true;
+    } catch (error) {
+      console.error('Failed to get audio permission:', error);
+      setHasAudioPermission(false);
+      return false;
+    }
   }, []);
 
   // Initiate call
@@ -194,7 +203,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     participant: CallParticipant,
     context?: { bookingId?: string; shiftId?: string }
   ): Promise<void> => {
-    if (!user || !signalingRef.current || !callServiceRef.current) return;
+    if (!user || !signalingRef.current) return;
 
     try {
       setRemoteParticipant(participant);
@@ -210,23 +219,26 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
       const callerRole = (profile?.role as UserRole) || 'personnel';
 
-      // Create offer
-      const offer = await callServiceRef.current.createOffer();
-      if (!offer) {
-        throw new Error('Failed to create offer');
-      }
-
-      // Send call through signaling
+      // Create the call record and ring the other side. SDP is no longer used;
+      // the placeholder just triggers their incoming-call handler.
       const call = await signalingRef.current.initiateCall(
         participant.userId,
         callerRole,
         participant.role,
-        offer,
+        AGORA_SIGNAL_PLACEHOLDER,
         context
       );
 
-      if (call) {
-        setCurrentCall(call);
+      if (!call) {
+        throw new Error('Failed to create call');
+      }
+      setCurrentCall(call);
+
+      // Caller pre-joins the Agora channel so audio flows the moment the
+      // callee answers.
+      const joined = await joinCallMedia(call.id);
+      if (!joined) {
+        throw new Error('Failed to join voice channel');
       }
 
       // Play outgoing ringtone
@@ -235,7 +247,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       // Set timeout for unanswered calls (30 seconds)
       setTimeout(() => {
         if (callState === 'calling' || callState === 'ringing') {
-          signalingRef.current?.markMissed(currentCall?.id || '');
+          signalingRef.current?.markMissed(call.id);
           cleanup();
         }
       }, 30000);
@@ -243,30 +255,31 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       console.error('Failed to initiate call:', error);
       cleanup();
     }
-  }, [user, supabase, callState, currentCall, cleanup]);
+  }, [user, supabase, callState, cleanup, joinCallMedia]);
 
   // Answer call
   const answerCall = useCallback(async (): Promise<void> => {
-    if (!pendingOffer || !currentCall || !signalingRef.current || !callServiceRef.current) return;
+    if (!currentCall || !signalingRef.current) return;
 
     try {
       stopRingtone();
       setIsIncomingCall(false);
+      setCallState('connecting');
 
-      // Handle the offer and create answer
-      const answer = await callServiceRef.current.handleOffer(pendingOffer);
-      if (!answer) {
-        throw new Error('Failed to create answer');
+      // Join the Agora channel, then tell the caller we picked up.
+      const joined = await joinCallMedia(currentCall.id);
+      if (!joined) {
+        throw new Error('Failed to join voice channel');
       }
 
-      // Send answer through signaling
-      await signalingRef.current.answerCall(currentCall.id, answer);
-      setPendingOffer(null);
+      await signalingRef.current.answerCall(currentCall.id, AGORA_SIGNAL_PLACEHOLDER);
+      setCallState('connected');
+      startDurationTimer();
     } catch (error) {
       console.error('Failed to answer call:', error);
       cleanup();
     }
-  }, [pendingOffer, currentCall, cleanup]);
+  }, [currentCall, cleanup, joinCallMedia]);
 
   // Reject call
   const rejectCall = useCallback(async (): Promise<void> => {
@@ -295,7 +308,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   // Toggle mute
   const toggleMute = useCallback(() => {
     const newMuted = !isMuted;
-    callServiceRef.current?.setMuted(newMuted);
+    agoraRef.current?.setMuted(newMuted);
     setIsMuted(newMuted);
   }, [isMuted]);
 

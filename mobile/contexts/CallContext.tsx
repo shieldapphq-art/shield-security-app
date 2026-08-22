@@ -14,6 +14,23 @@ import {
   generateAgoraUid, 
   generateChannelName 
 } from '../lib/agora';
+import {
+  startGroupCall,
+  joinGroupCall as rpcJoinGroupCall,
+  leaveGroupCall as rpcLeaveGroupCall,
+  endGroupCall as rpcEndGroupCall,
+  getLiveSession,
+  getActiveParticipants,
+  subscribeToVoiceRoom,
+  voiceChannelName,
+  type VoiceRole,
+} from '../lib/groupCalls';
+
+export interface GroupSession {
+  sessionId: string;
+  chatId: string;
+  role: VoiceRole;
+}
 
 interface CallContextValue {
   // State
@@ -25,15 +42,23 @@ interface CallContextValue {
   isIncomingCall: boolean;
   callDuration: number;
   isAgoraConnected: boolean;
+  // Group voice room (Clubhouse-style)
+  groupSession: GroupSession | null;
+  groupSpeakingUids: Set<number>;
   
   // Actions
   initiateCall: (participant: CallParticipant, context?: { bookingId?: string; shiftId?: string }) => Promise<void>;
-  joinGroupVoiceChannel: (channelName: string, displayName: string) => Promise<void>;
   answerCall: () => Promise<void>;
   rejectCall: () => Promise<void>;
   endCall: () => Promise<void>;
   toggleMute: () => void;
   toggleSpeaker: () => void;
+  // Group voice room actions
+  startGroupRoom: (chatId: string) => Promise<void>;
+  joinGroupRoom: (sessionId: string, chatId: string) => Promise<void>;
+  reconcileGroupRole: (role: VoiceRole) => Promise<void>;
+  leaveGroupRoom: () => Promise<void>;
+  endGroupRoom: () => Promise<void>;
 }
 
 const CallContext = createContext<CallContextValue | null>(null);
@@ -49,16 +74,28 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const [userId, setUserId] = useState<string | null>(null);
   const [isAgoraConnected, setIsAgoraConnected] = useState(false);
   const [isGroupVoiceSession, setIsGroupVoiceSession] = useState(false);
+  const [groupSession, setGroupSession] = useState<GroupSession | null>(null);
+  const [groupSpeakingUids, setGroupSpeakingUids] = useState<Set<number>>(new Set());
   
   const durationIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const isGroupVoiceSessionRef = useRef(false);
+  const groupSessionRef = useRef<GroupSession | null>(null);
 
   useEffect(() => {
     isGroupVoiceSessionRef.current = isGroupVoiceSession;
   }, [isGroupVoiceSession]);
 
-  // Fetch Agora token from server
-  const fetchAgoraToken = async (channelName: string, uid: number): Promise<string | null> => {
+  useEffect(() => {
+    groupSessionRef.current = groupSession;
+  }, [groupSession]);
+
+  // Fetch Agora token from server. For a group voice room pass sessionId and the
+  // server decides publisher vs subscriber from the participant row.
+  const fetchAgoraToken = async (
+    channelName: string,
+    uid: number,
+    sessionId?: string
+  ): Promise<{ token: string; role: 'publisher' | 'subscriber' } | null> => {
     try {
       const apiUrl = getApiBaseUrl();
       const session = supabase ? (await supabase.auth.getSession()).data.session : null;
@@ -68,7 +105,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           'Content-Type': 'application/json',
           ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
         },
-        body: JSON.stringify({ channelName, uid }),
+        body: JSON.stringify({ channelName, uid, ...(sessionId ? { sessionId } : {}) }),
       });
       
       if (!response.ok) {
@@ -77,7 +114,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       }
       
       const data = await response.json();
-      return data.token;
+      return { token: data.token, role: data.role === 'subscriber' ? 'subscriber' : 'publisher' };
     } catch (error) {
       console.error('Error fetching Agora token:', error);
       return null;
@@ -124,14 +161,14 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       const agoraUid = generateAgoraUid(userId);
 
       // Get token from server
-      const token = await fetchAgoraToken(channelName, agoraUid);
-      if (!token) {
+      const tok = await fetchAgoraToken(channelName, agoraUid);
+      if (!tok?.token) {
         console.error('Failed to get Agora token');
         return false;
       }
 
       // Join the channel
-      const joined = await agoraService.joinChannel(channelName, token, agoraUid);
+      const joined = await agoraService.joinChannel(channelName, tok.token, agoraUid);
       return joined;
     } catch (error) {
       console.error('Error joining Agora channel:', error);
@@ -192,7 +229,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           // Get caller profile
           if (!supabase) return;
           const { data: profile } = await supabase
-            .from('profiles')
+            .from('profile_cards')
             .select('display_name, avatar_url, role')
             .eq('id', call.callerUserId)
             .single();
@@ -266,6 +303,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     setIsSpeakerOn(false);
     setIsAgoraConnected(false);
     setIsGroupVoiceSession(false);
+    setGroupSession(null);
+    setGroupSpeakingUids(new Set());
 
     if (durationIntervalRef.current) {
       clearInterval(durationIntervalRef.current);
@@ -331,43 +370,210 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     }
   }, [userId, callState, cleanup]);
 
-  const joinGroupVoiceChannel = useCallback(async (
-    channelName: string,
-    displayName: string
-  ): Promise<void> => {
-    if (!userId) {
-      Alert.alert('Error', 'Please sign in to join voice');
+  // Join the Agora media side of a voice room. Listeners join without a mic
+  // track; the publish grant comes from the server-issued token.
+  const joinGroupMedia = async (
+    sessionId: string,
+    chatId: string,
+    role: VoiceRole
+  ): Promise<boolean> => {
+    if (!userId) return false;
+
+    const initialized = await agoraService.initialize();
+    if (!initialized) return false;
+
+    const channelName = voiceChannelName(chatId);
+    const agoraUid = generateAgoraUid(userId);
+
+    agoraService.setCallbacks({
+      onJoinSuccess: () => setIsAgoraConnected(true),
+      onUserJoined: () => setIsAgoraConnected(true),
+      onUserOffline: () => {
+        // Others coming and going does not end a room.
+      },
+      onError: (error) => {
+        console.error('Agora error:', error);
+      },
+      onVolumeIndication: (speakers) => {
+        const meUid = generateAgoraUid(userId);
+        const next = new Set<number>();
+        for (const s of speakers) {
+          if (s.volume > 5) next.add(s.uid === 0 ? meUid : s.uid);
+        }
+        setGroupSpeakingUids(next);
+      },
+      onTokenWillExpire: () => {
+        void (async () => {
+          const fresh = await fetchAgoraToken(channelName, agoraUid, sessionId);
+          if (fresh?.token) agoraService.renewToken(fresh.token);
+        })();
+      },
+    });
+
+    const tok = await fetchAgoraToken(channelName, agoraUid, sessionId);
+    if (!tok?.token) return false;
+
+    const joined = await agoraService.joinChannel(channelName, tok.token, agoraUid, {
+      publishAudio: tok.role === 'publisher',
+    });
+
+    // A voice room is a Clubhouse-style broadcast, not a phone call held to the
+    // ear: route audio out of the loudspeaker so listeners actually hear it.
+    if (joined) {
+      agoraService.setSpeakerphone(true);
+      setIsSpeakerOn(true);
+    }
+
+    return joined;
+  };
+
+  const startGroupRoom = useCallback(async (chatId: string): Promise<void> => {
+    if (!userId || !supabase) {
+      Alert.alert('Error', 'Please sign in to start a voice room');
       return;
     }
-    if (!channelName.trim()) {
-      Alert.alert('Error', 'Invalid group call channel');
+    if (callState !== 'idle') {
+      Alert.alert('Call in Progress', 'End your current call first.');
       return;
     }
     try {
-      setRemoteParticipant({
-        userId: `group:${channelName}`,
-        name: displayName || 'Mission Control',
-        role: 'personnel',
-      });
-      setIsIncomingCall(false);
-      setCallState('connecting');
-      setIsGroupVoiceSession(true);
-      const joined = await joinAgoraChannelByName(channelName);
-      if (!joined) {
-        Alert.alert('Error', 'Failed to join group voice channel');
-        cleanup();
+      const { sessionId, error } = await startGroupCall(supabase, chatId);
+      if (error || !sessionId) {
+        Alert.alert('Error', error || 'Could not start the voice room');
         return;
       }
+      setIsIncomingCall(false);
+      setIsGroupVoiceSession(true);
+      setRemoteParticipant({ userId: `group:${chatId}`, name: 'Voice room', role: 'personnel' });
+      setCallState('connecting');
+      const joined = await joinGroupMedia(sessionId, chatId, 'host');
+      if (!joined) {
+        Alert.alert('Error', 'Failed to connect to the voice room');
+        await cleanup();
+        return;
+      }
+      setGroupSession({ sessionId, chatId, role: 'host' });
       setCallState('connected');
-      durationIntervalRef.current = setInterval(() => {
-        setCallDuration((prev) => prev + 1);
-      }, 1000);
-    } catch (error) {
-      console.error('Failed to join group voice channel:', error);
-      cleanup();
-      Alert.alert('Error', 'Failed to join group voice channel');
+      durationIntervalRef.current = setInterval(() => setCallDuration((p) => p + 1), 1000);
+    } catch (e) {
+      console.error('Failed to start group room:', e);
+      await cleanup();
+      Alert.alert('Error', 'Failed to start the voice room');
     }
-  }, [userId, cleanup]);
+  }, [userId, callState, cleanup]);
+
+  const joinGroupRoom = useCallback(async (
+    sessionId: string,
+    chatId: string
+  ): Promise<void> => {
+    if (!userId || !supabase) {
+      Alert.alert('Error', 'Please sign in to join voice');
+      return;
+    }
+    if (callState !== 'idle') {
+      Alert.alert('Call in Progress', 'End your current call first.');
+      return;
+    }
+    try {
+      const { role, error } = await rpcJoinGroupCall(supabase, sessionId);
+      if (error || !role) {
+        Alert.alert('Error', error || 'Could not join the voice room');
+        return;
+      }
+      setIsIncomingCall(false);
+      setIsGroupVoiceSession(true);
+      setRemoteParticipant({ userId: `group:${chatId}`, name: 'Voice room', role: 'personnel' });
+      setCallState('connecting');
+      const joined = await joinGroupMedia(sessionId, chatId, role);
+      if (!joined) {
+        Alert.alert('Error', 'Failed to connect to the voice room');
+        await cleanup();
+        return;
+      }
+      setGroupSession({ sessionId, chatId, role });
+      setCallState('connected');
+      durationIntervalRef.current = setInterval(() => setCallDuration((p) => p + 1), 1000);
+    } catch (e) {
+      console.error('Failed to join group room:', e);
+      await cleanup();
+      Alert.alert('Error', 'Failed to join the voice room');
+    }
+  }, [userId, callState, cleanup]);
+
+  // Match Agora publish state to a new role after the host promotes/demotes us.
+  const reconcileGroupRole = useCallback(async (role: VoiceRole): Promise<void> => {
+    const gs = groupSessionRef.current;
+    if (!gs || gs.role === role || !userId) return;
+    const shouldPublish = role !== 'listener';
+    if (shouldPublish) {
+      const tok = await fetchAgoraToken(
+        voiceChannelName(gs.chatId),
+        generateAgoraUid(userId),
+        gs.sessionId,
+      );
+      if (tok?.token) {
+        agoraService.renewToken(tok.token);
+        agoraService.setPublishAudio(true);
+        agoraService.setMuted(isMuted);
+      }
+    } else {
+      agoraService.setPublishAudio(false);
+    }
+    setGroupSession({ ...gs, role });
+  }, [userId, isMuted]);
+
+  const leaveGroupRoom = useCallback(async (): Promise<void> => {
+    const gs = groupSessionRef.current;
+    if (gs && supabase) {
+      // A host leaving ends the room for everyone (Clubhouse-style), so it never
+      // lingers "live" with nobody hosting.
+      if (gs.role === 'host') await rpcEndGroupCall(supabase, gs.sessionId);
+      else await rpcLeaveGroupCall(supabase, gs.sessionId);
+    }
+    await cleanup();
+  }, [cleanup]);
+
+  // Global watch of the joined voice room. Works even when the room UI isn't on
+  // screen (the mini-bar is global). Realtime is the fast path; a short poll is
+  // the backstop because session-table realtime can be flaky — this is what
+  // makes the bar disappear for a guard the moment the host ends the room.
+  useEffect(() => {
+    if (!groupSession || !supabase) return;
+    const chatId = groupSession.chatId;
+    let cancelled = false;
+
+    const check = async () => {
+      const live = await getLiveSession(supabase, chatId);
+      if (cancelled) return;
+      if (!live) {
+        await cleanup();
+        return;
+      }
+      if (userId) {
+        const rows = await getActiveParticipants(supabase, live.id);
+        const mine = rows.find((p) => p.user_id === userId);
+        if (mine && mine.role !== groupSessionRef.current?.role) {
+          await reconcileGroupRole(mine.role);
+        }
+      }
+    };
+
+    const unsub = subscribeToVoiceRoom(supabase, chatId, () => void check());
+    const interval = setInterval(() => void check(), 12000);
+    void check();
+
+    return () => {
+      cancelled = true;
+      unsub();
+      clearInterval(interval);
+    };
+  }, [groupSession?.chatId, userId, cleanup, reconcileGroupRole]);
+
+  const endGroupRoom = useCallback(async (): Promise<void> => {
+    const gs = groupSessionRef.current;
+    if (gs && supabase) await rpcEndGroupCall(supabase, gs.sessionId);
+    await cleanup();
+  }, [cleanup]);
 
   const answerCall = useCallback(async (): Promise<void> => {
     if (!currentCall) return;
@@ -447,13 +653,19 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     isIncomingCall,
     callDuration,
     isAgoraConnected,
+    groupSession,
+    groupSpeakingUids,
     initiateCall,
-    joinGroupVoiceChannel,
     answerCall,
     rejectCall,
     endCall,
     toggleMute,
     toggleSpeaker,
+    startGroupRoom,
+    joinGroupRoom,
+    reconcileGroupRole,
+    leaveGroupRoom,
+    endGroupRoom,
   };
 
   return (

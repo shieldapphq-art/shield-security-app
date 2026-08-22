@@ -229,7 +229,7 @@ export function StaffRatings() {
       const profileByUserId: Record<string, any> = {};
       if (userIds.length > 0) {
         const { data: profilesById } = await supabase
-          .from("profiles")
+          .from("profile_cards")
           .select("id, display_name, avatar_url")
           .in("id", userIds);
         (profilesById || []).forEach((p: any) => {

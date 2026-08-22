@@ -18,6 +18,8 @@ export default function AgencySettingsPage() {
     default_commission_rate: "",
     city: "",
     postcode: "",
+    is_rural: false,
+    is_critical: false,
   });
   const [success, setSuccess] = useState(false);
 
@@ -50,6 +52,8 @@ export default function AgencySettingsPage() {
               : "",
           city: agencyData.city || "",
           postcode: agencyData.postcode || "",
+          is_rural: agencyData.is_rural === true,
+          is_critical: agencyData.is_critical === true,
         });
       }
     } catch (error) {
@@ -69,18 +73,31 @@ export default function AgencySettingsPage() {
     try {
       const supabase = createClient();
 
-      const { error } = await supabase
+      const updatePayload: Record<string, unknown> = {
+        name: formData.name,
+        description: formData.description || null,
+        default_commission_rate: formData.default_commission_rate
+          ? parseFloat(formData.default_commission_rate)
+          : null,
+        city: formData.city || null,
+        postcode: formData.postcode || null,
+        is_rural: formData.is_rural,
+        is_critical: formData.is_critical,
+      };
+
+      let { error } = await supabase
         .from("agencies")
-        .update({
-          name: formData.name,
-          description: formData.description || null,
-          default_commission_rate: formData.default_commission_rate
-            ? parseFloat(formData.default_commission_rate)
-            : null,
-          city: formData.city || null,
-          postcode: formData.postcode || null,
-        })
+        .update(updatePayload)
         .eq("id", agency.id);
+
+      // Pre-migration environments: retry without cover preference columns.
+      if (error && /is_rural|is_critical|column/i.test(error.message)) {
+        const { is_rural: _r, is_critical: _c, ...fallback } = updatePayload;
+        ({ error } = await supabase
+          .from("agencies")
+          .update(fallback)
+          .eq("id", agency.id));
+      }
 
       if (error) throw error;
 
@@ -255,6 +272,77 @@ export default function AgencySettingsPage() {
                   className="w-full rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-white placeholder-zinc-500 outline-none transition focus:border-shield-500/50"
                 />
               </div>
+            </div>
+          </div>
+
+          <div className="glass rounded-2xl p-6">
+            <h2 className="mb-1 font-display text-lg font-medium text-white">
+              Cover Sourcing Preferences
+            </h2>
+            <p className="mb-5 text-xs text-zinc-500">
+              Tune how the platform escalates when a guard goes silent or fails to arrive on
+              jobs you post.
+            </p>
+            <div className="space-y-4">
+              <button
+                type="button"
+                onClick={() =>
+                  setFormData((p) => ({ ...p, is_rural: !p.is_rural }))
+                }
+                className="flex w-full items-start justify-between gap-4 rounded-lg border border-white/10 bg-white/[0.02] p-4 text-left transition hover:bg-white/[0.04]"
+              >
+                <div className="flex-1">
+                  <div className="text-sm font-medium text-white">
+                    Rural / hard-to-reach sites
+                  </div>
+                  <p className="mt-1 text-xs text-zinc-500">
+                    Multiplies distance thresholds by 2.5×. Use this if your jobs are often
+                    in villages or anywhere that &quot;5 km from site&quot; is too tight to be a
+                    useful warning.
+                  </p>
+                </div>
+                <span
+                  className={`relative mt-1 h-6 w-12 shrink-0 rounded-full transition ${
+                    formData.is_rural ? "bg-[#00d4aa]" : "bg-white/20"
+                  }`}
+                >
+                  <span
+                    className={`absolute top-1 h-4 w-4 rounded-full bg-white transition ${
+                      formData.is_rural ? "left-7" : "left-1"
+                    }`}
+                  />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setFormData((p) => ({ ...p, is_critical: !p.is_critical }))
+                }
+                className="flex w-full items-start justify-between gap-4 rounded-lg border border-white/10 bg-white/[0.02] p-4 text-left transition hover:bg-white/[0.04]"
+              >
+                <div className="flex-1">
+                  <div className="text-sm font-medium text-white">Critical site tier</div>
+                  <p className="mt-1 text-xs text-zinc-500">
+                    Cover sourcing fires{" "}
+                    <span className="text-amber-300">earlier</span>: we start contacting
+                    standby guards 20 minutes before scheduled start, and mark a no-show
+                    just 5 minutes after. Best for sites that can&apos;t afford any exposure
+                    window.
+                  </p>
+                </div>
+                <span
+                  className={`relative mt-1 h-6 w-12 shrink-0 rounded-full transition ${
+                    formData.is_critical ? "bg-[#00d4aa]" : "bg-white/20"
+                  }`}
+                >
+                  <span
+                    className={`absolute top-1 h-4 w-4 rounded-full bg-white transition ${
+                      formData.is_critical ? "left-7" : "left-1"
+                    }`}
+                  />
+                </span>
+              </button>
             </div>
           </div>
 

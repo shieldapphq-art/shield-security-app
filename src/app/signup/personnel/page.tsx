@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { FadeIn, FloatingOrb, motion } from "@/components/ui/motion";
+import { SECURITY_ROLES, normaliseRole, type SecurityRoleId } from "@/lib/roles";
 
 export default function PersonnelSignUp() {
   const router = useRouter();
@@ -27,16 +28,12 @@ export default function PersonnelSignUp() {
     confirmPassword: "",
   });
 
-  const certificationOptions = [
-    { value: "door_supervisor", label: "SIA Door Supervisor" },
-    { value: "security_guard", label: "SIA Security Guard" },
-    { value: "close_protection", label: "SIA Close Protection" },
-    { value: "cctv", label: "SIA CCTV" },
-    { value: "first_aid", label: "First Aid at Work" },
-    { value: "conflict_management", label: "Conflict Management" },
-    { value: "fire_safety", label: "Fire Safety" },
-    { value: "crowd_management", label: "Crowd Management" },
-  ];
+  // Only the roles someone can be booked for. Certificates such as First Aid
+  // are uploaded under Documents instead, where they can actually be verified.
+  const certificationOptions = SECURITY_ROLES.map((role) => ({
+    value: role.id,
+    label: `SIA ${role.label}`,
+  }));
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     setFormData(prev => ({ ...prev, [e.target.name]: e.target.value }));
@@ -104,18 +101,9 @@ export default function PersonnelSignUp() {
         // If profile fails, still try to continue - user is authenticated
       }
 
-      // Map certifications to skills array
-      const skillsMap: Record<string, string> = {
-        door_supervisor: "Door Security",
-        security_guard: "Security Guard",
-        close_protection: "Close Protection",
-        cctv: "CCTV Operator",
-        first_aid: "First Aid",
-        conflict_management: "Conflict Management",
-        fire_safety: "Fire Safety",
-        crowd_management: "Crowd Management",
-      };
-      const skills = formData.certifications.map(c => skillsMap[c] || c);
+      const skills = formData.certifications
+        .map((c) => normaliseRole(c))
+        .filter((c): c is SecurityRoleId => c !== null);
 
       // Create personnel record
       const { error: personnelError } = await supabase.from("personnel").insert({

@@ -63,13 +63,39 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const fees = calculatePaymentFees(amount_pence);
+    // Resolve the venue's billing method. 'card_hold' venues get a manual-capture
+    // authorization (with a buffer so we can capture actual hours incl. overtime);
+    // everyone else is charged in full at post ('card_capture', current default).
+    let billingMethod = "card_capture";
+    if (venue_id) {
+      const { data: venueRow } = await supabaseAdmin
+        .from("venues")
+        .select("billing_method")
+        .eq("id", venue_id)
+        .maybeSingle();
+      billingMethod = (venueRow as { billing_method?: string } | null)?.billing_method ?? "card_capture";
+    }
+
+    // Invoice + Direct Debit venues never pay by card at posting — the weekly
+    // invoice is the money-in. Tell the client to post the job without payment.
+    if (billingMethod === "invoice_dd") {
+      return NextResponse.json({
+        skip_payment: true,
+        billing_method: billingMethod,
+      });
+    }
+
+    const isHold = billingMethod === "card_hold";
+    // Authorize a little above estimate so we can capture actual hours later.
+    const authAmount = isHold ? Math.round(amount_pence * 1.15) : amount_pence;
+    const fees = calculatePaymentFees(authAmount);
 
     const stripe = await getStripe();
     const paymentIntent = await stripe.paymentIntents.create({
       amount: fees.grossAmount,
       currency: PLATFORM_CONFIG.currency,
       automatic_payment_methods: { enabled: true },
+      ...(isHold ? { capture_method: "manual" as const } : {}),
       metadata: {
         type: "booking_upfront",
         venue_id: venue_id || "",
@@ -77,6 +103,8 @@ export async function POST(request: NextRequest) {
         payer_id: user.id,
         event_name: event_name || "",
         platform_fee: fees.platformFee.toString(),
+        billing_method: billingMethod,
+        estimate_pence: String(amount_pence),
       },
       description: `Booking payment: ${event_name || "Security booking"}`,
     });
@@ -86,6 +114,8 @@ export async function POST(request: NextRequest) {
       payment_intent_id: paymentIntent.id,
       amount: fees.grossAmount,
       platform_fee: fees.platformFee,
+      billing_method: billingMethod,
+      capture_method: isHold ? "manual" : "automatic",
     });
   } catch (error: any) {
     console.error("Error creating booking payment intent:", error);

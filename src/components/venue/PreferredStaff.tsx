@@ -3,11 +3,13 @@
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { createClient } from "@/lib/supabase/client";
+import { PersonnelAvatar } from "@/components/ui/PersonnelAvatar";
+import { enrichPersonnelWithAvatars } from "@/lib/db/avatarUrls";
 
 type StaffMember = {
   id: string;
   name: string;
-  avatar?: string;
+  avatarUrl?: string | null;
   rating: number;
   shiftsWithYou: number;
   lastWorked?: string;
@@ -76,10 +78,14 @@ export function PreferredStaff() {
         setLoading(false);
         return;
       }
-      const { data: personnelRows } = await supabase
+      const { data: personnelBase } = await supabase
         .from("personnel")
-        .select("id, display_name")
+        .select("id, user_id, display_name")
         .in("id", Array.from(allPersonnelIds));
+      const personnelRows = await enrichPersonnelWithAvatars(
+        supabase,
+        personnelBase ?? [],
+      );
       const { data: reviewRows } = await supabase
         .from("reviews")
         .select("reviewee_id, overall_rating")
@@ -100,6 +106,7 @@ export function PreferredStaff() {
         return {
           id: pid,
           name,
+          avatarUrl: (p as { avatar_url?: string | null } | undefined)?.avatar_url ?? null,
           rating,
           shiftsWithYou: shiftCount[pid] || 0,
           lastWorked: lastWorked[pid]?.slice(0, 10),
@@ -260,16 +267,12 @@ export function PreferredStaff() {
             }`}
           >
             <div className="flex items-start gap-4">
-              {/* Avatar */}
-              <div className={`w-14 h-14 rounded-xl flex items-center justify-center text-white text-xl font-bold ${
-                member.status === "preferred"
-                  ? "bg-gradient-to-br from-emerald-500 to-shield-500"
-                  : member.status === "blocked"
-                  ? "bg-gradient-to-br from-red-500 to-red-700"
-                  : "bg-gradient-to-br from-zinc-600 to-zinc-700"
-              }`}>
-                {member.name.charAt(0)}
-              </div>
+              <PersonnelAvatar
+                name={member.name}
+                avatarUrl={member.avatarUrl}
+                size="lg"
+                className={`h-14 w-14 rounded-xl ${member.status === "blocked" ? "grayscale" : ""}`}
+              />
 
               {/* Info */}
               <div className="flex-1 min-w-0">

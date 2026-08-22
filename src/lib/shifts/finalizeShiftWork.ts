@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createShiftPayment } from "@/lib/db/payments";
 import { shiftHasRecordedWork } from "@/lib/shifts/shiftPay";
+import { captureBookingHoldIfNeeded } from "@/lib/shifts/captureBookingHold";
 
 type ShiftRow = {
   id: string;
@@ -91,37 +92,17 @@ async function recordEscrowPayment(
     .maybeSingle();
   if (existing) return;
 
-  let agencyId: string | null = null;
-  let agencyCommissionRate: number | undefined;
-  const { data: staff } = await supabase
-    .from("agency_staff")
-    .select("agency_id, commission_rate")
-    .eq("personnel_id", payeeId)
-    .eq("is_active", true)
-    .maybeSingle();
-
-  if (staff?.agency_id) {
-    agencyId = staff.agency_id;
-    let percent = staff.commission_rate;
-    if (percent == null) {
-      const { data: agency } = await supabase
-        .from("agencies")
-        .select("default_commission_rate")
-        .eq("id", staff.agency_id)
-        .maybeSingle();
-      percent = agency?.default_commission_rate ?? null;
-    }
-    // Both columns store whole percentages (15.00); the payment helper wants a
-    // fraction, so a missed conversion here overcharges by 100x.
-    agencyCommissionRate = percent == null ? 0.15 : percent / 100;
-  }
-
+  // Phase 1: venue board shifts pay the working guard 100% of their earnings
+  // after Shield's 10% platform fee. No agency commission is taken or held on
+  // board jobs — agency work is posted as self-managed and settled off-platform
+  // through the agency's own payroll. Recording an agency commission here would
+  // silently short the guard for money that is never transferred to the agency.
   await createShiftPayment(supabase as any, {
     shift: { ...shift, personnel_id: payeeId } as any,
     venueId: booking.venue_id,
     venueOwnerId: venue.user_id,
-    agencyId,
-    agencyCommissionRate,
+    agencyId: null,
+    agencyCommissionRate: 0,
     stripePaymentIntentId: booking.stripe_payment_intent_id ?? null,
   });
 }
@@ -152,4 +133,8 @@ async function completeBookingIfAllShiftsDone(
     .update({ status: "completed", completed_at: new Date().toISOString() })
     .eq("id", bookingId)
     .in("status", BOOKING_OPEN_STATUSES);
+
+  // For card-hold venues, capture the authorized funds now that actual hours are
+  // final. No-op for card_capture / invoice_dd bookings.
+  await captureBookingHoldIfNeeded(supabase, bookingId);
 }

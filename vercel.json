@@ -13,6 +13,18 @@
       "schedule": "0 * * * *"
     },
     {
+      "path": "/api/cron/weekly-venue-invoices",
+      "schedule": "0 8 * * 1"
+    },
+    {
+      "path": "/api/cron/collect-due-invoices",
+      "schedule": "0 7 * * *"
+    },
+    {
+      "path": "/api/cron/weekly-guard-payouts",
+      "schedule": "0 9 * * 2"
+    },
+    {
       "path": "/api/cron/mission-control-shift-reminders",
       "schedule": "*/5 * * * *"
     },

@@ -17,15 +17,17 @@ import { BIRMINGHAM_CENTER, BIRMINGHAM_VENUES } from "../../../data/dashboard";
 import type { Venue, VenueRequest } from "../../../data/dashboard";
 import { VenuesMap } from "../../../components/VenuesMap";
 import { colors, typography, spacing, radius, gradients, shadows } from "../../../theme";
+import { roleLabel } from "../../../lib/roles";
 import { supabase } from "../../../lib/supabase";
 import { getProfileIdAndRole, getPersonnelId, getVenueId, isPersonnelVerified, isPersonnelBankConnected } from "../../../lib/auth";
 import { safeHaptic } from "../../../lib/haptics";
 import { getApiBaseUrl } from "../../../lib/api";
 import { getClaimAvailabilityWarning } from "../../../lib/shiftAvailabilityClaimCheck";
-import { getLatestShieldBlogPost } from "../../../data/shield-blog";
-import { COURSES } from "../../training";
 import { claimShiftWithLocation } from "../../../lib/shiftClaim";
 import {
+  bookingDayHoldKey,
+  excludeBookingsGuardHolds,
+  groupOpenShifts,
   isActiveUrgentCover,
   isClaimableOnMarketplace,
   remainingMinutes,
@@ -94,9 +96,6 @@ interface RecommendedStaffItem {
   rating: number;
   shifts_count: number;
 }
-
-/** Number of course tiles on Explore (grid of compact cards) */
-const EXPLORE_TRAINING_TILE_COUNT = 4;
 
 function filterVenues(venues: Venue[], q: string): Venue[] {
   if (!q.trim()) return venues;
@@ -187,6 +186,8 @@ export default function ExploreTab() {
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
+
+      let guardPersonnelId: string | null = null;
 
       // Resolve role
       const profileData = await getProfileIdAndRole(supabase, user.id);
@@ -283,6 +284,7 @@ export default function ExploreTab() {
 
         const personnelId = await getPersonnelId(supabase, profileData.profileId);
         if (personnelId) {
+          guardPersonnelId = personnelId;
           const { data: personnelData } = await supabase
             .from("personnel")
             .select("*")
@@ -426,8 +428,27 @@ export default function ExploreTab() {
         // column absent — show everything
       }
 
+      // A guard works one slot per booking *day*, so hide only the day(s) they
+      // already hold — other days of a multi-day event stay claimable.
+      let heldBookingDays = new Set<string>();
+      if (guardPersonnelId && bookingIds.length > 0) {
+        const { data: heldRows } = await supabase
+          .from("shifts")
+          .select("booking_id, scheduled_start")
+          .eq("personnel_id", guardPersonnelId)
+          .in("booking_id", bookingIds)
+          .in("status", ["pending", "accepted", "checked_in"]);
+        heldBookingDays = new Set(
+          (heldRows || [])
+            .filter((r: { booking_id?: string; scheduled_start?: string }) => r.booking_id && r.scheduled_start)
+            .map((r: { booking_id: string; scheduled_start: string }) =>
+              bookingDayHoldKey(r.booking_id, r.scheduled_start),
+            ),
+        );
+      }
+
       const nowMs = Date.now();
-      const shifts: AvailableShift[] = available
+      const shifts: AvailableShift[] = excludeBookingsGuardHolds(available, heldBookingDays)
         .filter((s) => {
           const booking = bookingsMap[s.booking_id] || {};
           return isClaimableOnMarketplace(
@@ -591,7 +612,22 @@ export default function ExploreTab() {
 
               if (!supabase) return;
               try {
-                await claimShiftWithLocation(shiftId, personnel.id);
+                // The listing covers several identical slots, so losing the
+                // race on one just means taking the next one.
+                let claimed = false;
+                let lastError: unknown = null;
+                for (const slotId of job.shift_ids) {
+                  try {
+                    await claimShiftWithLocation(slotId, personnel.id);
+                    claimed = true;
+                    break;
+                  } catch (slotError: any) {
+                    lastError = slotError;
+                    const slotMsg = String(slotError?.message || "").toLowerCase();
+                    if (!slotMsg.includes("already been claimed")) break;
+                  }
+                }
+                if (!claimed) throw lastError;
 
                 safeHaptic("success");
 
@@ -631,19 +667,54 @@ export default function ExploreTab() {
                     user_id: ownerUserId,
                     type: "shift",
                     title: "✅ Shift Confirmed!",
-                    body: `${personnel.display_name} accepted the ${job.role} shift for ${job.event_name}`,
+                    body: `${personnel.display_name} accepted the ${roleLabel(job.role)} shift for ${job.event_name}`,
                     data: { booking_id: job.booking_id },
                   });
                 }
 
-                setAvailableShifts((prev) => prev.filter((s) => s.id !== shiftId));
+                // Hide only this day's remaining parallel slots — other days of
+                // a multi-day event stay on the board for this guard.
+                const claimedDayKey = bookingDayHoldKey(
+                  job.booking_id,
+                  job.scheduled_start,
+                );
+                setAvailableShifts((prev) =>
+                  prev.filter(
+                    (s) =>
+                      bookingDayHoldKey(s.booking_id, s.scheduled_start) !==
+                      claimedDayKey,
+                  ),
+                );
                 Alert.alert("✅ Shift Claimed!", "You're confirmed for this job. Check Mission Control for team updates.");
               } catch (e: any) {
                 const msg = String(e?.message || "");
                 if (msg.toLowerCase().includes("already been claimed")) {
                   safeHaptic("error");
-                  Alert.alert("Too Slow!", "This shift was just claimed by another guard.");
-                  setAvailableShifts((prev) => prev.filter((s) => s.id !== shiftId));
+                  Alert.alert(
+                    "Too Slow!",
+                    job.positions_available > 1
+                      ? "Every position on this job has just been filled."
+                      : "This shift was just claimed by another guard.",
+                  );
+                  setAvailableShifts((prev) =>
+                    prev.filter((s) => !job.shift_ids.includes(s.id)),
+                  );
+                  setClaiming(null);
+                  return;
+                }
+                if (msg.toLowerCase().includes("already on this job")) {
+                  Alert.alert("Already booked", msg);
+                  const claimedDayKey = bookingDayHoldKey(
+                    job.booking_id,
+                    job.scheduled_start,
+                  );
+                  setAvailableShifts((prev) =>
+                    prev.filter(
+                      (s) =>
+                        bookingDayHoldKey(s.booking_id, s.scheduled_start) !==
+                        claimedDayKey,
+                    ),
+                  );
                   setClaiming(null);
                   return;
                 }
@@ -682,42 +753,35 @@ export default function ExploreTab() {
     showClaimConfirmation();
   };
 
-  // Group shifts by booking + role (so 2 Door Security shifts show as "2 positions")
+  // A job needing 18 guards is 18 shift rows — show it once, as "18 positions".
   const groupedJobs = useMemo((): GroupedJob[] => {
-    const groups: Record<string, GroupedJob> = {};
-    
-    for (const shift of availableShifts) {
-      const key = `${shift.booking_id}-${shift.role}`;
-      
-      if (!groups[key]) {
-        groups[key] = {
-          booking_id: shift.booking_id,
-          role: shift.role,
-          hourly_rate: shift.hourly_rate,
-          scheduled_start: shift.scheduled_start,
-          scheduled_end: shift.scheduled_end,
-          venue_name: shift.venue_name,
-          venue_city: shift.venue_city,
-          event_name: shift.event_name,
-          address_line: shift.address_line,
-          positions_available: 1,
-          shift_ids: [shift.id],
-          latitude: shift.latitude,
-          longitude: shift.longitude,
-          is_urgent_cover: shift.is_urgent_cover,
-          minutes_remaining: shift.minutes_remaining,
-        };
-      } else {
-        groups[key].positions_available += 1;
-        groups[key].shift_ids.push(shift.id);
-        if (shift.is_urgent_cover) {
-          groups[key].is_urgent_cover = true;
-          groups[key].minutes_remaining = shift.minutes_remaining;
-        }
-      }
-    }
-    
-    return Object.values(groups);
+    const byId = new Map(availableShifts.map((shift) => [shift.id, shift]));
+
+    return groupOpenShifts(availableShifts).map((group) => {
+      const urgentMember = group.shift_ids
+        .map((id) => byId.get(id))
+        .find((member) => member?.is_urgent_cover);
+
+      return {
+        booking_id: group.booking_id,
+        role: group.role,
+        hourly_rate: group.hourly_rate,
+        scheduled_start: group.scheduled_start,
+        scheduled_end: group.scheduled_end,
+        venue_name: group.venue_name,
+        venue_city: group.venue_city,
+        event_name: group.event_name,
+        address_line: group.address_line,
+        positions_available: group.positions,
+        shift_ids: group.shift_ids,
+        latitude: group.latitude,
+        longitude: group.longitude,
+        is_urgent_cover: !!urgentMember,
+        minutes_remaining: urgentMember
+          ? urgentMember.minutes_remaining
+          : group.minutes_remaining,
+      };
+    });
   }, [availableShifts]);
 
   // Filter jobs by search
@@ -744,13 +808,6 @@ export default function ExploreTab() {
       .slice(0, 5);
   }, [filteredJobs]);
 
-  const latestBlogPost = useMemo(() => getLatestShieldBlogPost(), []);
-
-  const exploreTrainingCourses = useMemo(
-    () => COURSES.slice(0, EXPLORE_TRAINING_TILE_COUNT),
-    []
-  );
-
   const topJob = filteredJobs.length > 0 ? filteredJobs[0] : null;
   const remainingJobs = topJob ? filteredJobs.slice(1) : [];
 
@@ -759,7 +816,7 @@ export default function ExploreTab() {
     const pay = (job.hourly_rate * parseFloat(hours)).toFixed(0);
     const firstShiftId = job.shift_ids[0];
     return (
-      <View key={`${keyPrefix}${job.booking_id}-${job.role}`} style={styles.shiftCardOuter}>
+      <View key={`${keyPrefix}${job.shift_ids[0] ?? `${job.booking_id}-${job.role}-${job.scheduled_start}`}`} style={styles.shiftCardOuter}>
         <LinearGradient
           colors={["rgba(0,212,170,0.14)", "rgba(255,255,255,0.04)", "rgba(255,255,255,0.02)"]}
           start={{ x: 0, y: 0 }}
@@ -809,7 +866,7 @@ export default function ExploreTab() {
                 </Text>
               </View>
               <View style={styles.detailChip}>
-                <Text style={styles.detailChipText}>{job.role}</Text>
+                <Text style={styles.detailChipText}>{roleLabel(job.role)}</Text>
               </View>
               {job.positions_available > 1 && (
                 <View style={[styles.detailChip, styles.positionsChip]}>
@@ -937,12 +994,12 @@ export default function ExploreTab() {
         {viewMode === "scheduled" ? (
           <View style={{ flex: 1 }}>
             <Text style={styles.headerEyebrow}>Your roster</Text>
-            <Text style={styles.headerTitle}>Scheduled shifts</Text>
+            <Text style={styles.headerTitle}>My shifts</Text>
             <Text style={styles.headerSubtitle}>
               {isAuthenticated === false
-                ? "Sign in to see shifts your agency assigns you"
+                ? "Sign in to see the shifts you're booked on"
                 : scheduledCount === 0
-                  ? "When your agency schedules you, shifts appear here"
+                  ? "Shifts you claim or get rostered onto appear here"
                   : `${scheduledCount} upcoming shift${scheduledCount !== 1 ? "s" : ""} · filter by upcoming or past`}
             </Text>
           </View>
@@ -1072,9 +1129,9 @@ export default function ExploreTab() {
           {isAuthenticated === false ? (
             <View style={styles.emptyState}>
               <Text style={styles.emptyIcon}>🗓️</Text>
-              <Text style={styles.emptyTitle}>Sign in to see scheduled shifts</Text>
+              <Text style={styles.emptyTitle}>Sign in to see your shifts</Text>
               <Text style={styles.emptySubtitle}>
-                Agency-scheduled shifts you can accept or decline appear here.
+                Shifts you claim or get rostered onto appear here.
               </Text>
             </View>
           ) : (
@@ -1133,11 +1190,11 @@ export default function ExploreTab() {
             </View>
           ) : topJob ? (
             <>
-              {availableShifts.length > 0 && (
+              {groupedJobs.length > 0 && (
                 <View style={styles.liveBanner}>
                   <View style={styles.liveDot} />
                   <Text style={styles.liveText}>
-                    {availableShifts.length} shift{availableShifts.length !== 1 ? "s" : ""} available – claim now!
+                    {groupedJobs.length} job{groupedJobs.length !== 1 ? "s" : ""} available – claim now!
                   </Text>
                 </View>
               )}
@@ -1172,7 +1229,7 @@ export default function ExploreTab() {
                   const pay = (job.hourly_rate * parseFloat(hours)).toFixed(0);
                   return (
                     <TouchableOpacity
-                      key={`${job.booking_id}-${job.role}-featured`}
+                      key={`${job.shift_ids[0] ?? `${job.booking_id}-${job.role}-${job.scheduled_start}`}-featured`}
                       activeOpacity={0.9}
                       onPress={() => router.push(`/job/${job.shift_ids[0]}`)}
                     >
@@ -1201,68 +1258,6 @@ export default function ExploreTab() {
               </ScrollView>
             </View>
           )}
-
-          {latestBlogPost ? (
-            <TouchableOpacity
-              style={styles.blogCard}
-              activeOpacity={0.9}
-              onPress={() => router.push(`/blog/${latestBlogPost.slug}`)}
-            >
-              <View style={styles.inlineSectionHeader}>
-                <Text style={styles.inlineSectionTitle}>Shield Weekly</Text>
-                <Text style={styles.inlineSectionSub}>Editorial</Text>
-              </View>
-              <Text style={styles.blogCardTitle}>{latestBlogPost.title}</Text>
-              <Text style={styles.blogCardExcerpt} numberOfLines={3}>
-                {latestBlogPost.excerpt}
-              </Text>
-              <Text style={styles.blogCardLink}>Read article →</Text>
-            </TouchableOpacity>
-          ) : null}
-
-          <View style={styles.trainingSection}>
-            <View style={styles.trainingSectionHeader}>
-              <Text style={styles.inlineSectionTitle}>Keep your edge</Text>
-              <TouchableOpacity
-                onPress={() => {
-                  safeHaptic("light");
-                  router.push("/training");
-                }}
-                hitSlop={8}
-                activeOpacity={0.75}
-              >
-                <Text style={styles.viewAllTraining}>View all training</Text>
-              </TouchableOpacity>
-            </View>
-            <View style={styles.trainingGrid}>
-              {exploreTrainingCourses.map((course) => (
-                <TouchableOpacity
-                  key={course.id}
-                  style={styles.trainingMiniCard}
-                  onPress={() => {
-                    safeHaptic("selection");
-                    router.push("/training");
-                  }}
-                  activeOpacity={0.85}
-                >
-                  <Text style={styles.trainingMiniBadge}>{course.badge}</Text>
-                  <Text style={styles.trainingMiniTitle} numberOfLines={2}>
-                    {course.title}
-                  </Text>
-                  <Text style={styles.trainingMiniMeta}>
-                    {course.duration} min · {course.points} pts
-                  </Text>
-                  {course.progress != null ? (
-                    <View style={styles.trainingMiniTrack}>
-                      <View style={[styles.trainingMiniFill, { width: `${course.progress}%` }]} />
-                    </View>
-                  ) : (
-                    <View style={styles.trainingMiniTrackPlaceholder} />
-                  )}
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
 
           {remainingJobs.map((job) => renderJobCard(job, "rest-"))}
 
@@ -1877,97 +1872,6 @@ const styles = StyleSheet.create({
     color: colors.accentLight,
     fontWeight: "700",
     fontSize: 15,
-  },
-  blogCard: {
-    marginTop: spacing.sm,
-    marginBottom: spacing.md,
-    backgroundColor: colors.surfaceElevated,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.glassBorderLight,
-    padding: spacing.lg,
-    ...shadows.subtle,
-  },
-  blogCardTitle: {
-    ...typography.titleCard,
-    color: colors.text,
-    marginTop: spacing.xs,
-    marginBottom: spacing.xs,
-  },
-  blogCardExcerpt: {
-    ...typography.body,
-    color: colors.textSecondary,
-    lineHeight: 22,
-  },
-  blogCardLink: {
-    ...typography.caption,
-    color: colors.accent,
-    fontWeight: "700",
-    marginTop: spacing.sm,
-  },
-  trainingSection: {
-    marginBottom: spacing.md,
-  },
-  trainingSectionHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: spacing.sm,
-    paddingHorizontal: 2,
-  },
-  viewAllTraining: {
-    ...typography.caption,
-    color: colors.accent,
-    fontWeight: "600",
-    fontSize: 12,
-  },
-  trainingGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
-    rowGap: spacing.sm,
-  },
-  trainingMiniCard: {
-    width: "48%",
-    backgroundColor: colors.surfaceElevated,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: "rgba(0,212,170,0.22)",
-    padding: spacing.sm,
-    minHeight: 118,
-  },
-  trainingMiniBadge: {
-    fontSize: 22,
-    marginBottom: 4,
-  },
-  trainingMiniTitle: {
-    ...typography.bodySmall,
-    color: colors.text,
-    fontWeight: "600",
-    lineHeight: 18,
-    minHeight: 36,
-  },
-  trainingMiniMeta: {
-    ...typography.caption,
-    color: colors.textMuted,
-    marginTop: 4,
-    fontSize: 11,
-  },
-  trainingMiniTrack: {
-    marginTop: spacing.sm,
-    height: 4,
-    borderRadius: 99,
-    backgroundColor: "rgba(255,255,255,0.1)",
-    overflow: "hidden",
-  },
-  trainingMiniFill: {
-    height: 4,
-    borderRadius: 99,
-    backgroundColor: colors.warning,
-  },
-  trainingMiniTrackPlaceholder: {
-    marginTop: spacing.sm,
-    height: 4,
   },
   viewAllBtnOuter: {
     marginTop: spacing.xs,
