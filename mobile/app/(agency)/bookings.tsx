@@ -105,7 +105,7 @@ export default function AgencyBookings() {
     const timeRange = formatClockRange(b.start_time, b.end_time);
 
     return (
-      <AgencySurface style={styles.card} onPress={() => router.push(`/agency/booking/${b.id}`)}>
+      <AgencySurface key={b.id} style={styles.card} onPress={() => router.push(`/agency/booking/${b.id}`)}>
         <View style={styles.cardTop}>
           <Text style={styles.cardName} numberOfLines={1}>
             {b.event_name ?? "Untitled booking"}
