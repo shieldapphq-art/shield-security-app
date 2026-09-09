@@ -31,6 +31,12 @@ function siteGateResponse(request: NextRequest): NextResponse | null {
     return null;
   }
 
+  // Public waitlist pages must work for cold QR scans, before anyone has the
+  // site password. (The API route is already exempt via the matcher below.)
+  if (pathname === "/waitlist" || pathname.startsWith("/waitlist/")) {
+    return null;
+  }
+
   if (hasSiteAccess(request)) {
     return null;
   }
