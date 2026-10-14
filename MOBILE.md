@@ -96,18 +96,21 @@ Then:
 
 ### Publishing to the App Store / Play Store
 
+Follow the full gate checklist in [`docs/APP_STORE_LAUNCH_CHECKLIST.md`](./docs/APP_STORE_LAUNCH_CHECKLIST.md) before the first iOS submit (privacy URLs, account deletion, EAS secrets, App Review demo account, location justification).
+
 1. Install EAS CLI:  
    `npm i -g eas-cli`  
    and log in:  
    `eas login`
-2. Configure the project:  
+2. Set production secrets in the Expo dashboard (`EXPO_PUBLIC_API_URL` must be `https://…`, plus Supabase, Stripe, Agora, Google OAuth).
+3. Configure the project:  
    `eas build:configure`
-3. Build:
+4. Build:
    - iOS:  
      `eas build --platform ios --profile production`
    - Android:  
      `eas build --platform android --profile production`
-4. Submit (or download the build and upload manually):
+5. Submit (or download the build and upload manually):
    - `eas submit --platform ios --profile production`
    - `eas submit --platform android --profile production`
 

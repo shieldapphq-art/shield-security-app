@@ -8,22 +8,52 @@ function isLocalhostUrl(url: string): boolean {
   return /localhost|127\.0\.0\.1/i.test(url);
 }
 
+function isHttpsUrl(url: string): boolean {
+  return /^https:\/\//i.test(url);
+}
+
+/** True for store / release builds — never fall back to cleartext localhost. */
+export function isProductionBuild(): boolean {
+  // Expo sets appOwnership; release channels / EAS production set __DEV__ false.
+  if (typeof __DEV__ !== "undefined" && __DEV__) return false;
+  const releaseChannel =
+    (Constants.expoConfig as { extra?: { eas?: { build?: { profile?: string } } } } | null)
+      ?.extra?.eas?.build?.profile ||
+    process.env.EAS_BUILD_PROFILE ||
+    "";
+  if (releaseChannel === "development" || releaseChannel === "development-device") {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Resolve API base URL for Expo Go/dev devices.
  * - Uses EXPO_PUBLIC_API_URL when it is a non-localhost URL.
  * - If EXPO_PUBLIC_API_URL is localhost, rewrites it to the LAN host from Expo metadata.
+ * - Production builds require HTTPS and never fall back to http://localhost.
  */
 export function getApiBaseUrl(): string {
   const configured = (process.env.EXPO_PUBLIC_API_URL || "").trim();
+
+  if (isProductionBuild()) {
+    if (!configured || isLocalhostUrl(configured) || !isHttpsUrl(configured)) {
+      throw new Error(
+        "EXPO_PUBLIC_API_URL must be an https:// production URL for release builds.",
+      );
+    }
+    return trimTrailingSlash(configured);
+  }
 
   if (configured && !isLocalhostUrl(configured)) {
     return trimTrailingSlash(configured);
   }
 
   const hostUri =
-    (Constants.expoConfig as any)?.hostUri ||
-    (Constants as any)?.manifest2?.extra?.expoGo?.debuggerHost ||
-    (Constants as any)?.manifest?.debuggerHost ||
+    (Constants.expoConfig as { hostUri?: string } | null)?.hostUri ||
+    (Constants as { manifest2?: { extra?: { expoGo?: { debuggerHost?: string } } } })
+      ?.manifest2?.extra?.expoGo?.debuggerHost ||
+    (Constants as { manifest?: { debuggerHost?: string } })?.manifest?.debuggerHost ||
     null;
 
   if (hostUri) {
@@ -48,6 +78,9 @@ function uniqueNonEmpty(values: string[]): string[] {
 
 export function getApiBaseUrlCandidates(): string[] {
   const primary = getApiBaseUrl();
+  if (isProductionBuild()) {
+    return [primary];
+  }
   return uniqueNonEmpty([
     primary,
     "http://localhost:3000",

@@ -12,7 +12,6 @@
         "buildConfiguration": "Debug"
       },
       "env": {
-        "EXPO_PUBLIC_AGORA_APP_ID": "748c1468bb06409ab124616208a00d80",
         "EXPO_PUBLIC_API_URL": "http://localhost:3000"
       }
     },
@@ -21,27 +20,20 @@
       "distribution": "internal",
       "ios": {
         "simulator": false
-      },
-      "env": {
-        "EXPO_PUBLIC_AGORA_APP_ID": "748c1468bb06409ab124616208a00d80",
-        "EXPO_PUBLIC_API_URL": "https://your-production-url.vercel.app"
       }
     },
     "preview": {
-      "distribution": "internal",
-      "env": {
-        "EXPO_PUBLIC_AGORA_APP_ID": "748c1468bb06409ab124616208a00d80",
-        "EXPO_PUBLIC_API_URL": "https://your-production-url.vercel.app"
-      }
+      "distribution": "internal"
     },
     "production": {
-      "env": {
-        "EXPO_PUBLIC_AGORA_APP_ID": "748c1468bb06409ab124616208a00d80",
-        "EXPO_PUBLIC_API_URL": "https://your-production-url.vercel.app"
-      }
+      "autoIncrement": true
     }
   },
   "submit": {
-    "production": {}
+    "production": {
+      "ios": {
+        "ascAppId": "REPLACE_WITH_APP_STORE_CONNECT_APP_ID"
+      }
+    }
   }
 }

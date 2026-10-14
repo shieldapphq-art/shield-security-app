@@ -30,6 +30,7 @@ import {
   type LocationState,
   type NotificationsState,
 } from "../../lib/signup-permissions";
+import { openPrivacyPolicy, openTermsOfService } from "../../lib/legal";
 
 export type PermissionsCapture = {
   notifications: {
@@ -41,6 +42,8 @@ export type PermissionsCapture = {
     level: LocationLevel | null;
     grantedAt: string | null;
   };
+  /** User accepted Privacy Policy + Terms before Create Account. */
+  acceptedLegal: boolean;
 };
 
 type Props = {
@@ -55,6 +58,7 @@ type Props = {
 export function PermissionsStep({ requireLocation, onChange, submitting }: Props) {
   const [notifications, setNotifications] = useState<NotificationsState | null>(null);
   const [location, setLocation] = useState<LocationState | null>(null);
+  const [acceptedLegal, setAcceptedLegal] = useState(false);
   const [busy, setBusy] = useState<"none" | "notifications" | "location-fg" | "location-bg">(
     "none"
   );
@@ -98,12 +102,13 @@ export function PermissionsStep({ requireLocation, onChange, submitting }: Props
               location && location.level !== "denied" ? new Date().toISOString() : null,
           }
         : { level: null, grantedAt: null },
+      acceptedLegal,
     };
     const key = JSON.stringify(capture);
     if (key === lastReportRef.current) return;
     lastReportRef.current = key;
     onChange(capture);
-  }, [notifications, location, requireLocation, onChange]);
+  }, [notifications, location, requireLocation, acceptedLegal, onChange]);
 
   const onTapNotifications = useCallback(async () => {
     if (busy !== "none") return;
@@ -252,7 +257,43 @@ export function PermissionsStep({ requireLocation, onChange, submitting }: Props
       <View style={styles.statusRow}>
         <StatusDot ready={notificationsReady} label="Notifications" />
         {requireLocation && <StatusDot ready={locationReady} label="Location" />}
+        <StatusDot ready={acceptedLegal} label="Terms" />
       </View>
+
+      <TouchableOpacity
+        style={styles.legalRow}
+        onPress={() => setAcceptedLegal((v) => !v)}
+        activeOpacity={0.85}
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: acceptedLegal }}
+      >
+        <View style={[styles.checkbox, acceptedLegal && styles.checkboxChecked]}>
+          {acceptedLegal ? <Text style={styles.checkboxMark}>✓</Text> : null}
+        </View>
+        <Text style={styles.legalText}>
+          I agree to the{" "}
+          <Text
+            style={styles.legalLink}
+            onPress={(e) => {
+              e.stopPropagation?.();
+              void openTermsOfService();
+            }}
+          >
+            Terms of Service
+          </Text>{" "}
+          and{" "}
+          <Text
+            style={styles.legalLink}
+            onPress={(e) => {
+              e.stopPropagation?.();
+              void openPrivacyPolicy();
+            }}
+          >
+            Privacy Policy
+          </Text>
+          .
+        </Text>
+      </TouchableOpacity>
 
       <Text style={styles.footnote}>
         We never share your location outside an active shift window. You can revoke either
@@ -275,6 +316,7 @@ export function permissionsReady(
   requireLocation: boolean
 ): boolean {
   if (!capture) return false;
+  if (!capture.acceptedLegal) return false;
   if (!capture.notifications.granted) return false;
   if (requireLocation) {
     if (capture.location.level === null || capture.location.level === "denied") return false;
@@ -496,6 +538,45 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
     paddingHorizontal: spacing.md,
     lineHeight: 16,
+  },
+  legalRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: spacing.sm,
+    marginTop: spacing.md,
+    paddingHorizontal: spacing.xs,
+  },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceElevated,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 1,
+  },
+  checkboxChecked: {
+    borderColor: colors.accent,
+    backgroundColor: colors.accent,
+  },
+  checkboxMark: {
+    color: "#000",
+    fontSize: 14,
+    fontWeight: "800",
+    lineHeight: 16,
+  },
+  legalText: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    flex: 1,
+    lineHeight: 18,
+  },
+  legalLink: {
+    color: colors.accent,
+    fontWeight: "700",
+    textDecorationLine: "underline",
   },
   submittingHint: {
     ...typography.caption,

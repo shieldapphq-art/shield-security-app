@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useCallback } from "react";
 import {
   ScrollView,
   StyleSheet,
@@ -7,6 +7,7 @@ import {
   View,
   Switch,
   Alert,
+  ActivityIndicator,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router, useFocusEffect } from "expo-router";
@@ -17,12 +18,15 @@ import { getProfileIdAndRole, getPersonnelId } from "../../lib/auth";
 import { useCall } from "../../contexts/CallContext";
 import { useTheme, ThemeMode } from "../../contexts/ThemeContext";
 import { safeHaptic } from "../../lib/haptics";
+import { fetchApi } from "../../lib/api";
+import { openPrivacyPolicy, openTermsOfService } from "../../lib/legal";
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const { initiateCall, callState } = useCall();
   const { mode, setThemeMode, isDark, colors: themeColors } = useTheme();
   const [verificationStatus, setVerificationStatus] = useState<string | null>(null);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [notifications, setNotifications] = useState({
     shifts: true,
     messages: true,
@@ -79,20 +83,85 @@ export default function SettingsScreen() {
     }, [])
   );
 
+  const performAccountDeletion = async () => {
+    if (!supabase || deletingAccount) return;
+    setDeletingAccount(true);
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session?.access_token) {
+        Alert.alert("Sign in required", "Please sign in again to delete your account.");
+        return;
+      }
+
+      const res = await fetchApi("/api/account/delete", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ confirm: "DELETE" }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        message?: string;
+      };
+
+      if (!res.ok) {
+        Alert.alert("Couldn’t delete account", json.error || "Please try again later.");
+        return;
+      }
+
+      try {
+        await supabase.auth.signOut();
+      } catch {
+        /* session may already be invalidated */
+      }
+      await AsyncStorage.removeItem("shield_guest_role");
+      Alert.alert(
+        "Account deleted",
+        json.message ||
+          "Your account and personal data have been removed. Some anonymized records may be kept where the law requires it.",
+      );
+      router.replace("/");
+    } catch (err) {
+      Alert.alert(
+        "Couldn’t delete account",
+        err instanceof Error ? err.message : "Network error. Please try again.",
+      );
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
   const handleDeleteAccount = () => {
     Alert.alert(
-      'Delete Account',
-      'This will permanently delete your account and all data. This action cannot be undone.',
+      "Delete Account",
+      "This permanently deletes your Shield HQ account and personal data. Booking and payment records may be kept in anonymized form where legally required. This cannot be undone.",
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: "Cancel", style: "cancel" },
         {
-          text: 'Delete',
-          style: 'destructive',
+          text: "Continue",
+          style: "destructive",
           onPress: () => {
-            Alert.alert('Contact Support', 'Please contact support@shield-security.app to delete your account.');
+            Alert.alert(
+              "Confirm deletion",
+              "Are you sure you want to delete your account now?",
+              [
+                { text: "Cancel", style: "cancel" },
+                {
+                  text: "Delete permanently",
+                  style: "destructive",
+                  onPress: () => {
+                    void performAccountDeletion();
+                  },
+                },
+              ],
+            );
           },
         },
-      ]
+      ],
     );
   };
 
@@ -278,6 +347,44 @@ export default function SettingsScreen() {
         </View>
       </View>
 
+      {/* Legal — required for App Store privacy disclosures */}
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Legal</Text>
+        <View style={styles.card}>
+          <TouchableOpacity
+            style={styles.menuItem}
+            onPress={() => {
+              void openPrivacyPolicy();
+            }}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.menuIcon}>🔒</Text>
+            <View style={styles.menuInfo}>
+              <Text style={styles.menuLabel}>Privacy Policy</Text>
+              <Text style={styles.menuDescription}>How we collect and use your data</Text>
+            </View>
+            <Text style={styles.menuArrow}>→</Text>
+          </TouchableOpacity>
+
+          <View style={styles.menuDivider} />
+
+          <TouchableOpacity
+            style={styles.menuItem}
+            onPress={() => {
+              void openTermsOfService();
+            }}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.menuIcon}>📜</Text>
+            <View style={styles.menuInfo}>
+              <Text style={styles.menuLabel}>Terms of Service</Text>
+              <Text style={styles.menuDescription}>Rules for using Shield HQ</Text>
+            </View>
+            <Text style={styles.menuArrow}>→</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
       {/* Support */}
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Support</Text>
@@ -298,7 +405,7 @@ export default function SettingsScreen() {
 
           <TouchableOpacity
             style={styles.menuItem}
-            onPress={() => Alert.alert('Contact Support', 'Email: support@shield-security.app')}
+            onPress={() => Alert.alert('Contact Support', 'Email: support@shieldsecurity.app')}
             activeOpacity={0.7}
           >
             <Text style={styles.menuIcon}>💬</Text>
@@ -326,16 +433,21 @@ export default function SettingsScreen() {
             style={[styles.dangerButton, styles.deleteButton]}
             onPress={handleDeleteAccount}
             activeOpacity={0.7}
+            disabled={deletingAccount}
           >
-            <Text style={[styles.dangerButtonText, styles.deleteButtonText]}>
-              Delete Account
-            </Text>
+            {deletingAccount ? (
+              <ActivityIndicator color={colors.error} />
+            ) : (
+              <Text style={[styles.dangerButtonText, styles.deleteButtonText]}>
+                Delete Account
+              </Text>
+            )}
           </TouchableOpacity>
         </View>
       </View>
 
       {/* Version */}
-      <Text style={styles.version}>Shield HQ v1.0.0</Text>
+      <Text style={styles.version}>Shield HQ v0.1.0</Text>
     </ScrollView>
   );
 }
