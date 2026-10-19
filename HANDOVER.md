@@ -120,6 +120,31 @@ Service-specific notes:
 - **Domain + email** — change the registrar account contact/ownership; make the new owner
   admin of the email host.
 
+### 4a. New owner: replacing third-party accounts with your own
+
+For these services, it's simpler to open fresh company accounts and swap in new keys
+than to transfer the old ones. No code changes needed — only setting values.
+
+**Where keys go:** Vercel → Project → Settings → Environment Variables (production),
+your local `.env.local` / `mobile/.env`, and for mobile builds `mobile/eas.json` or EAS
+secrets. After changing Vercel vars, redeploy. After changing any `EXPO_PUBLIC_*` value or
+the Mapbox download token, make a **new mobile build** — those are baked into the app.
+
+| Service | Create account, then… | Settings to replace | Extra step |
+|---|---|---|---|
+| Anthropic | API Keys → create key | `ANTHROPIC_API_KEY` | None |
+| OpenAI | API keys → create key | `OPENAI_API_KEY` | None (fallback only, optional) |
+| SIA Checker | Request API key | `SIA_CHECKER_API_KEY` | None |
+| Mapbox | Tokens → default public token + a secret token with `DOWNLOADS:READ` | `NEXT_PUBLIC_MAPBOX_TOKEN`, `MAPBOX_ACCESS_TOKEN`, `EXPO_PUBLIC_MAPBOX_TOKEN`, `RNMAPBOX_MAPS_DOWNLOAD_TOKEN` | New mobile build |
+| Resend | API Keys → create key | `RESEND_API_KEY`, `FROM_EMAIL` | Add & verify `shieldhq.co.uk` under Domains (DNS records at the registrar) or emails won't send |
+| Mux | Settings → Access Tokens (Video read/write) | `MUX_TOKEN_ID`, `MUX_TOKEN_SECRET`, `MUX_WEBHOOK_SECRET` | Add webhook → `https://shieldhq.co.uk/api/webhooks/mux`, copy its signing secret. Videos uploaded to the old account won't play — guards re-upload (fine pre-launch) |
+| Agora | Create project (App ID + certificate, "secured" mode) | `AGORA_APP_ID`, `AGORA_APP_CERTIFICATE`, `EXPO_PUBLIC_AGORA_APP_ID` (also in `mobile/eas.json`) | New mobile build |
+| Sentry | Already company-owned (`shield-hq-ltd`) — just get invited | — | — |
+
+**Order matters:** swap and confirm each one works *before* the old account is closed,
+otherwise that feature goes down in between. Once everything is swapped, the old owner
+deletes their accounts — no transfer needed.
+
 ---
 
 ## 5. Things to fix found during handover prep
