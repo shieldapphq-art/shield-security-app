@@ -216,7 +216,7 @@ export default function TermsOfServicePage() {
             <div className="mt-3 glass rounded-xl p-4">
               <p><strong className="text-white">Shield HQ</strong></p>
               <p>Birmingham, United Kingdom</p>
-              <p>Email: <a href="mailto:legal@shieldsecurity.app" className="text-shield-400 hover:text-shield-300">legal@shieldsecurity.app</a></p>
+              <p>Email: <a href="mailto:legal@shieldhq.co.uk" className="text-shield-400 hover:text-shield-300">legal@shieldhq.co.uk</a></p>
             </div>
           </Section>
         </div>

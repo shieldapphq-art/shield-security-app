@@ -79,12 +79,35 @@ export function getRoleLabel(role: Role): string {
 }
 
 /**
- * Check if user is an admin
+ * Check if user is an admin (profile role OR ADMIN_EMAILS allowlist).
  */
 export async function isAdmin(
   supabase: SupabaseClient,
   userId: string
 ): Promise<boolean> {
   const role = await getProfileRole(supabase, userId);
-  return role === "admin";
+  if (role === "admin") return true;
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (user?.id === userId && user.email) {
+    const { emailIsAllowlistedAdmin } = await import("@/lib/auth/isAdmin");
+    return emailIsAllowlistedAdmin(user.email);
+  }
+
+  // Cookie client may not be the same user — fall back via service is not
+  // available here; pages that need allowlist without matching getUser should
+  // pass email through lib/auth/isAdmin directly.
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("email")
+    .or(`id.eq.${userId},user_id.eq.${userId}`)
+    .maybeSingle();
+  if (profile?.email) {
+    const { emailIsAllowlistedAdmin } = await import("@/lib/auth/isAdmin");
+    return emailIsAllowlistedAdmin(profile.email);
+  }
+
+  return false;
 }

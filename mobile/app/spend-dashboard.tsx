@@ -18,6 +18,7 @@ interface SpendItem {
   estimated_total: number | null;
   final_total: number | null;
   staff_requirements: any;
+  payment_status?: string | null;
 }
 
 function calcCost(item: SpendItem): number {
@@ -41,7 +42,7 @@ export default function SpendDashboardScreen() {
         if (!venueId) return;
         const { data } = await supabase
           .from("bookings")
-          .select("id, event_name, event_date, start_time, end_time, status, estimated_total, final_total, staff_requirements")
+          .select("id, event_name, event_date, start_time, end_time, status, estimated_total, final_total, staff_requirements, payment_status")
           .eq("venue_id", venueId)
           .order("event_date", { ascending: false })
           .limit(100);
@@ -96,11 +97,17 @@ export default function SpendDashboardScreen() {
         </View>
         <Text style={s.title}>Spend Dashboard</Text>
         <Text style={s.subtitle}>Your security spending overview</Text>
+        <TouchableOpacity style={s.billingHint} onPress={() => router.push("/venue-settings")} activeOpacity={0.85}>
+          <Text style={s.billingHintTitle}>Billing</Text>
+          <Text style={s.billingHintBody}>Card or weekly invoice (Direct Debit) is set in Venue settings. Open a booking to see if payment is secured.</Text>
+        </TouchableOpacity>
 
         {/* Hero total */}
         <LinearGradient colors={["rgba(45,212,191,0.12)", "rgba(45,212,191,0.03)"]} style={s.heroCard}>
           <Text style={s.heroLabel}>Total Spend</Text>
-          <Text style={s.heroAmount}>£{totalSpend.toFixed(2)}</Text>
+          <Text style={s.heroAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+            £{totalSpend.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </Text>
           <Text style={s.heroSub}>{items.length} bookings</Text>
         </LinearGradient>
 
@@ -146,18 +153,27 @@ export default function SpendDashboardScreen() {
           {items.slice(0, 8).map((item) => {
             const cost = calcCost(item);
             const isConfirmed = ["completed", "confirmed"].includes((item.status || "").toLowerCase());
+            const pay = (item.payment_status || "unpaid").toLowerCase();
+            const payLabel =
+              pay === "paid" ? "Paid" : pay === "authorized" ? "Card held" : "Invoice";
             return (
-              <View key={item.id} style={s.eventCard}>
+              <TouchableOpacity
+                key={item.id}
+                style={s.eventCard}
+                activeOpacity={0.85}
+                onPress={() => router.push(`/booking-manage?id=${item.id}`)}
+              >
                 <View style={[s.eventDot, isConfirmed ? s.eventDotGreen : s.eventDotOrange]} />
                 <View style={{ flex: 1 }}>
                   <Text style={s.eventName}>{item.event_name || "Security Booking"}</Text>
                   <Text style={s.eventMeta}>
                     {item.event_date ? new Date(item.event_date).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "TBC"}
                     {item.start_time ? ` · ${item.start_time}` : ""}
+                    {` · ${payLabel}`}
                   </Text>
                 </View>
                 <Text style={s.eventCost}>£{cost.toFixed(2)}</Text>
-              </View>
+              </TouchableOpacity>
             );
           })}
         </View>
@@ -173,17 +189,69 @@ const s = StyleSheet.create({
   header: { marginBottom: spacing.sm },
   backBtn: { ...typography.body, color: colors.accent, fontWeight: "600" },
   title: { ...typography.display, color: colors.text, fontSize: 26 },
-  subtitle: { ...typography.body, color: colors.textMuted, marginTop: 4, marginBottom: spacing.lg },
+  subtitle: { ...typography.body, color: colors.textMuted, marginTop: 4, marginBottom: spacing.md },
+  billingHint: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    marginBottom: spacing.lg,
+  },
+  billingHintTitle: { ...typography.caption, color: colors.accent, fontWeight: "700", textTransform: "uppercase" as const },
+  billingHintBody: { ...typography.caption, color: colors.textMuted, marginTop: 4, lineHeight: 18 },
 
-  heroCard: { borderRadius: radius.xl, padding: spacing.xl, alignItems: "center", borderWidth: 1, borderColor: "rgba(45,212,191,0.2)", marginBottom: spacing.lg },
-  heroLabel: { ...typography.caption, color: colors.textMuted },
-  heroAmount: { ...typography.display, color: colors.accent, fontSize: 36, marginTop: 4 },
-  heroSub: { ...typography.caption, color: colors.textMuted, marginTop: 4 },
+  heroCard: {
+    borderRadius: radius.xl,
+    paddingVertical: spacing.xl,
+    paddingHorizontal: spacing.lg,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "rgba(45,212,191,0.2)",
+    marginBottom: spacing.lg,
+    overflow: "visible",
+  },
+  heroLabel: {
+    ...typography.caption,
+    color: colors.textMuted,
+    textTransform: "uppercase",
+    letterSpacing: 0.8,
+    marginBottom: spacing.sm,
+  },
+  heroAmount: {
+    color: colors.accent,
+    fontSize: 40,
+    fontWeight: "700",
+    letterSpacing: -1,
+    lineHeight: 48,
+    includeFontPadding: false,
+    textAlign: "center",
+  },
+  heroSub: {
+    ...typography.caption,
+    color: colors.textMuted,
+    marginTop: spacing.sm,
+  },
 
   chipRow: { flexDirection: "row", gap: spacing.sm, marginBottom: spacing.xl },
-  chip: { flex: 1, backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, padding: spacing.md, alignItems: "center" },
+  chip: {
+    flex: 1,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.sm,
+    alignItems: "center",
+  },
   chipLabel: { ...typography.caption, color: colors.textMuted, fontSize: 10 },
-  chipVal: { ...typography.title, color: colors.text, fontSize: 18, fontWeight: "700", marginTop: 4 },
+  chipVal: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: "700",
+    marginTop: 6,
+    lineHeight: 24,
+  },
 
   section: { marginBottom: spacing.xl },
   sectionTitle: { ...typography.body, color: colors.text, fontWeight: "700", marginBottom: spacing.md },

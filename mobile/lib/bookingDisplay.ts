@@ -52,3 +52,32 @@ export function bookingDisplaySubtitle(
   if (venueName && venueName !== eventName) return eventName;
   return null;
 }
+
+/**
+ * Copy for Dynamic Island / Live Activity:
+ * - title = shift / event name
+ * - location = where the shift is
+ */
+export function bookingLiveActivityCopy(
+  booking: BookingDisplaySource | null | undefined,
+  role?: string | null,
+): { title: string; location: string | null } {
+  const eventName = booking?.event_name?.trim() || null;
+  const site = bookingDisplayName(booking);
+  const roleLabel = role?.trim() || null;
+
+  const title = eventName || roleLabel || (site !== "Unknown Venue" ? site : null) || "Shift";
+
+  let location: string | null = null;
+  if (site && site !== "Unknown Venue" && site !== title) {
+    location = site;
+  } else {
+    const address = booking?.site_address_text?.trim();
+    if (address) {
+      const first = address.split(",")[0]?.trim();
+      if (first && first !== title) location = first;
+    }
+  }
+
+  return { title, location };
+}

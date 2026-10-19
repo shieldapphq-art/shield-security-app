@@ -17,7 +17,8 @@ import { BookingGeofenceCard } from "@/components/maps/BookingGeofenceCard";
 import { CheckpointManager } from "@/components/maps/CheckpointManager";
 import { AgencyBookingManage, AgencyShiftActions } from "@/components/agency/AgencyBookingManage";
 import { ShiftBriefSection } from "@/components/bookings/ShiftBriefSection";
-import { VenueBookingAgencyRequest } from "@/components/venue/VenueBookingAgencyRequest";
+import { BookingReadiness } from "@/components/bookings/BookingReadiness";
+import { BookingPaperwork } from "@/components/bookings/BookingPaperwork";
 import { useAgencyProfile } from "@/hooks/useAgency";
 import {
   computeShiftPay,
@@ -315,6 +316,8 @@ export function BookingDetail({ bookingId, basePath }: BookingDetailProps) {
         <AgencyBookingManage booking={booking} onRefresh={fetchBooking} />
       )}
 
+      {!isAgency && <BookingReadiness booking={booking} basePath={basePath} />}
+
       {!isAgency && (
         <ShiftBriefSection
           bookingId={booking.id}
@@ -331,19 +334,7 @@ export function BookingDetail({ bookingId, basePath }: BookingDetailProps) {
         />
       )}
 
-      {!isAgency && (
-        <VenueBookingAgencyRequest
-          bookingId={booking.id}
-          eventName={booking.event_name}
-          eventDate={booking.event_date}
-          mode={
-            booking.status === "completed" ||
-            booking.shifts?.some((s) => s.status === "checked_out")
-              ? "invoice"
-              : "quote"
-          }
-        />
-      )}
+      <BookingPaperwork bookingId={booking.id} />
 
       {/* Compact Stats Row */}
       <div className="flex items-center gap-4 text-sm">

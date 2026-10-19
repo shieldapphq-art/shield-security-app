@@ -272,7 +272,7 @@ export async function getClaimAvailabilityWarning(
     };
   }
 
-  if (weekly.start_time && weekly.end_time) {
+  if (weekly?.start_time && weekly.end_time) {
     const aS = padTimeCompare(weekly.start_time);
     const aE = padTimeCompare(weekly.end_time);
     const shiftXMid = shiftStartT > shiftEndT;

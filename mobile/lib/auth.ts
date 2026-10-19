@@ -36,21 +36,28 @@ export async function getProfileIdAndRole(
 /**
  * Which tab shell a freshly-signed-in user should land on.
  *
- * Agencies get their own dedicated shell; everyone else (guards, venues,
- * guests) keeps the existing Explore-first experience. We key off the presence
- * of an `agencies` row rather than the profile role string so a half-set-up
- * account never lands on an empty agency shell.
+ * Agencies and venues get dedicated shells; guards keep Explore. We key off
+ * the presence of an `agencies` / `venues` row rather than the profile role
+ * string so a half-set-up account never lands on an empty shell.
  */
 export async function resolveHomePath(
   supabase: SupabaseClient,
   userId: string,
-): Promise<"/(agency)/home" | "/(tabs)/explore"> {
-  const { data } = await supabase
-    .from("agencies")
-    .select("id")
-    .eq("user_id", userId)
+): Promise<"/(agency)/home" | "/(venue)/home" | "/(tabs)/explore"> {
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("id, role")
+    .or(`user_id.eq.${userId},id.eq.${userId}`)
     .maybeSingle();
-  return data?.id ? "/(agency)/home" : "/(tabs)/explore";
+  const ownerIds = [...new Set([userId, profile?.id].filter(Boolean))] as string[];
+
+  const [agencyRes, venueRes] = await Promise.all([
+    supabase.from("agencies").select("id").in("user_id", ownerIds).limit(1).maybeSingle(),
+    supabase.from("venues").select("id").in("user_id", ownerIds).limit(1).maybeSingle(),
+  ]);
+  if (agencyRes.data?.id || profile?.role === "agency") return "/(agency)/home";
+  if (venueRes.data?.id || profile?.role === "venue") return "/(venue)/home";
+  return "/(tabs)/explore";
 }
 
 /** Personnel id for this profile. Resolves across legacy profile layouts. */
@@ -124,13 +131,20 @@ export async function isPersonnelVerified(
 }
 
 /**
- * Check if a personnel member has a fully connected Stripe bank account.
- * Having a stripe_accounts row alone is not enough — onboarding must be complete.
+ * True only when Stripe can actually pay the guard.
+ * Must match server `isPersonnelPayoutReady` — onboarding started / details
+ * submitted is not enough; `payouts_enabled` is the gate for claiming board shifts.
+ *
+ * Temporary local bypass: EXPO_PUBLIC_SKIP_PAYOUT_SETUP_GATE=true
  */
 export async function isPersonnelBankConnected(
   supabase: SupabaseClient,
   personnelId: string
 ): Promise<boolean> {
+  if (process.env.EXPO_PUBLIC_SKIP_PAYOUT_SETUP_GATE === "true") {
+    return true;
+  }
+
   const { data: personnel } = await supabase
     .from("personnel")
     .select("user_id")
@@ -141,17 +155,14 @@ export async function isPersonnelBankConnected(
 
   const { data: stripeAccount } = await supabase
     .from("stripe_accounts")
-    .select("stripe_account_id, onboarding_complete, charges_enabled, payouts_enabled, details_submitted")
+    .select("stripe_account_id, payouts_enabled")
     .eq("user_id", personnel.user_id)
+    .eq("account_type", "personnel")
     .maybeSingle();
 
-  if (!stripeAccount?.stripe_account_id) return false;
-
   return !!(
-    stripeAccount.onboarding_complete ||
-    stripeAccount.charges_enabled ||
-    stripeAccount.payouts_enabled ||
-    stripeAccount.details_submitted
+    stripeAccount?.stripe_account_id &&
+    stripeAccount.payouts_enabled === true
   );
 }
 

@@ -103,15 +103,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (typeof window === "undefined") return;
     const validRoles: Role[] = ["venue", "personnel", "agency", "admin"];
 
+    // Keep the guest-preview cookie in sync with a real signed-in role.
+    // Do NOT clear it for anonymous visitors — middleware/layouts use
+    // `shield_guest_role` for demo dashboards, and logout already clears it
+    // explicitly in AppNav.
     if (user && role && validRoles.includes(role)) {
       localStorage.setItem("shield_guest_role", role);
       document.cookie = `shield_guest_role=${role}; path=/; max-age=${60 * 60 * 24 * 30}`;
-      return;
-    }
-
-    if (!user) {
-      localStorage.removeItem("shield_guest_role");
-      document.cookie = "shield_guest_role=; path=/; max-age=0";
     }
   }, [user, role]);
 

@@ -1,11 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-import {
-  guestPreviewRole,
-  isGuestDashboardAccessAllowed,
-  requiredRoleForPath,
-} from "@/lib/auth/dashboardAccess";
+import { guestPreviewRole, requiredRoleForPath } from "@/lib/auth/dashboardAccess";
 
 const SITE_ACCESS_COOKIE = "shield_site_access";
 const SITE_ACCESS_VALUE = "1";
@@ -96,7 +92,6 @@ export async function middleware(request: NextRequest) {
   const requiredRole = requiredRoleForPath(pathname);
   const isProtected = requiredRole !== null;
   const guestRole = request.cookies.get("shield_guest_role")?.value;
-  const guestAllowed = isGuestDashboardAccessAllowed();
 
   // Public marketing/auth pages don't need a Supabase round-trip.
   if (!isProtected && pathname !== "/signup") {
@@ -135,28 +130,14 @@ export async function middleware(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  // If /signup is opened while the role is already known, route to the dashboard.
-  if (pathname === "/signup") {
-    let role: AppRole | undefined;
-
-    if (user?.id) {
-      role = await resolveRole(supabase, user.id, user.user_metadata?.role);
-    } else if (
-      guestAllowed &&
-      guestRole &&
-      ["venue", "personnel", "agency", "admin"].includes(guestRole)
-    ) {
-      role = guestRole as AppRole;
-    }
-
+  // If /signup is opened with a real signed-in session, route to the dashboard.
+  // A guest-preview cookie must NOT block signup — guests browsing the demo are
+  // exactly the people we want signing up.
+  if (pathname === "/signup" && user?.id) {
+    const role = await resolveRole(supabase, user.id, user.user_metadata?.role);
     const dashboardPath = dashboardPathForRole(role);
-    if (dashboardPath) {
-      return NextResponse.redirect(new URL(dashboardPath, request.url));
-    }
-    // Signed in but role unresolved — prefer the dashboard over a signup loop.
-    if (user?.id) {
-      return NextResponse.redirect(new URL("/dashboard", request.url));
-    }
+    // Role unresolved — prefer the dashboard over a signup loop.
+    return NextResponse.redirect(new URL(dashboardPath ?? "/dashboard", request.url));
   }
 
   // Always return the cookie-bearing `response` (not a fresh NextResponse.next())

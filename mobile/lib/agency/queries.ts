@@ -683,6 +683,8 @@ export async function fetchLiveShifts(agencyId: string): Promise<LiveShift[]> {
       actual_start: s.actual_start,
       actual_end: s.actual_end,
       guardName: p?.display_name ?? null,
+      guardUserId: p?.user_id ?? null,
+      guardAvatarUrl: null,
       event_name: b?.event_name ?? null,
       site_label: b?.site_label ?? null,
       booking_status: b?.status ?? null,
@@ -1053,6 +1055,32 @@ export async function fetchGpsTrail(shiftId: string, sinceIso: string): Promise<
     .limit(2000);
   if (error && isMissingTable(error)) return [];
   return (data as GpsLogRow[] | null) ?? [];
+}
+
+export type GeofenceEventRow = {
+  id: string;
+  shift_id: string;
+  personnel_id: string;
+  geofence_id: string | null;
+  event_type: "enter" | "exit";
+  lat: number;
+  lng: number;
+  auto_action_taken: string | null;
+  occurred_at: string;
+};
+
+/** Geofence enter/exit transitions for one shift (oldest first). */
+export async function fetchGeofenceEvents(shiftId: string): Promise<GeofenceEventRow[]> {
+  const sb = client();
+  const { data, error } = await sb
+    .from("geofence_events")
+    .select(
+      "id, shift_id, personnel_id, geofence_id, event_type, lat, lng, auto_action_taken, occurred_at",
+    )
+    .eq("shift_id", shiftId)
+    .order("occurred_at", { ascending: true });
+  if (error && isMissingTable(error)) return [];
+  return (data as GeofenceEventRow[] | null) ?? [];
 }
 
 // ── Agency profile ───────────────────────────────────────────────────────

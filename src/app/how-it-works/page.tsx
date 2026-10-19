@@ -1,194 +1,204 @@
 "use client";
 
 import Link from "next/link";
-import { FadeIn, StaggerContainer, StaggerItem, FloatingOrb, GlowCard, PulseButton } from "@/components/ui/motion";
+import { motion } from "framer-motion";
+import { MarketingShell, MarketingHero } from "@/components/marketing";
+
+const venueSteps = [
+  {
+    step: 1,
+    title: "Create your venue profile",
+    desc: "Add your venue name, type, location, and any compliance requirements. Under two minutes.",
+  },
+  {
+    step: 2,
+    title: "Post a shift request",
+    desc: "Date, time, headcount, certifications (e.g. SIA Door Supervisor), and the hourly rate.",
+  },
+  {
+    step: 3,
+    title: "Get matched with available staff",
+    desc: "Browse verified, SIA-licensed professionals — profiles, ratings, and experience.",
+  },
+  {
+    step: 4,
+    title: "Book with one click",
+    desc: "Send an offer. Once accepted, both sides see the confirmed booking on their calendar.",
+  },
+  {
+    step: 5,
+    title: "Track and manage everything",
+    desc: "Live check-ins, spend visibility, and ratings after the shift — all in one place.",
+  },
+];
+
+const guardSteps = [
+  {
+    step: 1,
+    title: "Sign up and verify your SIA licence",
+    desc: "Add licence details, experience, and your preferred rate. Verification helps you stand out.",
+  },
+  {
+    step: 2,
+    title: "Set your availability",
+    desc: "One-off nights or recurring weekly blocks. Update anytime from your phone.",
+  },
+  {
+    step: 3,
+    title: "Get notified of matching shifts",
+    desc: "When a venue posts a shift that fits, you get notified. Accept with one tap.",
+  },
+  {
+    step: 4,
+    title: "Work the shift",
+    desc: "Check in on arrival (GPS or selfie). The venue sees you’re on site in real time.",
+  },
+  {
+    step: 5,
+    title: "Get paid and build your reputation",
+    desc: "You keep 90%. Ratings and reviews help top venues book you again.",
+  },
+];
+
+function Timeline({
+  title,
+  subtitle,
+  steps,
+  accent,
+}: {
+  title: string;
+  subtitle: string;
+  steps: typeof venueSteps;
+  accent: "teal" | "emerald";
+}) {
+  const stepColor = accent === "teal" ? "text-shield-400" : "text-emerald-400";
+  const dot = accent === "teal" ? "bg-shield-500" : "bg-emerald-500";
+  const line = accent === "teal" ? "from-shield-500/40" : "from-emerald-500/40";
+
+  return (
+    <div>
+      <h2 className="font-display text-2xl font-semibold sm:text-3xl">{title}</h2>
+      <p className="mt-2 text-[var(--mkt-muted)]">{subtitle}</p>
+
+      <div className="relative mt-10">
+        <div
+          className={`absolute left-[11px] top-2 bottom-2 hidden w-px bg-gradient-to-b ${line} to-transparent sm:block`}
+        />
+        <ol className="space-y-8">
+          {steps.map((item, i) => (
+            <motion.li
+              key={item.step}
+              initial={{ opacity: 0, y: 12 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true }}
+              transition={{ duration: 0.4, delay: i * 0.05 }}
+              className="flex gap-5"
+            >
+              <div className={`relative z-10 mt-1.5 h-6 w-6 shrink-0 rounded-full ${dot}`} />
+              <div>
+                <p className={`text-xs font-semibold tracking-wide uppercase ${stepColor}`}>
+                  Step {item.step}
+                </p>
+                <h3 className="mt-1 font-display text-lg font-semibold">{item.title}</h3>
+                <p className="mt-1 text-sm leading-relaxed text-[var(--mkt-muted)]">{item.desc}</p>
+              </div>
+            </motion.li>
+          ))}
+        </ol>
+      </div>
+    </div>
+  );
+}
 
 export default function HowItWorks() {
   return (
-    <div className="relative min-h-screen overflow-hidden">
-      {/* Background */}
-      <div className="fixed inset-0 -z-10">
-        <div className="gradient-bg absolute inset-0" />
-        <div className="mesh-gradient absolute inset-0" />
-        <FloatingOrb size={400} color="teal" className="absolute -left-40 top-40" delay={0} />
-        <FloatingOrb size={300} color="cyan" className="absolute right-0 top-1/3" delay={2} />
-        <FloatingOrb size={250} color="teal" className="absolute left-1/4 bottom-20" delay={4} />
-        <div className="grid-pattern absolute inset-0 opacity-30" />
-      </div>
+    <MarketingShell
+      hero={
+        <MarketingHero
+          compact
+          headline="How Shield HQ works"
+          subhead="From signup to your first shift — venues find cover and guards find work on one platform."
+          primaryCta={{ href: "/signup/venue", label: "I need staff" }}
+          secondaryCta={{ href: "/signup/personnel", label: "I'm SIA licensed" }}
+        />
+      }
+    >
+      <section className="border-b border-[var(--mkt-border)] py-16 sm:py-20">
+        <div className="mx-auto grid max-w-6xl gap-16 px-4 sm:px-6 lg:grid-cols-2 lg:gap-20">
+          <Timeline
+            title="For venues"
+            subtitle="Find verified security staff in minutes"
+            steps={venueSteps}
+            accent="teal"
+          />
+          <Timeline
+            title="For security professionals"
+            subtitle="Get more shifts and keep more of your pay"
+            steps={guardSteps}
+            accent="emerald"
+          />
+        </div>
+      </section>
 
-      <main className="mx-auto max-w-5xl px-4 py-16 sm:px-6">
-        {/* Hero */}
-        <FadeIn>
-          <div className="text-center">
-            <span className="mb-4 inline-block rounded-full glass px-4 py-1.5 text-xs font-medium text-shield-400">
-              Simple by design
-            </span>
-            <h1 className="font-display text-4xl font-bold text-white sm:text-5xl">
-              How <span className="text-gradient-teal">Shield HQ</span> works
-            </h1>
-            <p className="mx-auto mt-4 max-w-2xl text-lg text-zinc-400">
-              From signup to your first shift — here&apos;s how venues find security staff and how guards find work, all in one platform.
-            </p>
-          </div>
-        </FadeIn>
-
-        {/* Visual Timeline - Venues */}
-        <FadeIn delay={0.1}>
-          <div className="mt-16">
-            <div className="flex items-center gap-3 mb-8">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-shield-500 to-shield-600 shadow-lg shadow-shield-500/30">
-                <span className="text-xl">🏢</span>
-              </div>
-              <div>
-                <h2 className="font-display text-2xl font-semibold text-white">For Venues</h2>
-                <p className="text-sm text-zinc-400">Find verified security staff in minutes</p>
-              </div>
+      <section className="border-b border-[var(--mkt-border)] bg-[var(--mkt-surface)] py-16 sm:py-20">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6">
+          <h2 className="font-display text-center text-2xl font-semibold sm:text-3xl">
+            Simple, honest pricing
+          </h2>
+          <p className="mx-auto mt-2 max-w-lg text-center text-[var(--mkt-muted)]">
+            No subscriptions, no hidden fees, no contracts.
+          </p>
+          <div className="mx-auto mt-10 grid max-w-2xl gap-6 sm:grid-cols-2">
+            <div className="rounded-2xl border border-[var(--mkt-border)] bg-[var(--mkt-bg)] p-6 text-center">
+              <p className="font-display text-4xl font-bold text-shield-400">£0</p>
+              <p className="mt-1 text-sm font-medium text-[var(--mkt-ink)]">For venues</p>
+              <p className="mt-3 text-xs leading-relaxed text-[var(--mkt-muted)]">
+                Free to post shifts, browse staff, and manage bookings. No venue fees.
+              </p>
             </div>
-
-            <div className="relative">
-              <div className="absolute left-[23px] top-0 bottom-0 w-px bg-gradient-to-b from-shield-500/50 via-shield-500/20 to-transparent hidden sm:block" />
-
-              <StaggerContainer className="space-y-6" staggerDelay={0.1}>
-                {[
-                  { step: 1, title: "Create your venue profile", desc: "Add your venue name, type (bar, club, event space), location, and any specific compliance requirements. It takes under 2 minutes.", icon: "📝" },
-                  { step: 2, title: "Post a shift request", desc: "Tell us what you need: the date, time, number of guards, any certifications required (e.g. SIA Door Supervisor), and the hourly rate you're offering.", icon: "📋" },
-                  { step: 3, title: "Get matched with available staff", desc: "Shield HQ instantly shows you verified, SIA-licensed professionals who are available for your shift. Browse their profiles, ratings, and experience — or wait for them to apply.", icon: "🔍" },
-                  { step: 4, title: "Book with one click", desc: "Found the right person? Send an offer. Once they accept, it becomes a confirmed booking — both of you see it on your dashboard and calendar.", icon: "✅" },
-                  { step: 5, title: "Track and manage everything", desc: "See live check-ins when staff arrive, track shift progress in real-time, rate your guards afterwards, and view all spending from one dashboard.", icon: "📊" },
-                ].map((item) => (
-                  <StaggerItem key={item.step}>
-                    <div className="flex gap-5 items-start">
-                      <div className="flex-shrink-0 flex h-12 w-12 items-center justify-center rounded-2xl bg-shield-500/15 border border-shield-500/20 text-xl z-10">
-                        {item.icon}
-                      </div>
-                      <div className="glass glass-hover rounded-2xl p-5 flex-1">
-                        <div className="flex items-center gap-2 mb-1">
-                          <span className="text-xs font-bold text-shield-400 bg-shield-500/10 px-2 py-0.5 rounded-full">Step {item.step}</span>
-                        </div>
-                        <h3 className="font-display text-lg font-semibold text-white">{item.title}</h3>
-                        <p className="mt-1 text-sm text-zinc-400 leading-relaxed">{item.desc}</p>
-                      </div>
-                    </div>
-                  </StaggerItem>
-                ))}
-              </StaggerContainer>
+            <div className="rounded-2xl border border-[var(--mkt-border)] bg-[var(--mkt-bg)] p-6 text-center">
+              <p className="font-display text-4xl font-bold text-emerald-400">10%</p>
+              <p className="mt-1 text-sm font-medium text-[var(--mkt-ink)]">Guard fee</p>
+              <p className="mt-3 text-xs leading-relaxed text-[var(--mkt-muted)]">
+                A small cut from the guard&apos;s earnings — far less than typical agency markups.
+              </p>
             </div>
           </div>
-        </FadeIn>
+        </div>
+      </section>
 
-        {/* Visual Timeline - Security */}
-        <FadeIn delay={0.2}>
-          <div className="mt-20">
-            <div className="flex items-center gap-3 mb-8">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-emerald-600 shadow-lg shadow-emerald-500/30">
-                <span className="text-xl">🛡️</span>
-              </div>
-              <div>
-                <h2 className="font-display text-2xl font-semibold text-white">For Security Professionals</h2>
-                <p className="text-sm text-zinc-400">Get more shifts and earn more money</p>
-              </div>
-            </div>
-
-            <div className="relative">
-              <div className="absolute left-[23px] top-0 bottom-0 w-px bg-gradient-to-b from-emerald-500/50 via-emerald-500/20 to-transparent hidden sm:block" />
-
-              <StaggerContainer className="space-y-6" staggerDelay={0.1}>
-                {[
-                  { step: 1, title: "Sign up and verify your SIA licence", desc: "Create your profile with your SIA licence details, experience, and the hourly rate you want. Upload your licence for verification — this makes you stand out to venues.", icon: "🪪" },
-                  { step: 2, title: "Set your availability", desc: "Tell Shield HQ when you're free to work. Set one-off availability or recurring weekly blocks. Update anytime from your phone.", icon: "📅" },
-                  { step: 3, title: "Get notified of matching shifts", desc: "When a venue posts a shift that matches your availability, location, and qualifications, you get an instant notification. Accept shifts with one tap.", icon: "🔔" },
-                  { step: 4, title: "Work the shift", desc: "Check in on arrival with GPS verification. The venue sees you're on-site in real-time. Complete your shift and clock out through the app.", icon: "💼" },
-                  { step: 5, title: "Get paid and build your reputation", desc: "Earnings go straight to your account with full transparency — you keep 90%, Shield HQ takes a small 10% fee. Build ratings and reviews that get you booked by top venues.", icon: "💷" },
-                ].map((item) => (
-                  <StaggerItem key={item.step}>
-                    <div className="flex gap-5 items-start">
-                      <div className="flex-shrink-0 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500/15 border border-emerald-500/20 text-xl z-10">
-                        {item.icon}
-                      </div>
-                      <div className="glass rounded-2xl p-5 flex-1">
-                        <div className="flex items-center gap-2 mb-1">
-                          <span className="text-xs font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full">Step {item.step}</span>
-                        </div>
-                        <h3 className="font-display text-lg font-semibold text-white">{item.title}</h3>
-                        <p className="mt-1 text-sm text-zinc-400 leading-relaxed">{item.desc}</p>
-                      </div>
-                    </div>
-                  </StaggerItem>
-                ))}
-              </StaggerContainer>
-            </div>
+      <section className="py-16 sm:py-20">
+        <div className="mx-auto max-w-2xl px-4 text-center sm:px-6">
+          <h2 className="font-display text-2xl font-semibold sm:text-3xl">Ready to get started?</h2>
+          <p className="mt-2 text-[var(--mkt-muted)]">
+            Join Shield HQ and see how easy security staffing can be.
+          </p>
+          <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+            <Link
+              href="/signup/venue"
+              className="inline-flex w-full items-center justify-center rounded-xl bg-shield-500 px-6 py-3.5 text-sm font-semibold text-ink-950 transition hover:bg-shield-400 sm:w-auto"
+            >
+              I need security staff
+            </Link>
+            <Link
+              href="/signup/personnel"
+              className="inline-flex w-full items-center justify-center rounded-xl border border-[var(--mkt-border)] bg-[var(--mkt-surface)] px-6 py-3.5 text-sm font-semibold transition hover:bg-white/[0.06] sm:w-auto"
+            >
+              I&apos;m SIA licensed
+            </Link>
           </div>
-        </FadeIn>
-
-        {/* Trust & Safety */}
-        <FadeIn delay={0.3}>
-          <div className="mt-20">
-            <h2 className="font-display text-center text-2xl font-semibold text-white sm:text-3xl mb-10">
-              Built on <span className="text-gradient-teal">trust</span>
-            </h2>
-            <div className="grid sm:grid-cols-3 gap-5">
-              {[
-                { icon: "🪪", title: "SIA Verified", desc: "Every security professional verifies their SIA licence before they can accept any shifts on Shield HQ." },
-                { icon: "⭐", title: "Ratings & Reviews", desc: "Both venues and guards rate each other after every shift. Quality stays high, and reputations are earned." },
-                { icon: "🔒", title: "Secure Payments", desc: "All payments processed through Stripe. Full transaction history, fast payouts, and complete transparency." },
-              ].map((item, i) => (
-                <div
-                  key={i}
-                  className="glass glass-hover rounded-2xl p-6 text-center"
-                >
-                  <div className="text-3xl mb-3">{item.icon}</div>
-                  <h3 className="font-display text-base font-semibold text-white mb-2">{item.title}</h3>
-                  <p className="text-sm text-zinc-400">{item.desc}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </FadeIn>
-
-        {/* Pricing Quick Overview */}
-        <FadeIn delay={0.4}>
-          <div className="mt-20">
-            <GlowCard className="p-8 sm:p-10 text-center">
-              <h2 className="font-display text-2xl font-semibold text-white">Simple, honest pricing</h2>
-              <p className="mt-2 text-zinc-400">No subscriptions, no hidden fees, no contracts.</p>
-
-              <div className="mt-8 grid sm:grid-cols-2 gap-6 max-w-xl mx-auto">
-                <div className="glass rounded-2xl p-6">
-                  <div className="text-2xl mb-2">🏢</div>
-                  <div className="text-3xl font-bold text-shield-400">£0</div>
-                  <div className="text-sm text-zinc-400 mt-1">For venues</div>
-                  <p className="text-xs text-zinc-500 mt-3">Completely free to post shifts, browse staff, and manage bookings. No venue fees ever.</p>
-                </div>
-                <div className="glass rounded-2xl p-6">
-                  <div className="text-2xl mb-2">🛡️</div>
-                  <div className="text-3xl font-bold text-emerald-400">10%</div>
-                  <div className="text-sm text-zinc-400 mt-1">Guard fee</div>
-                  <p className="text-xs text-zinc-500 mt-3">A small 10% comes from the guard&apos;s earnings per shift. Far less than the 30-40% agencies take.</p>
-                </div>
-              </div>
-            </GlowCard>
-          </div>
-        </FadeIn>
-
-        {/* CTA */}
-        <FadeIn delay={0.5}>
-          <div className="mt-16 glass-strong rounded-2xl p-8 sm:p-10 text-center">
-            <h2 className="font-display text-2xl font-semibold text-white">Ready to get started?</h2>
-            <p className="mt-2 text-zinc-400">Join Shield HQ and see how easy security staffing can be.</p>
-            <div className="mt-6 flex flex-wrap justify-center gap-3">
-              <Link href="/signup/venue">
-                <PulseButton variant="primary">I need security staff</PulseButton>
-              </Link>
-              <Link href="/signup/personnel">
-                <PulseButton variant="secondary">I&apos;m SIA licensed</PulseButton>
-              </Link>
-            </div>
-            <p className="mt-4 text-xs text-zinc-500">
-              Have questions? Check our <Link href="/faqs" className="text-shield-400 hover:text-shield-300">FAQs</Link> or email <a href="mailto:hello@shieldsecurity.app" className="text-shield-400 hover:text-shield-300">hello@shieldsecurity.app</a>
-            </p>
-          </div>
-        </FadeIn>
-      </main>
-    </div>
+          <p className="mt-4 text-xs text-[var(--mkt-muted)]">
+            Questions? See our{" "}
+            <Link href="/faqs" className="font-medium text-shield-400 hover:underline">
+              FAQs
+            </Link>{" "}
+            or email{" "}
+            <a href="mailto:hello@shieldhq.co.uk" className="font-medium text-shield-400 hover:underline">
+              hello@shieldhq.co.uk
+            </a>
+          </p>
+        </div>
+      </section>
+    </MarketingShell>
   );
 }

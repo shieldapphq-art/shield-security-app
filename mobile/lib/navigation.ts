@@ -16,6 +16,18 @@ export const AGENCY_TEAM = "/(agency)/team";
 export const AGENCY_BOOKINGS = "/(agency)/bookings";
 export const AGENCY_LIVE = "/(agency)/live";
 export const AGENCY_SETTINGS = "/agency/settings";
+export const AGENCY_BILLING = "/agency/billing";
+
+export const VENUE_HOME = "/(venue)/home";
+export const VENUE_BOOKINGS = "/(venue)/bookings";
+export const VENUE_LIVE = "/(venue)/live";
+export const VENUE_MISSION_CONTROL = "/(venue)/mission-control";
+export const VENUE_MORE = "/(venue)/more";
+export const VENUE_SETTINGS = "/venue-settings";
+export const VENUE_SPEND = "/spend-dashboard";
+export const VENUE_PREFERRED_STAFF = "/preferred-staff";
+export const VENUE_FIND_STAFF = "/venue/find-staff";
+export const VENUE_ATTENTION = "/venue/attention";
 
 export function backOr(fallback: string) {
   if (router.canGoBack()) router.back();

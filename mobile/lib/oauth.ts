@@ -146,7 +146,7 @@ export async function signInWithGoogle(): Promise<OAuthResult> {
     return {
       ok: false,
       error:
-        "Google sign-in isn't available in this build. Install the Shield dev app (npm run ios) or use email / Apple sign-in.",
+        "Google sign-in isn't available in this build. Use an EAS/dev client install (see docs/ANDROID.md) or sign in with email.",
     };
   }
   const { GoogleSignin, isErrorWithCode: isGoogleErrorWithCode, statusCodes: googleStatusCodes } =

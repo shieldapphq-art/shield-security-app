@@ -212,8 +212,8 @@ export default function HelpCentrePage() {
           </h2>
           <p className="mt-1 text-sm text-zinc-400">
             Raise a ticket and our team will get back to you, or email{" "}
-            <a href="mailto:hello@shieldsecurity.app" className="text-shield-400 hover:text-shield-300">
-              hello@shieldsecurity.app
+            <a href="mailto:hello@shieldhq.co.uk" className="text-shield-400 hover:text-shield-300">
+              hello@shieldhq.co.uk
             </a>
             .
           </p>

@@ -17,7 +17,7 @@ import {
   checkPersonnelAvailabilityDetailed,
   type AvailabilityCheckResult,
 } from "@/lib/db/availability";
-import { toCanonicalStaffRequirements } from "@/lib/pricing";
+import { toCanonicalStaffRequirements, MIN_HOURLY_RATE_GBP } from "@/lib/pricing";
 import { SECURITY_ROLES, roleLabel } from "@/lib/roles";
 import type { Personnel } from "@/lib/database.types";
 import { appendPostcodeIfMissing } from "@/lib/addressFormat";
@@ -407,6 +407,10 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
     customAttire: "",
     briefNotes: "",
   });
+  /** Venue must pick how guards prove they're on site. Agency jobs default to geofence. */
+  const [checkInMethod, setCheckInMethod] = useState<"geofence" | "selfie" | null>(
+    isAgency ? "geofence" : null,
+  );
 
   // "Repeat booking" prefill: a past booking stashes its details in
   // sessionStorage; we hydrate the form once (date left blank for a new date).
@@ -1261,6 +1265,7 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
       estimated_total: Math.round(grandTotalPounds * 100) / 100,
       platform_fee: Math.round(platformFeePounds * 100) / 100,
       auto_assign: postToBoard,
+      check_in_method: checkInMethod ?? "geofence",
       // Venue money is escrowed via Stripe before posting; agency jobs go
       // live unpaid and are settled through the agency's own payroll terms.
       // Card-hold venues authorize funds now and are captured at true-up, so the
@@ -1496,6 +1501,9 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
   if (!formData.startTime) step1Issues.push("Set a start time");
   if (!formData.endTime) step1Issues.push("Set an end time");
   if (!siteReady) step1Issues.push("Choose where the event is");
+  if (!isAgency && !checkInMethod) {
+    step1Issues.push("Choose check-in method (geofence or selfie)");
+  }
 
   const step2Issues: string[] = [];
   if (formData.staffRequirements.length === 0) {
@@ -1506,6 +1514,12 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
   }
   if (formData.staffRequirements.some((r) => rateNumber(r.rate) <= 0)) {
     step2Issues.push("Set an hourly rate for every role");
+  }
+  if (formData.staffRequirements.some((r) => {
+    const rate = rateNumber(r.rate);
+    return rate > 0 && rate < MIN_HOURLY_RATE_GBP;
+  })) {
+    step2Issues.push(`Hourly rate must be at least £${MIN_HOURLY_RATE_GBP}`);
   }
   if (formData.attireRequirement === ATTIRE_CUSTOM && !formData.customAttire.trim()) {
     step2Issues.push("Write the custom dress code, or pick a listed option");
@@ -2175,9 +2189,55 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                   </div>
                 )}
 
+                {/* Venue chooses geofence OR selfie check-in (required). */}
+                {siteReady && !isAgency && (
+                  <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4 space-y-3">
+                    <div>
+                      <p className="text-sm font-medium text-white">
+                        How should guards check in?{" "}
+                        <span className="text-xs font-normal text-amber-400">(required)</span>
+                      </p>
+                      <p className="mt-1 text-xs text-zinc-500">
+                        Pick one. Geofence uses GPS at the site. Selfie asks the guard for a
+                        photo — you confirm it matches, or reject to undo their check-in.
+                      </p>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => setCheckInMethod("geofence")}
+                        className={`rounded-xl border px-4 py-3 text-left transition ${
+                          checkInMethod === "geofence"
+                            ? "border-emerald-500/50 bg-emerald-500/10"
+                            : "border-white/10 bg-white/[0.03] hover:bg-white/[0.06]"
+                        }`}
+                      >
+                        <div className="text-sm font-semibold text-white">Geofence / GPS</div>
+                        <p className="mt-1 text-xs text-zinc-400">
+                          Guard checks in when they arrive at the map pin or drawn area.
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCheckInMethod("selfie")}
+                        className={`rounded-xl border px-4 py-3 text-left transition ${
+                          checkInMethod === "selfie"
+                            ? "border-emerald-500/50 bg-emerald-500/10"
+                            : "border-white/10 bg-white/[0.03] hover:bg-white/[0.06]"
+                        }`}
+                      >
+                        <div className="text-sm font-semibold text-white">Camera selfie</div>
+                        <p className="mt-1 text-xs text-zinc-400">
+                          Guard sends a photo on arrival. You confirm or reject the match.
+                        </p>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Optional: draw the area guards must stay inside. Hidden by
                  * default so it never blocks or overwhelms the user. */}
-                {siteReady && editorSite && (
+                {siteReady && editorSite && checkInMethod !== "selfie" && (
                   <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4 space-y-3">
                     <div>
                       <p className="text-sm font-medium text-white">
@@ -2818,6 +2878,18 @@ export function NewBookingFlow({ ownerType }: { ownerType: BookingOwnerType }) {
                   <div>
                     <p className="text-sm text-zinc-400">Shift location (check-in)</p>
                     <p className="text-white text-sm">{siteSummaryLine}</p>
+                  </div>
+                )}
+                {!isAgency && (
+                  <div>
+                    <p className="text-sm text-zinc-400">Check-in method</p>
+                    <p className="text-white text-sm">
+                      {checkInMethod === "selfie"
+                        ? "Camera selfie (you confirm the photo)"
+                        : checkInMethod === "geofence"
+                          ? "Geofence / GPS"
+                          : "Not chosen yet"}
+                    </p>
                   </div>
                 )}
 

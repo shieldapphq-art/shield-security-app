@@ -94,6 +94,16 @@ Then:
 - **Types:** copy from `src/types/database.ts` into `mobile/types/` or a shared package when you add one.
 - **API:** both web and mobile call the same Supabase (and any REST/GraphQL you add) so behaviour stays in sync.
 
+### Pre-release checklist (blockers before store submission)
+
+- [ ] **Google Sign-In iOS URL scheme** — `mobile/app.json` still contains the placeholder
+      `com.googleusercontent.apps.REPLACE_WITH_REVERSED_IOS_CLIENT_ID`. Create an iOS OAuth
+      client in Google Cloud Console, then set the reversed client ID here and fill
+      `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` / `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` in `mobile/.env`.
+      Until then, Google sign-in shows a "not configured" message (Apple sign-in and email work).
+- [ ] Set production env vars in EAS (`eas secret` or `eas.json`) — Supabase URL/key, API URL.
+- [ ] Bump `ios.buildNumber` and `android.versionCode` on every store upload.
+
 ### Publishing to the App Store / Play Store
 
 1. Install EAS CLI:  
@@ -110,6 +120,8 @@ Then:
 4. Submit (or download the build and upload manually):
    - `eas submit --platform ios --profile production`
    - `eas submit --platform android --profile production`
+
+**Android first-time runbook (APK sideload, secrets, Google SHA-1):** see [`docs/ANDROID.md`](docs/ANDROID.md).
 
 Use [Expo Application Services (EAS)](https://docs.expo.dev/build/introduction/) for builds and OTA updates.
 

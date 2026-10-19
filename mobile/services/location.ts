@@ -3,22 +3,29 @@
  *
  * Uses Expo location updates, logs GPS points to shift_gps_log,
  * and auto-calls /api/shifts/checkin when guard enters/leaves venue radius.
+ *
+ * Background tracking (screen off / app not open) requires:
+ * - Always-allow location permission
+ * - iOS UIBackgroundModes: location (isIosBackgroundLocationEnabled)
+ * - Persisted tracking context so the BG task can upload after JS cold-starts
  */
 
 import * as Location from "expo-location";
 import * as TaskManager from "expo-task-manager";
 import Constants from "expo-constants";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
 import { fetchApi } from "../lib/api";
-import { BACKGROUND_LOCATION_TASK } from "../constants/locationTask";
+import { BACKGROUND_LOCATION_TASK, BACKGROUND_GEOFENCE_TASK } from "../constants/locationTask";
 import {
   distanceToPolygonMeters,
   isValidPolygon,
   type GeoJsonPolygon,
 } from "../lib/geo/polygon";
 
-const LOCATION_UPDATE_INTERVAL = 15000;
-const LOCATION_DISTANCE_INTERVAL = 10;
+/** Target cadence while on shift. iOS/Android may batch deliveries when idle. */
+const LOCATION_UPDATE_INTERVAL = 10000;
+const LOCATION_DISTANCE_INTERVAL = 5;
 const DEFAULT_GEOFENCE_RADIUS_METERS = 100;
 // GPS-accuracy buffer applied to a drawn polygon boundary (mirrors the server).
 const GEOFENCE_GPS_TOLERANCE_METERS = 25;
@@ -30,6 +37,9 @@ const CHECK_IN_EARLIEST_MINUTES_BEFORE_START = 15;
 // scheduled start (and through to scheduled end). Outside this window the
 // venue should not be able to see the guard's live location.
 const TRACKING_EARLIEST_MINUTES_BEFORE_START = 60;
+
+/** Survives app background / JS cold-start so the BG task can still upload. */
+const TRACKING_CONTEXT_KEY = "shield.location.trackingContext.v1";
 
 type CheckinAction = "check_in" | "check_out";
 
@@ -96,11 +106,240 @@ export type PatrolCheckpoint = {
   radius_m: number;
 };
 
+type PersistedTrackingContext = {
+  personnelId: string;
+  activeShiftId: string;
+  authToken: string | null;
+  scheduledStartIso: string | null;
+  scheduledEndIso: string | null;
+  autoCheckIn: boolean;
+  autoCheckOut: boolean;
+  autoCheckInDone: boolean;
+  autoCheckOutDone: boolean;
+  geofences: Geofence[];
+  checkpoints: PatrolCheckpoint[];
+  visitedCheckpointIds: string[];
+};
+
 let locationSubscription: Location.LocationSubscription | null = null;
 let activeGeofences: Geofence[] = [];
 let geofenceInsideState: Record<string, boolean> = {};
 let activeCheckpoints: PatrolCheckpoint[] = [];
 let visitedCheckpointIds: Set<string> = new Set();
+let hydratePromise: Promise<void> | null = null;
+
+const BACKGROUND_UPDATE_OPTIONS = {
+  accuracy: Location.Accuracy.High,
+  timeInterval: LOCATION_UPDATE_INTERVAL,
+  distanceInterval: LOCATION_DISTANCE_INTERVAL,
+  deferredUpdatesInterval: LOCATION_UPDATE_INTERVAL,
+  deferredUpdatesDistance: LOCATION_DISTANCE_INTERVAL,
+  pausesUpdatesAutomatically: false,
+  showsBackgroundLocationIndicator: true,
+  activityType: Location.ActivityType.OtherNavigation,
+  foregroundService: {
+    notificationTitle: "Shield HQ — Shift tracking",
+    notificationBody:
+      "Live location is on for your shift. Leave the app open in the background — don't swipe it closed. Tracking stops when you check out.",
+    notificationColor: "#00D4AA",
+  },
+};
+
+async function ensureBackgroundLocationUpdates(): Promise<boolean> {
+  if (Constants.isDevice === false) return false;
+  const taskAvailable = await TaskManager.isAvailableAsync();
+  if (!taskAvailable) return false;
+  try {
+    const running = await Location.hasStartedLocationUpdatesAsync(
+      BACKGROUND_LOCATION_TASK,
+    ).catch(() => false);
+    if (running) return true;
+    await Location.startLocationUpdatesAsync(
+      BACKGROUND_LOCATION_TASK,
+      BACKGROUND_UPDATE_OPTIONS,
+    );
+    console.log("[Location] Background location updates started");
+    return true;
+  } catch (err) {
+    console.warn("[Location] Background updates unavailable:", err);
+    return false;
+  }
+}
+
+/**
+ * Native region monitoring survives force-quit (unlike continuous GPS).
+ * Registers the site fence + a wider wake fence so movement can relaunch us.
+ */
+async function syncNativeGeofencing(): Promise<void> {
+  if (!locationState.hasBackgroundPermission) return;
+  if (Constants.isDevice === false) return;
+  try {
+    const taskAvailable = await TaskManager.isAvailableAsync();
+    if (!taskAvailable) return;
+
+    const regions: Location.LocationRegion[] = [];
+    for (const g of activeGeofences) {
+      const lat = Number(g.lat);
+      const lng = Number(g.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      const siteRadius = Math.max(
+        50,
+        Math.min(400, Number(g.radius ?? DEFAULT_GEOFENCE_RADIUS_METERS)),
+      );
+      regions.push({
+        identifier: `site-${g.id}`,
+        latitude: lat,
+        longitude: lng,
+        radius: siteRadius,
+        notifyOnEnter: true,
+        notifyOnExit: true,
+      });
+      // Wider wake fence: if the guard force-quits then walks, crossing this
+      // boundary relaunches the app so continuous tracking can resume.
+      regions.push({
+        identifier: `wake-${g.id}`,
+        latitude: lat,
+        longitude: lng,
+        radius: Math.max(500, siteRadius * 4),
+        notifyOnEnter: true,
+        notifyOnExit: true,
+      });
+    }
+
+    const already = await Location.hasStartedGeofencingAsync(
+      BACKGROUND_GEOFENCE_TASK,
+    ).catch(() => false);
+    if (regions.length === 0) {
+      if (already) await Location.stopGeofencingAsync(BACKGROUND_GEOFENCE_TASK);
+      return;
+    }
+    await Location.startGeofencingAsync(BACKGROUND_GEOFENCE_TASK, regions);
+    console.log(`[Location] Native geofencing armed (${regions.length} regions)`);
+  } catch (err) {
+    console.warn("[Location] Native geofencing unavailable:", err);
+  }
+}
+
+async function stopNativeGeofencing(): Promise<void> {
+  try {
+    const already = await Location.hasStartedGeofencingAsync(
+      BACKGROUND_GEOFENCE_TASK,
+    ).catch(() => false);
+    if (already) await Location.stopGeofencingAsync(BACKGROUND_GEOFENCE_TASK);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Called when iOS relaunches us after a force-quit via region monitoring.
+ * Restores shift context from disk and restarts continuous GPS.
+ */
+export async function resumeTrackingAfterWake(): Promise<void> {
+  await hydrateTrackingContextIfNeeded();
+  if (!locationState.personnelId || !locationState.activeShiftId) {
+    console.warn("[Location] Wake resume skipped — no persisted tracking context");
+    return;
+  }
+  locationState.isTracking = true;
+  const perms = await checkLocationPermissions();
+  if (perms.background) {
+    await ensureBackgroundLocationUpdates();
+    await syncNativeGeofencing();
+  }
+  await persistTrackingContext();
+  console.log(
+    `[Location] Resumed after wake for shift ${locationState.activeShiftId}`,
+  );
+}
+
+async function persistTrackingContext(): Promise<void> {
+  if (!locationState.personnelId || !locationState.activeShiftId) {
+    try {
+      await AsyncStorage.removeItem(TRACKING_CONTEXT_KEY);
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  const payload: PersistedTrackingContext = {
+    personnelId: locationState.personnelId,
+    activeShiftId: locationState.activeShiftId,
+    authToken: locationState.authToken,
+    scheduledStartIso: locationState.scheduledStartIso,
+    scheduledEndIso: locationState.scheduledEndIso,
+    autoCheckIn: locationState.autoCheckIn,
+    autoCheckOut: locationState.autoCheckOut,
+    autoCheckInDone: locationState.autoCheckInDone,
+    autoCheckOutDone: locationState.autoCheckOutDone,
+    geofences: activeGeofences,
+    checkpoints: activeCheckpoints,
+    visitedCheckpointIds: Array.from(visitedCheckpointIds),
+  };
+  try {
+    await AsyncStorage.setItem(TRACKING_CONTEXT_KEY, JSON.stringify(payload));
+  } catch (err) {
+    console.warn("[Location] Failed to persist tracking context:", err);
+  }
+}
+
+async function clearPersistedTrackingContext(): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(TRACKING_CONTEXT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Restore in-memory tracking IDs from disk when the background task cold-starts
+ * JS without going through startLocationTracking (common when the screen is off).
+ */
+async function hydrateTrackingContextIfNeeded(): Promise<void> {
+  if (locationState.personnelId && locationState.activeShiftId) return;
+  if (hydratePromise) {
+    await hydratePromise;
+    return;
+  }
+  hydratePromise = (async () => {
+    try {
+      const raw = await AsyncStorage.getItem(TRACKING_CONTEXT_KEY);
+      if (!raw) return;
+      const ctx = JSON.parse(raw) as PersistedTrackingContext;
+      if (!ctx?.personnelId || !ctx?.activeShiftId) return;
+      locationState.personnelId = ctx.personnelId;
+      locationState.activeShiftId = ctx.activeShiftId;
+      locationState.authToken = ctx.authToken ?? null;
+      locationState.scheduledStartIso = ctx.scheduledStartIso ?? null;
+      locationState.scheduledEndIso = ctx.scheduledEndIso ?? null;
+      locationState.autoCheckIn = ctx.autoCheckIn ?? true;
+      locationState.autoCheckOut = ctx.autoCheckOut ?? false;
+      locationState.autoCheckInDone = ctx.autoCheckInDone ?? false;
+      locationState.autoCheckOutDone = ctx.autoCheckOutDone ?? false;
+      locationState.isTracking = true;
+      if (Array.isArray(ctx.geofences) && ctx.geofences.length > 0) {
+        activeGeofences = ctx.geofences;
+        const polyFence = activeGeofences.find((g) => isValidPolygon(g.polygon));
+        locationState.activeGeofencePolygon =
+          (polyFence?.polygon as GeoJsonPolygon | null) ?? null;
+      }
+      if (Array.isArray(ctx.checkpoints)) {
+        activeCheckpoints = ctx.checkpoints;
+      }
+      if (Array.isArray(ctx.visitedCheckpointIds)) {
+        visitedCheckpointIds = new Set(ctx.visitedCheckpointIds);
+      }
+      console.log(
+        `[Location] Hydrated tracking context for shift ${ctx.activeShiftId}`,
+      );
+    } catch (err) {
+      console.warn("[Location] Failed to hydrate tracking context:", err);
+    } finally {
+      hydratePromise = null;
+    }
+  })();
+  await hydratePromise;
+}
 
 export async function requestLocationPermissions(): Promise<{
   foreground: boolean;
@@ -131,6 +370,12 @@ export async function checkLocationPermissions(): Promise<{
 
   locationState.hasPermission = foreground.status === "granted";
   locationState.hasBackgroundPermission = background.status === "granted";
+
+  if (__DEV__) {
+    console.log(
+      `[Location] Permissions fg=${foreground.status} bg=${background.status} (canAskAgain bg=${background.canAskAgain})`,
+    );
+  }
 
   return {
     foreground: locationState.hasPermission,
@@ -171,6 +416,13 @@ export async function startLocationTracking(
   }
 
   if (locationState.isTracking) {
+    // Re-assert background updates in case the OS killed the task while we
+    // were still "tracking" in memory / persisted state.
+    if (permissions.background) {
+      await ensureBackgroundLocationUpdates();
+      await syncNativeGeofencing();
+    }
+    await persistTrackingContext();
     return true;
   }
 
@@ -196,36 +448,22 @@ export async function startLocationTracking(
     }
 
     if (permissions.background) {
-      try {
-        const taskAvailable = await TaskManager.isAvailableAsync();
-        if (!taskAvailable) {
-          console.warn(
-            "[Location] Background tasks unavailable in this build — using foreground tracking only",
-          );
-        } else if (Constants.isDevice === false) {
-          console.warn(
-            "[Location] Skipping background updates on simulator — foreground tracking only",
-          );
-        } else {
-          await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
-            accuracy: Location.Accuracy.Balanced,
-            timeInterval: LOCATION_UPDATE_INTERVAL,
-            distanceInterval: LOCATION_DISTANCE_INTERVAL,
-            foregroundService: {
-              notificationTitle: "Shield - Tracking Active",
-              notificationBody: "Your location is being tracked for this shift",
-              notificationColor: "#00B4D8",
-            },
-            pausesUpdatesAutomatically: false,
-            showsBackgroundLocationIndicator: true,
-          });
-        }
-      } catch (bgErr) {
-        console.warn("[Location] Background updates unavailable:", bgErr);
+      const started = await ensureBackgroundLocationUpdates();
+      if (!started) {
+        console.warn(
+          "[Location] Background task did not start — tracking only while app is open",
+        );
+      } else {
+        await syncNativeGeofencing();
       }
+    } else {
+      console.warn(
+        "[Location] Always-allow location not granted — tracking only works while the app is open",
+      );
     }
 
     locationState.isTracking = true;
+    await persistTrackingContext();
     console.log("[Location] Tracking started");
     return true;
   } catch (error) {
@@ -247,6 +485,7 @@ export async function stopLocationTracking(): Promise<void> {
     if (isTaskRunning) {
       await Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK);
     }
+    await stopNativeGeofencing();
   } catch (error) {
     console.error("[Location] Failed to stop tracking:", error);
   } finally {
@@ -264,6 +503,7 @@ export async function stopLocationTracking(): Promise<void> {
     geofenceInsideState = {};
     activeCheckpoints = [];
     visitedCheckpointIds = new Set();
+    await clearPersistedTrackingContext();
   }
 }
 
@@ -287,6 +527,10 @@ export async function setActiveGeofences(geofences: Geofence[]): Promise<void> {
   if (locationState.lastLocation) {
     await checkGeofences(locationState.lastLocation);
   }
+  await persistTrackingContext();
+  if (locationState.isTracking && locationState.hasBackgroundPermission) {
+    await syncNativeGeofencing();
+  }
 }
 
 /** Patrol checkpoints the guard should reach during the shift. */
@@ -301,6 +545,7 @@ export async function setActiveCheckpoints(
   if (locationState.lastLocation) {
     await checkCheckpoints(locationState.lastLocation);
   }
+  await persistTrackingContext();
 }
 
 async function checkCheckpoints(location: Location.LocationObject): Promise<void> {
@@ -335,6 +580,9 @@ async function checkCheckpoints(location: Location.LocationObject): Promise<void
 export async function processLocationUpdate(
   location: Location.LocationObject,
 ): Promise<void> {
+  // When iOS wakes JS only for a location event, in-memory state is empty —
+  // reload personnel/shift IDs from disk so we can still write shift_gps_log.
+  await hydrateTrackingContextIfNeeded();
   await handleLocationUpdate(location);
 }
 
@@ -424,6 +672,15 @@ async function uploadLocation(location: Location.LocationObject): Promise<void> 
     speed: speed ?? null,
     recorded_at: new Date(location.timestamp).toISOString(),
   });
+
+  if (!error) {
+    if (__DEV__) {
+      console.log(
+        `[Location] GPS uploaded ${latitude.toFixed(5)},${longitude.toFixed(5)} shift=${locationState.activeShiftId}`,
+      );
+    }
+    policyBlockCount = 0;
+  }
 
   if (error) {
     const msg = String((error as { message?: string })?.message ?? error);
@@ -604,6 +861,7 @@ async function callShiftCheckinApi(action: CheckinAction, lat: number, lng: numb
       action,
       latitude: lat,
       longitude: lng,
+      auto: true,
       // Android exposes whether the fix came from a mock-location provider.
       mocked: locationState.lastLocation?.mocked === true,
     }),

@@ -6,12 +6,19 @@
  * shifts that silently cannot be paid out, which is the worst possible support
  * ticket. Agency self-managed shifts are exempt because those guards are paid
  * through the agency's own payroll, not by Shield.
+ *
+ * Temporary local bypass: set SKIP_PAYOUT_SETUP_GATE=true in .env.local so
+ * claims work while Stripe Connect onboarding is unfinished.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const PAYOUT_SETUP_REQUIRED_MESSAGE =
   "Complete your payout setup before claiming shifts. Add your bank details in Payments so Shield can pay you.";
+
+function isPayoutSetupGateSkipped(): boolean {
+  return process.env.SKIP_PAYOUT_SETUP_GATE === "true";
+}
 
 /**
  * True only when Stripe reports the connected account can receive payouts.
@@ -23,6 +30,7 @@ export async function isPersonnelPayoutReady(
   supabase: SupabaseClient,
   personnelAuthUserId: string | null | undefined,
 ): Promise<boolean> {
+  if (isPayoutSetupGateSkipped()) return true;
   if (!personnelAuthUserId) return false;
 
   const { data } = await supabase

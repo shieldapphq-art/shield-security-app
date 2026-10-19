@@ -64,10 +64,56 @@ export async function getLiveVoiceChatIds(
   return new Set(((data as { chat_id: string }[]) ?? []).map((r) => r.chat_id));
 }
 
+/** Live rooms the current user can join (for the global invite banner). */
+export async function getLiveVoiceInvites(
+  supabase: Client,
+  userId: string,
+): Promise<
+  { sessionId: string; chatId: string; chatName: string; startedAt: string; startedBy: string }[]
+> {
+  const { data: memberships } = await supabase
+    .from("group_chat_members")
+    .select("group_chat_id")
+    .eq("user_id", userId);
+  const chatIds = [...new Set((memberships ?? []).map((m: { group_chat_id: string }) => m.group_chat_id))];
+  if (chatIds.length === 0) return [];
+
+  const { data: sessions } = await supabase
+    .from("group_call_sessions")
+    .select("id, chat_id, started_at, started_by")
+    .eq("status", "live")
+    .in("chat_id", chatIds)
+    .order("started_at", { ascending: false });
+  if (!sessions?.length) return [];
+
+  const sessionChatIds = [...new Set(sessions.map((s: { chat_id: string }) => s.chat_id))];
+  const { data: chats } = await supabase
+    .from("group_chats")
+    .select("id, name")
+    .in("id", sessionChatIds);
+  const nameById = new Map(
+    ((chats as { id: string; name: string }[]) ?? []).map((c) => [c.id, c.name]),
+  );
+
+  return (sessions as { id: string; chat_id: string; started_at: string; started_by: string }[]).map(
+    (s) => ({
+      sessionId: s.id,
+      chatId: s.chat_id,
+      chatName: nameById.get(s.chat_id) ?? "Mission chat",
+      startedAt: s.started_at,
+      startedBy: s.started_by,
+    }),
+  );
+}
+
 /** Fire onChange whenever any voice-room session starts or ends (for badges). */
-export function subscribeToLiveSessions(supabase: Client, onChange: () => void) {
+export function subscribeToLiveSessions(
+  supabase: Client,
+  onChange: () => void,
+  channelName = "voice_room_sessions",
+) {
   const channel = supabase
-    .channel("voice_room_sessions")
+    .channel(channelName)
     .on(
       "postgres_changes",
       { event: "*", schema: "public", table: "group_call_sessions" },

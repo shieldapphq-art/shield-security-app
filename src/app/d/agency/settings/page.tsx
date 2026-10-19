@@ -5,10 +5,9 @@ import { createClient } from "@/lib/supabase/client";
 import type { Agency } from "@/types/database";
 import { ThemeToggle } from "@/components/settings/ThemeToggle";
 import { InsuranceVerification } from "@/components/verification/InsuranceVerification";
-import { DemoExportButtons } from "@/components/exports/ExportButtons";
 
 export default function AgencySettingsPage() {
-  const [activeTab, setActiveTab] = useState<'general' | 'insurance' | 'exports'>('general');
+  const [activeTab, setActiveTab] = useState<'general' | 'insurance'>('general');
   const [agency, setAgency] = useState<Agency | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -133,7 +132,6 @@ export default function AgencySettingsPage() {
         {[
           { id: 'general', label: 'General' },
           { id: 'insurance', label: 'Insurance' },
-          { id: 'exports', label: 'Export Reports' },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -153,19 +151,6 @@ export default function AgencySettingsPage() {
       {activeTab === 'insurance' && (
         <div className="mx-auto max-w-2xl">
           <InsuranceVerification userType="agency" />
-        </div>
-      )}
-
-      {/* Exports Tab */}
-      {activeTab === 'exports' && (
-        <div className="mx-auto max-w-2xl space-y-6">
-          <div className="glass rounded-xl p-6">
-            <h3 className="text-lg font-semibold text-white mb-2">Export Your Data</h3>
-            <p className="text-sm text-zinc-400 mb-6">
-              Generate PDF invoices for clients and shift reports for your staff.
-            </p>
-            <DemoExportButtons />
-          </div>
         </div>
       )}
 

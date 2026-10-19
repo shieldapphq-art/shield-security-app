@@ -20,13 +20,12 @@ import {
   Dimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 import { supabase } from "../../lib/supabase";
 import { bookingDisplayName } from "../../lib/bookingDisplay";
 import { briefPreview } from "../../lib/shiftBrief";
 import { locationSummaryOneLine } from "../../lib/bookingLocation";
-import { computeShiftPay, paymentStatusLabel, shiftCountsAsWorked, getShiftCompletionDisplay } from "../../lib/shiftEarnings";
+import { computeShiftPay, paymentStatusLabel, shiftIsFullyCompleted, getShiftCompletionDisplay } from "../../lib/shiftEarnings";
 import { fetchGuardShifts } from "../../lib/guardShifts";
 import {
   getProfileIdAndRole,
@@ -34,7 +33,7 @@ import {
   getAgencyId,
   getVenueId,
 } from "../../lib/auth";
-import { colors, gradients, typography, spacing, radius } from "../../theme";
+import { colors, typography, spacing, radius } from "../../theme";
 import { getPricingBreakdown } from "../../lib/pricing";
 import {
   GreetingHeader,
@@ -44,7 +43,6 @@ import {
   NoShiftToday,
   UpcomingShiftsList,
 } from "../../components/home";
-import { AnimatedBackground } from "../../components/ui/AnimatedBackground";
 import { LiveIndicator } from "../../components/ui/LiveIndicator";
 import { Avatar } from "../../components/ui/Avatar";
 import { withAvatarUrls } from "../../lib/avatarUrls";
@@ -519,6 +517,7 @@ function AccountTabContent() {
     }
     await AsyncStorage.removeItem(GUEST_KEY);
     setGuestRole(null);
+    router.replace('/welcome');
   }
 
   // Not signed in
@@ -544,7 +543,7 @@ function AccountTabContent() {
           <TouchableOpacity style={styles.primaryBtn} onPress={() => router.push("/signup")} activeOpacity={0.7}>
             <Text style={styles.primaryBtnText}>Sign up</Text>
           </TouchableOpacity>
-          <Text style={styles.primaryHint}>Choose Venue, Security, or Agency and start exploring.</Text>
+          <Text style={styles.primaryHint}>Choose Venue or Security staff and start exploring.</Text>
 
           <TouchableOpacity style={styles.secondaryBtn} onPress={() => router.push("/login")} activeOpacity={0.7}>
             <Text style={styles.secondaryBtnText}>Log in</Text>
@@ -579,11 +578,11 @@ function AccountTabContent() {
           <Text style={styles.completeProfileIcon}>📝</Text>
           <Text style={styles.completeProfileTitle}>Choose Your Role</Text>
           <Text style={styles.completeProfileText}>
-            Select whether you're a venue, security professional, or agency to unlock your dashboard.
+            Select whether you're a venue or security professional to unlock your dashboard.
           </Text>
           <TouchableOpacity 
             style={styles.completeProfileBtn} 
-            onPress={() => router.push("/complete-profile")} 
+            onPress={() => router.push("/signup")} 
             activeOpacity={0.7}
           >
             <Text style={styles.completeProfileBtnText}>Complete Profile</Text>
@@ -620,9 +619,7 @@ function AccountTabContent() {
           <Text style={styles.completeProfileText}>
             {effectiveRole === "personnel" 
               ? "Add your SIA license and details to start getting booked for shifts."
-              : effectiveRole === "venue"
-              ? "Complete your venue details to start posting security requests."
-              : "Complete your agency profile to start managing staff and bookings."}
+              : "Complete your venue details to start booking security."}
           </Text>
           <TouchableOpacity 
             style={styles.completeProfileBtn} 
@@ -651,8 +648,8 @@ function AccountTabContent() {
   const isVenueRole = effectiveRole === "venue";
   const isPersonnelRole = effectiveRole === "personnel";
   
-  // Filter shifts by status
-  const completedShifts = shifts.filter((s) => shiftCountsAsWorked(s));
+  // Finished shifts only — in-progress (checked_in) must not inflate earnings/completed.
+  const completedShifts = shifts.filter((s) => shiftIsFullyCompleted(s));
   const recentCompletedShifts = [...completedShifts]
     .sort(
       (a, b) =>
@@ -677,8 +674,8 @@ function AccountTabContent() {
           new Date(a.scheduled_start).getTime() - new Date(b.scheduled_start).getTime()
       )[0];
   
-  // Calculate earnings from completed and active shifts
-  const totalEarnings = [...completedShifts, ...(activeShift ? [activeShift] : [])].reduce((sum, s) => {
+  // Earnings only after checkout — never count an in-progress shift.
+  const totalEarnings = completedShifts.reduce((sum, s) => {
     const { pay } = computeShiftPay(s);
     return sum + pay;
   }, 0);
@@ -761,7 +758,9 @@ function AccountTabContent() {
     },
   ];
 
-  // Upcoming shifts for list (from shifts table, excluding today)
+  // Upcoming shifts for list (from shifts table, excluding today).
+  // Always derive the calendar day from scheduled_start — booking.event_date can
+  // be shared/stale across multi-day runs and made Thu+Fri both read as Thursday.
   const upcomingForList = upcomingShifts
     .filter((s) => localDateKey(new Date(s.scheduled_start)) !== todayStr)
     .slice(0, 3)
@@ -770,7 +769,7 @@ function AccountTabContent() {
       return {
         id: s.id,
         venueName: s.venue_name || "Unknown Venue",
-        date: s.event_date || localDateKey(new Date(s.scheduled_start)),
+        date: localDateKey(new Date(s.scheduled_start)),
         startTime: new Date(s.scheduled_start).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
         endTime: new Date(s.scheduled_end).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
         earnings: hours * (s.hourly_rate || 0),
@@ -799,7 +798,7 @@ function AccountTabContent() {
       if (tabId === "overview") { setActiveVenueTab("overview"); return; }
       switch (tabId) {
         case "personnel": router.push("/preferred-staff"); break;
-        case "bookings": router.push("/venue-bookings"); break;
+        case "bookings": router.push("/(venue)/bookings"); break;
         case "preferred": router.push("/preferred-staff"); break;
         case "spend": router.push("/spend-dashboard"); break;
         case "settings": router.push("/venue-settings"); break;
@@ -808,7 +807,6 @@ function AccountTabContent() {
 
     return (
       <View style={styles.container}>
-        <AnimatedBackground variant="subtle" />
         <ScrollView
           style={styles.scrollView}
           contentContainerStyle={[styles.dashboardContent, { paddingTop: insets.top, paddingBottom: 120 }]}
@@ -816,19 +814,14 @@ function AccountTabContent() {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
         >
           {/* Hero Header */}
-          <LinearGradient
-            colors={["rgba(0,212,170,0.08)", "rgba(0,212,170,0.02)", "transparent"]}
-            style={v.heroWrap}
-          >
+          <View style={v.heroWrap}>
             <View style={v.heroRow}>
               <View style={v.heroLeft}>
                 <Text style={v.heroGreeting}>Welcome back</Text>
                 <Text style={v.heroName} numberOfLines={1}>{displayName || "Your Venue"}</Text>
               </View>
-              <TouchableOpacity onPress={() => router.push("/booking/new")} activeOpacity={0.85}>
-                <LinearGradient colors={[colors.accent, "#0d9488"]} style={v.heroCta}>
-                  <Text style={v.heroCtaText}>+ Book Security</Text>
-                </LinearGradient>
+              <TouchableOpacity onPress={() => router.push("/booking/new")} activeOpacity={0.85} style={v.heroCta}>
+                <Text style={v.heroCtaText}>+ Book Security</Text>
               </TouchableOpacity>
             </View>
 
@@ -849,7 +842,7 @@ function AccountTabContent() {
                 <Text style={v.summaryLabel}>Total Spend</Text>
               </View>
             </View>
-          </LinearGradient>
+          </View>
 
           {/* Tab Bar */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={v.tabScroll} contentContainerStyle={v.tabRow}>
@@ -872,7 +865,7 @@ function AccountTabContent() {
           <View style={v.section}>
             <View style={v.sectionHead}>
               <Text style={v.sectionTitle}>Upcoming Bookings</Text>
-              <TouchableOpacity onPress={() => router.push("/venue-bookings")} style={v.sectionLinkWrap}>
+              <TouchableOpacity onPress={() => router.push("/(venue)/bookings")} style={v.sectionLinkWrap}>
                 <Text style={v.sectionLink}>View all</Text>
                 <Text style={v.sectionArrow}>›</Text>
               </TouchableOpacity>
@@ -956,9 +949,6 @@ function AccountTabContent() {
 
   return (
     <View style={styles.container}>
-      {/* Animated Background */}
-      <AnimatedBackground variant="subtle" />
-      
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={[
@@ -986,7 +976,7 @@ function AccountTabContent() {
               }}
               activeOpacity={0.85}
             >
-              <LinearGradient colors={gradients.card} style={styles.profileHeaderInner}>
+              <View style={styles.profileHeaderInner}>
                 <Avatar name={displayName} avatarUrl={avatarUrl} size={56} />
                 <View style={styles.profileHeaderBody}>
                   <Text style={styles.profileHeaderName} numberOfLines={1}>
@@ -1021,7 +1011,7 @@ function AccountTabContent() {
                   </Text>
                 </View>
                 <Text style={styles.profileHeaderChevron}>›</Text>
-              </LinearGradient>
+              </View>
             </TouchableOpacity>
             <LocationPermissionBanner />
           </>
@@ -1042,7 +1032,6 @@ function AccountTabContent() {
                 label={action.label}
                 onPress={action.onPress}
                 badge={action.badge}
-                gradient={action.gradient}
                 delay={index * 100}
               />
             ))}
@@ -1096,7 +1085,6 @@ function AccountTabContent() {
                 label={action.label}
                 onPress={action.onPress}
                 badge={action.badge}
-                gradient={action.gradient}
                 delay={index * 80}
                 columns={2}
               />
@@ -1204,7 +1192,7 @@ function AccountTabContent() {
                 onPress={() =>
                   Alert.alert(
                     "Help center",
-                    "Visit help.shield-security.app for FAQs and guides."
+                    "Visit shieldhq.co.uk/help for FAQs and guides."
                   )
                 }
               />
@@ -1224,10 +1212,10 @@ function AccountTabContent() {
                   }}
                   activeOpacity={0.7}
                 >
-                  <LinearGradient colors={gradients.card} style={styles.secondaryItemGradient}>
+                  <View style={styles.secondaryItemGradient}>
                     <Text style={styles.secondaryIcon}>{action.icon}</Text>
                     <Text style={styles.secondaryLabel}>{action.label}</Text>
-                  </LinearGradient>
+                  </View>
                 </TouchableOpacity>
               ))}
             </View>
@@ -1299,10 +1287,7 @@ function AnimatedShiftCard({
           onPress();
         }}
       >
-        <LinearGradient
-          colors={gradients.card}
-          style={styles.shiftCard}
-        >
+        <View style={styles.shiftCard}>
           <View style={styles.shiftCardHeader}>
             <Text style={styles.shiftVenue}>{shift.venueName}</Text>
             <View style={[
@@ -1321,7 +1306,17 @@ function AnimatedShiftCard({
             <View style={styles.shiftDetail}>
               <Text style={styles.shiftDetailLabel}>📅</Text>
               <Text style={styles.shiftDetailValue}>
-                {new Date(shift.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}
+                {(() => {
+                  // shift.date is YYYY-MM-DD local — parse as local calendar day
+                  // so we never shift the weekday via UTC midnight.
+                  const [y, m, d] = shift.date.split("-").map(Number);
+                  const local = new Date(y, (m || 1) - 1, d || 1);
+                  return local.toLocaleDateString("en-GB", {
+                    weekday: "short",
+                    day: "numeric",
+                    month: "short",
+                  });
+                })()}
               </Text>
             </View>
             <View style={styles.shiftDetail}>
@@ -1335,7 +1330,7 @@ function AnimatedShiftCard({
               </Text>
             </View>
           </View>
-        </LinearGradient>
+        </View>
       </TouchableOpacity>
     </Animated.View>
   );
@@ -1348,11 +1343,11 @@ const v = StyleSheet.create({
   heroLeft: { flex: 1, marginRight: spacing.md },
   heroGreeting: { ...typography.bodySmall, color: colors.textMuted, marginBottom: 2 },
   heroName: { ...typography.display, color: colors.text, fontSize: 26 },
-  heroCta: { paddingHorizontal: 20, paddingVertical: 11, borderRadius: radius.full },
-  heroCtaText: { ...typography.bodySmall, color: "#000", fontWeight: "700" },
+  heroCta: { paddingHorizontal: 20, paddingVertical: 11, borderRadius: radius.sm, backgroundColor: colors.accent },
+  heroCtaText: { ...typography.bodySmall, color: colors.textInverse, fontWeight: "700" },
 
   /* ---- Summary strip ---- */
-  summaryRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.03)", borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, paddingVertical: 14, paddingHorizontal: spacing.lg },
+  summaryRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceElevated, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, paddingVertical: 14, paddingHorizontal: spacing.lg },
   summaryChip: { alignItems: "center", flex: 1 },
   summaryVal: { ...typography.title, color: colors.text, fontSize: 18, fontWeight: "700" },
   summaryLabel: { ...typography.caption, color: colors.textMuted, fontSize: 11, marginTop: 2 },
@@ -1364,7 +1359,7 @@ const v = StyleSheet.create({
   tab: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: radius.full, backgroundColor: "transparent", borderWidth: 1, borderColor: colors.border },
   tabActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   tabText: { ...typography.caption, color: colors.textMuted, fontWeight: "600", fontSize: 12 },
-  tabTextActive: { color: "#000", fontWeight: "700" },
+  tabTextActive: { color: colors.textInverse, fontWeight: "700" },
 
   /* ---- Section ---- */
   section: { paddingHorizontal: spacing.lg, marginBottom: spacing.xl },
@@ -1375,13 +1370,13 @@ const v = StyleSheet.create({
   sectionArrow: { color: colors.accent, fontSize: 16, fontWeight: "600", marginTop: -1 },
 
   /* ---- Empty state ---- */
-  emptyCard: { backgroundColor: "rgba(255,255,255,0.03)", borderRadius: radius.xl, borderWidth: 1, borderColor: colors.glassBorder, borderStyle: "dashed" as any, paddingVertical: 28, paddingHorizontal: spacing.lg, alignItems: "center" },
-  emptyIconWrap: { width: 48, height: 48, borderRadius: 24, backgroundColor: "rgba(0,212,170,0.08)", alignItems: "center", justifyContent: "center", marginBottom: spacing.sm },
+  emptyCard: { backgroundColor: colors.surfaceElevated, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, borderStyle: "dashed" as any, paddingVertical: 28, paddingHorizontal: spacing.lg, alignItems: "center" },
+  emptyIconWrap: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.accentSoft, alignItems: "center", justifyContent: "center", marginBottom: spacing.sm },
   emptyTitle: { ...typography.body, color: colors.text, fontWeight: "600", marginBottom: 4 },
   emptySub: { ...typography.caption, color: colors.textMuted, textAlign: "center" },
 
   /* ---- Booking Card ---- */
-  bookingCard: { flexDirection: "row", alignItems: "center", backgroundColor: "rgba(255,255,255,0.03)", borderRadius: radius.lg, borderWidth: 1, borderColor: colors.glassBorder, padding: 14, marginBottom: 10, gap: 12 },
+  bookingCard: { flexDirection: "row", alignItems: "center", backgroundColor: colors.surfaceElevated, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: 14, marginBottom: 10, gap: 12 },
 
   dateBadge: { width: 48, height: 52, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   dateBadgeConfirmed: { backgroundColor: "rgba(16,185,129,0.1)" },
@@ -1757,10 +1752,11 @@ const styles = StyleSheet.create({
   profileHeaderCard: {
     marginHorizontal: spacing.lg,
     marginBottom: spacing.lg,
-    borderRadius: radius.xl,
+    borderRadius: radius.md,
     overflow: "hidden",
     borderWidth: 1,
-    borderColor: colors.glassBorder,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceElevated,
   },
   profileHeaderInner: {
     flexDirection: "row",

@@ -22,12 +22,19 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 import * as Location from "expo-location";
+import * as ImagePicker from "expo-image-picker";
+import * as Device from "expo-device";
 import { colors, gradients, spacing, radius, typography } from "../../theme";
 import { roleLabel } from "../../lib/roles";
 import { useLocationTracking } from "../../hooks/useLocationTracking";
 import { getLocationState } from "../../services/location";
 import { supabase } from "../../lib/supabase";
-import { bookingDisplayName, bookingDisplaySubtitle } from "../../lib/bookingDisplay";
+import { readPickedFile } from "../../lib/uploadFile";
+import {
+  bookingDisplayName,
+  bookingDisplaySubtitle,
+  bookingLiveActivityCopy,
+} from "../../lib/bookingDisplay";
 import { ShiftLocationCard } from "../../components/shift/ShiftLocationCard";
 import { fetchApi } from "../../lib/api";
 import { getPersonnelId, getProfileIdAndRole } from "../../lib/auth";
@@ -42,6 +49,10 @@ import {
   paymentStatusLabel,
   shiftHasRecordedWork,
 } from "../../lib/shiftEarnings";
+import {
+  endShiftLiveActivity,
+  startShiftLiveActivity,
+} from "../../lib/liveActivity";
 
 interface ShiftData {
   id: string;
@@ -73,6 +84,7 @@ interface ShiftData {
     end_time: string;
     brief_notes?: string | null;
     self_managed?: boolean | null;
+    check_in_method?: "geofence" | "selfie" | null;
     site_label?: string | null;
     site_address_text?: string | null;
     site_latitude?: number | null;
@@ -93,6 +105,8 @@ interface ShiftData {
       longitude: number | null;
     };
   };
+  check_in_selfie_path?: string | null;
+  check_in_selfie_review_status?: "pending" | "confirmed" | "rejected" | null;
 }
 
 const SHIFT_SELECT_WITH_SITE_ADDRESS = `
@@ -112,6 +126,8 @@ const SHIFT_SELECT_WITH_SITE_ADDRESS = `
           cover_search_wave,
           cover_search_started_at,
           travel_risk,
+          check_in_selfie_path,
+          check_in_selfie_review_status,
           booking:bookings(
             id,
             event_name,
@@ -120,6 +136,7 @@ const SHIFT_SELECT_WITH_SITE_ADDRESS = `
             end_time,
             brief_notes,
             self_managed,
+            check_in_method,
             site_label,
             site_address_text,
             site_latitude,
@@ -246,7 +263,7 @@ export default function ShiftScreen() {
           .select(SHIFT_SELECT_LEGACY)
           .eq("id", id)
           .single();
-        data = retry.data;
+        data = retry.data as typeof data;
         error = retry.error;
       }
 
@@ -377,7 +394,7 @@ export default function ShiftScreen() {
     if (!shift?.id || !supabase) return;
     Alert.alert(
       "Raise SOS?",
-      "This immediately alerts the venue (and your agency) with your live location. Use it if you feel unsafe or need urgent help.",
+      "This immediately alerts the venue with your live location. Use it if you feel unsafe or need urgent help.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -386,6 +403,7 @@ export default function ShiftScreen() {
           onPress: async () => {
             setSosLoading(true);
             try {
+              if (!supabase) throw new Error("Not connected. Please try again.");
               const {
                 data: { session },
               } = await supabase.auth.getSession();
@@ -458,15 +476,23 @@ export default function ShiftScreen() {
       }
 
       await loadGeofencesForBooking(shift.booking_id, shift.id);
+      const selfieCheckIn =
+        (shift.booking?.check_in_method || "geofence") === "selfie";
       const success = await startTracking(shift.personnel_id, shift.id, {
         authToken: session.access_token,
         scheduledStartIso: shift.scheduled_start,
         scheduledEndIso: shift.scheduled_end,
-        autoCheckIn: true,
+        // Selfie bookings require a camera check-in — never auto via geofence.
+        autoCheckIn: !selfieCheckIn,
         autoCheckOut: true,
       });
       if (success && showAlert) {
-        Alert.alert("Tracking Started", "Live tracking and auto geofence check-in are now active.");
+        Alert.alert(
+          "Tracking Started",
+          selfieCheckIn
+            ? "Live tracking is on. Check in with a selfie when you arrive."
+            : "Live tracking and auto geofence check-in are now active.",
+        );
       }
       return success;
     },
@@ -495,11 +521,116 @@ export default function ShiftScreen() {
       return;
     }
 
+    const selfieRequired =
+      action === "check_in" &&
+      (shift.booking?.check_in_method || "geofence") === "selfie";
+
+    let selfiePath: string | null = null;
+    if (selfieRequired && !opts?.auto) {
+      setCheckinActionLoading(true);
+      try {
+        // iOS Simulator has no camera — ImagePicker cancels/throws with no UI.
+        // On a real device we open the front camera; on simulator we use the
+        // library so check-in can still be tested end-to-end.
+        const useLibrary = !Device.isDevice;
+        if (useLibrary) {
+          const lib = await ImagePicker.requestMediaLibraryPermissionsAsync();
+          if (lib.status !== "granted") {
+            Alert.alert(
+              "Photos needed",
+              "Simulator has no camera. Allow photo library access to test selfie check-in.",
+            );
+            return;
+          }
+        } else {
+          const cam = await ImagePicker.requestCameraPermissionsAsync();
+          if (cam.status !== "granted") {
+            Alert.alert(
+              "Camera needed",
+              "This venue asks for a check-in selfie. Allow camera access to continue.",
+            );
+            return;
+          }
+        }
+
+        let shot: ImagePicker.ImagePickerResult;
+        try {
+          shot = useLibrary
+            ? await ImagePicker.launchImageLibraryAsync({
+                mediaTypes: ImagePicker.MediaTypeOptions.Images,
+                allowsEditing: true,
+                aspect: [3, 4],
+                quality: 0.7,
+              })
+            : await ImagePicker.launchCameraAsync({
+                mediaTypes: ImagePicker.MediaTypeOptions.Images,
+                allowsEditing: true,
+                aspect: [3, 4],
+                quality: 0.7,
+                cameraType: ImagePicker.CameraType.front,
+              });
+        } catch (camErr: any) {
+          // Hardware missing / camera busy — offer library as last resort.
+          const pickLib = await new Promise<boolean>((resolve) => {
+            Alert.alert(
+              "Camera unavailable",
+              camErr?.message ||
+                "Could not open the camera. Pick a photo instead?",
+              [
+                { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+                { text: "Pick photo", onPress: () => resolve(true) },
+              ],
+            );
+          });
+          if (!pickLib) return;
+          const lib = await ImagePicker.requestMediaLibraryPermissionsAsync();
+          if (lib.status !== "granted") {
+            Alert.alert("Photos needed", "Allow photo library access to continue.");
+            return;
+          }
+          shot = await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ImagePicker.MediaTypeOptions.Images,
+            allowsEditing: true,
+            aspect: [3, 4],
+            quality: 0.7,
+          });
+        }
+
+        if (shot.canceled || !shot.assets?.[0]?.uri) {
+          // User backed out of the picker — quiet exit.
+          return;
+        }
+
+        const asset = shot.assets[0];
+        const mime = asset.mimeType || "image/jpeg";
+        const ext = mime.includes("png") ? "png" : "jpg";
+        const path = `${session.user.id}/${shift.id}-${Date.now()}.${ext}`;
+        const { bytes } = await readPickedFile(asset.uri);
+        const { error: upErr } = await supabase.storage
+          .from("check-in-selfies")
+          .upload(path, bytes, { contentType: mime, upsert: false });
+        if (upErr) throw new Error(upErr.message);
+        selfiePath = path;
+      } catch (e: any) {
+        Alert.alert(
+          "Selfie failed",
+          e?.message || "Could not capture or upload your selfie. Try again.",
+        );
+        return;
+      } finally {
+        // Location + API steps below set loading again; clear if we're bailing.
+        if (!selfiePath) setCheckinActionLoading(false);
+      }
+      if (!selfiePath) return;
+    }
+
     const perm = await Location.requestForegroundPermissionsAsync();
     if (perm.status !== "granted" && !opts?.auto) {
       Alert.alert(
         "Location needed",
-        "We use one GPS fix when you tap check-in or check-out so the venue can see you were on site. Enable location to continue.",
+        selfieRequired
+          ? "We still take a quick GPS fix with your selfie so the venue can see you were nearby."
+          : "We use one GPS fix when you tap check-in or check-out so the venue can see you were on site. Enable location to continue.",
       );
       return;
     }
@@ -539,6 +670,7 @@ export default function ShiftScreen() {
           longitude,
           auto: opts?.auto === true,
           mocked,
+          ...(selfiePath ? { selfie_path: selfiePath } : {}),
         }),
       });
 
@@ -549,6 +681,7 @@ export default function ShiftScreen() {
         geofence_failed?: boolean;
         check_in_window_not_open?: boolean;
         location_mocked?: boolean;
+        selfie_required?: boolean;
       } = {};
       try {
         result = await res.json();
@@ -564,6 +697,8 @@ export default function ShiftScreen() {
           let title = action === "check_in" ? "Can't check in yet" : "Can't check out";
           if (result.geofence_failed) {
             title = "You're not close enough yet";
+          } else if (result.selfie_required) {
+            title = "Selfie required";
           } else if (result.check_in_window_not_open) {
             title = "A little early";
           } else if (result.location_mocked) {
@@ -581,14 +716,31 @@ export default function ShiftScreen() {
 
       if (action === "check_in") {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        {
+          const { title, location } = bookingLiveActivityCopy(
+            shift.booking as any,
+            shift.role,
+          );
+          await startShiftLiveActivity({
+            shiftId: shift.id,
+            venueName: title,
+            siteLabel: location,
+            role: shift.role,
+            status: "checked_in",
+            scheduledEnd: shift.scheduled_end,
+          });
+        }
         Alert.alert(
-          "Checked in",
-          "You're on duty. Live tracking below is optional — most shifts only need manual check-in.",
+          selfieRequired ? "Selfie sent" : "Checked in",
+          selfieRequired
+            ? "You're checked in. The venue will confirm your photo — if they reject it, check in again with a new selfie."
+            : "You're on duty. Live tracking below is optional — most shifts only need manual check-in.",
         );
         await loadShift({ silent: true });
       } else {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         await stopTracking();
+        await endShiftLiveActivity();
         const farMessage = result.checkout_outside_geofence
           ? `\n\nNote: you were ${result.distance_meters ?? "?"}m from the venue. The venue will be asked to confirm your attendance.`
           : "";
@@ -679,6 +831,7 @@ export default function ShiftScreen() {
               }
 
               await stopTracking();
+              await endShiftLiveActivity();
 
               if (data.mode === "reopened_for_cover") {
                 Alert.alert(
@@ -708,9 +861,12 @@ export default function ShiftScreen() {
 
   const handleCantMakeIt = () => {
     if (!shift || !supabase) return;
+    const rostered = Boolean(shift.booking?.self_managed);
     Alert.alert(
       "Can't make it?",
-      `${shift.booking?.event_name || "This shift"} will go back to your agency so they can reassign.`,
+      rostered
+        ? `${shift.booking?.event_name || "This shift"} will go back so it can be reassigned.`
+        : `${shift.booking?.event_name || "This shift"} will go back on the board so the venue can fill it.`,
       [
         { text: "Keep shift", style: "cancel" },
         {
@@ -720,6 +876,7 @@ export default function ShiftScreen() {
             setRosterBusy(true);
             try {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              if (!supabase) throw new Error("Not connected. Please try again.");
               const {
                 data: { user },
               } = await supabase.auth.getUser();
@@ -733,9 +890,11 @@ export default function ShiftScreen() {
                 response: "declined",
                 personnelId,
               });
-              Alert.alert("Agency notified", "This shift has been removed from your roster.", [
-                { text: "OK", onPress: () => goBackSafe() },
-              ]);
+              Alert.alert(
+                rostered ? "Shift released" : "Venue notified",
+                "This shift has been removed from your schedule.",
+                [{ text: "OK", onPress: () => goBackSafe() }],
+              );
             } catch (error: any) {
               Alert.alert("Couldn't update", error?.message || "Please try again.");
             } finally {
@@ -844,6 +1003,31 @@ export default function ShiftScreen() {
     });
   }, [shift, isTracking, startTrackingForShift]);
 
+  // Keep Dynamic Island / Lock Screen Live Activity in sync while checked in.
+  useEffect(() => {
+    if (!shift) return;
+    if (shift.status === "checked_in") {
+      {
+        const { title, location } = bookingLiveActivityCopy(
+          shift.booking as any,
+          shift.role,
+        );
+        void startShiftLiveActivity({
+          shiftId: shift.id,
+          venueName: title,
+          siteLabel: location,
+          role: shift.role,
+          status: "checked_in",
+          scheduledEnd: shift.scheduled_end,
+        });
+      }
+      return;
+    }
+    if (shift.status === "checked_out" || shift.actual_end) {
+      void endShiftLiveActivity();
+    }
+  }, [shift?.id, shift?.status, shift?.actual_end, shift?.scheduled_end]);
+
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
@@ -889,6 +1073,12 @@ export default function ShiftScreen() {
   const statusAllowsCheckIn =
     shift.status === "accepted" ||
     (shift.status === "pending" && !!shift.personnel_id);
+  const selfieCheckIn =
+    (shift.booking?.check_in_method || "geofence") === "selfie";
+  const selfiePending =
+    isCheckedIn &&
+    selfieCheckIn &&
+    shift.check_in_selfie_review_status === "pending";
 
   // Calculate shift duration and earnings
   const shiftDurationHours = (endTime.getTime() - startTime.getTime()) / 3600000;
@@ -1132,10 +1322,13 @@ export default function ShiftScreen() {
             <LinearGradient colors={gradients.accentSoft} style={styles.primaryActionCard}>
               {!isCheckedIn ? (
                 <>
-                  <Text style={styles.primaryActionTitle}>At the venue?</Text>
+                  <Text style={styles.primaryActionTitle}>
+                    {selfieCheckIn ? "Ready to check in?" : "At the venue?"}
+                  </Text>
                   <Text style={styles.primaryActionCaption}>
-                    Tap once when you arrive. We check your location just to confirm you&apos;re on
-                    site &mdash; that&apos;s it.
+                    {selfieCheckIn
+                      ? "This venue asks for a selfie on arrival. Tap below to open the camera, then we'll take a quick GPS fix."
+                      : "Tap once when you arrive. We check your location just to confirm you're on site — that's it."}
                   </Text>
                   {statusAllowsCheckIn ? (
                     afterShiftWindow ? (
@@ -1148,7 +1341,13 @@ export default function ShiftScreen() {
                         style={styles.primaryActionButtonWrap}
                         onPress={() => {
                           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                          postCheckinAction("check_in");
+                          void postCheckinAction("check_in").catch((e) => {
+                            console.error("[Shift] check-in tap failed:", e);
+                            Alert.alert(
+                              "Check-in failed",
+                              e?.message || "Something went wrong. Try again.",
+                            );
+                          });
                         }}
                         disabled={checkinActionLoading}
                         activeOpacity={0.85}
@@ -1163,7 +1362,9 @@ export default function ShiftScreen() {
                             style={styles.primaryActionButtonGradient}
                           >
                             <Text style={styles.primaryActionButtonText}>
-                              I'm at the venue — Check in
+                              {selfieCheckIn
+                                ? "Take selfie — Check in"
+                                : "I'm at the venue — Check in"}
                             </Text>
                           </LinearGradient>
                         )}
@@ -1186,6 +1387,12 @@ export default function ShiftScreen() {
                 </>
               ) : (
                 <>
+                  {selfiePending ? (
+                    <Text style={[styles.primaryActionCaption, { marginBottom: spacing.md }]}>
+                      Selfie sent — waiting for the venue to confirm. If they reject it, check in
+                      again with a new photo.
+                    </Text>
+                  ) : null}
                   <Text style={styles.primaryActionTitle}>Leaving the venue?</Text>
                   <Text style={styles.primaryActionCaption}>
                     Tap to end your shift. We check your location one last time to confirm you

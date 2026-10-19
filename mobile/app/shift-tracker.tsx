@@ -641,7 +641,7 @@ export default function ShiftTrackerScreen() {
                   <Text style={styles.emptyText}>Check the marketplace for available shifts</Text>
                   <TouchableOpacity
                     style={styles.findShiftsBtn}
-                    onPress={() => router.push("/marketplace")}
+                    onPress={() => router.push("/(tabs)/explore")}
                   >
                     <Text style={styles.findShiftsBtnText}>Find Shifts</Text>
                   </TouchableOpacity>

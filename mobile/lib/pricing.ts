@@ -1,5 +1,8 @@
 import { normaliseRole, roleLabel } from "./roles";
 
+/** Venue-set hourly rate floor (GBP). Guards cannot be booked below this. */
+export const MIN_HOURLY_RATE_GBP = 15;
+
 export type PricingRole = {
   label: string;
   count: number;

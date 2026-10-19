@@ -18,7 +18,7 @@ import { colors, typography, spacing, radius } from "../theme";
 import { supabase } from "../lib/supabase";
 import { bookingDisplayName } from "../lib/bookingDisplay";
 import { getProfileIdAndRole, getPersonnelId } from "../lib/auth";
-import { computeShiftPay, shiftCountsAsWorked } from "../lib/shiftEarnings";
+import { computeShiftPay, shiftIsFullyCompleted } from "../lib/shiftEarnings";
 import { fetchGuardShifts } from "../lib/guardShifts";
 import { BackButton } from "../components/ui/BackButton";
 import { GuestGate } from "../components/auth/GuestGate";
@@ -113,7 +113,7 @@ function StatsScreenContent() {
       thisWeekStart.setDate(now.getDate() - now.getDay());
       thisWeekStart.setHours(0, 0, 0, 0);
 
-      const completed = shifts?.filter((s) => shiftCountsAsWorked(s)) || [];
+      const completed = shifts?.filter((s) => shiftIsFullyCompleted(s)) || [];
       const upcoming = shifts?.filter(s => 
         (s.status === "accepted" || s.status === "pending") && 
         new Date(s.scheduled_start) > now

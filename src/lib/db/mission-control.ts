@@ -111,37 +111,179 @@ export async function getUserGroupChats(
 }
 
 /**
+ * Per-user state attached to each Mission Control chat row.
+ * archived: user filed it under Archived. hidden: user deleted it from
+ * their lists (it comes back only if a newer message arrives).
+ */
+export interface MissionChatWithState extends GroupChat {
+  archived_at: string | null;
+  hidden_at: string | null;
+  unread_count: number;
+  last_message: string | null;
+  last_message_at: string | null;
+}
+
+/**
  * Mission Control chats for the current user (includes inactive / "Passed"
- * rooms). RLS still limits rows to memberships.
+ * rooms). RLS still limits rows to memberships. Each row carries the user's
+ * own archive/hide state plus unread count and last-message preview so list
+ * UIs don't need N follow-up queries.
  */
 export async function getMissionControlChats(
   supabase: TypedSupabaseClient
-): Promise<GroupChat[]> {
+): Promise<MissionChatWithState[]> {
   try {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) {
       return [];
     }
 
-    const { data, error } = await supabase
-      .from('group_chats')
-      .select('*')
-      .eq('chat_type', 'mission_control')
-      .order('updated_at', { ascending: false });
+    const [chatsResult, membershipResult] = await Promise.all([
+      supabase
+        .from('group_chats')
+        .select('*')
+        .eq('chat_type', 'mission_control')
+        .order('updated_at', { ascending: false }),
+      supabase
+        .from('group_chat_members')
+        .select('group_chat_id, last_read_at, archived_at, hidden_at')
+        .eq('user_id', user.id),
+    ]);
 
-    if (error) {
-      if (error.code === '42P01' || error.message?.includes('does not exist')) {
+    if (chatsResult.error) {
+      if (
+        chatsResult.error.code === '42P01' ||
+        chatsResult.error.message?.includes('does not exist')
+      ) {
         return [];
       }
-      console.error('Error fetching mission control chats:', error.message || error.code);
+      console.error(
+        'Error fetching mission control chats:',
+        chatsResult.error.message || chatsResult.error.code
+      );
       return [];
     }
 
-    return data || [];
+    const membershipByChat = new Map<
+      string,
+      { last_read_at: string | null; archived_at: string | null; hidden_at: string | null }
+    >(
+      (membershipResult.data || []).map((m: any) => [
+        m.group_chat_id,
+        {
+          last_read_at: m.last_read_at ?? null,
+          archived_at: m.archived_at ?? null,
+          hidden_at: m.hidden_at ?? null,
+        },
+      ])
+    );
+
+    const chats = (chatsResult.data || []) as GroupChat[];
+
+    // Latest message + unread count per chat in two batched queries.
+    const chatIds = chats.map((c) => c.id);
+    const lastByChat = new Map<string, { content: string; created_at: string }>();
+    const unreadByChat = new Map<string, number>();
+
+    if (chatIds.length > 0) {
+      const { data: recentMessages } = await supabase
+        .from('group_chat_messages')
+        .select('group_chat_id, content, created_at, sender_id')
+        .in('group_chat_id', chatIds)
+        .order('created_at', { ascending: false })
+        .limit(400);
+
+      for (const msg of recentMessages || []) {
+        if (!lastByChat.has(msg.group_chat_id)) {
+          lastByChat.set(msg.group_chat_id, {
+            content: msg.content,
+            created_at: msg.created_at,
+          });
+        }
+        const membership = membershipByChat.get(msg.group_chat_id);
+        const lastRead = membership?.last_read_at ?? '1970-01-01';
+        if (msg.sender_id !== user.id && msg.created_at > lastRead) {
+          unreadByChat.set(
+            msg.group_chat_id,
+            (unreadByChat.get(msg.group_chat_id) || 0) + 1
+          );
+        }
+      }
+    }
+
+    return chats.map((chat) => {
+      const membership = membershipByChat.get(chat.id);
+      const last = lastByChat.get(chat.id);
+      return {
+        ...chat,
+        archived_at: membership?.archived_at ?? null,
+        hidden_at: membership?.hidden_at ?? null,
+        unread_count: unreadByChat.get(chat.id) || 0,
+        last_message: last?.content ?? null,
+        last_message_at: last?.created_at ?? null,
+      };
+    });
   } catch (e: any) {
     console.error('Exception fetching mission control chats:', e.message || e);
     return [];
   }
+}
+
+/**
+ * A hidden ("deleted") chat stays hidden unless a message newer than
+ * hidden_at exists — an active booking must never go silent for a member.
+ */
+export function isChatVisible(chat: MissionChatWithState): boolean {
+  if (!chat.hidden_at) return true;
+  if (!chat.last_message_at) return false;
+  return chat.last_message_at > chat.hidden_at;
+}
+
+/** Archive or unarchive a chat for the current user only. */
+export async function setChatArchived(
+  supabase: TypedSupabaseClient,
+  chatId: string,
+  archived: boolean
+): Promise<{ success: boolean; error: string | null }> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { success: false, error: 'Not authenticated' };
+
+  const { error } = await supabase
+    .from('group_chat_members')
+    .update({ archived_at: archived ? new Date().toISOString() : null })
+    .eq('group_chat_id', chatId)
+    .eq('user_id', user.id);
+
+  if (error) {
+    console.error('Error archiving chat:', error);
+    return { success: false, error: error.message };
+  }
+  return { success: true, error: null };
+}
+
+/**
+ * "Delete" a chat for the current user (WhatsApp-style). Messages are kept
+ * for everyone else and for the audit trail; the chat only disappears from
+ * this user's lists until someone posts a newer message.
+ */
+export async function hideChatForUser(
+  supabase: TypedSupabaseClient,
+  chatId: string
+): Promise<{ success: boolean; error: string | null }> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { success: false, error: 'Not authenticated' };
+
+  const { error } = await supabase
+    .from('group_chat_members')
+    .update({ hidden_at: new Date().toISOString(), archived_at: null })
+    .eq('group_chat_id', chatId)
+    .eq('user_id', user.id);
+
+  if (error) {
+    console.error('Error hiding chat:', error);
+    return { success: false, error: error.message };
+  }
+  return { success: true, error: null };
 }
 
 /**

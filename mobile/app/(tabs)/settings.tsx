@@ -49,7 +49,7 @@ export default function SettingsScreen() {
               await supabase.auth.signOut();
             }
             await AsyncStorage.removeItem('shield_guest_role');
-            router.replace('/');
+            router.replace('/welcome');
           },
         },
       ]
@@ -89,7 +89,7 @@ export default function SettingsScreen() {
           text: 'Delete',
           style: 'destructive',
           onPress: () => {
-            Alert.alert('Contact Support', 'Please contact support@shield-security.app to delete your account.');
+            Alert.alert('Contact Support', 'Please contact support@shieldhq.co.uk to delete your account.');
           },
         },
       ]
@@ -231,28 +231,13 @@ export default function SettingsScreen() {
 
           <TouchableOpacity
             style={styles.menuItem}
-            onPress={() => Alert.alert('Coming Soon', 'Insurance management will be available soon.')}
+            onPress={() => router.push("/insurance")}
             activeOpacity={0.7}
           >
             <Text style={styles.menuIcon}>🛡️</Text>
             <View style={styles.menuInfo}>
               <Text style={styles.menuLabel}>Insurance</Text>
               <Text style={styles.menuDescription}>Upload and verify insurance certificates</Text>
-            </View>
-            <Text style={styles.menuArrow}>→</Text>
-          </TouchableOpacity>
-
-          <View style={styles.menuDivider} />
-
-          <TouchableOpacity
-            style={styles.menuItem}
-            onPress={() => Alert.alert('Coming Soon', 'Call history will be available soon.')}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.menuIcon}>📞</Text>
-            <View style={styles.menuInfo}>
-              <Text style={styles.menuLabel}>Call History</Text>
-              <Text style={styles.menuDescription}>View your past calls</Text>
             </View>
             <Text style={styles.menuArrow}>→</Text>
           </TouchableOpacity>
@@ -265,7 +250,7 @@ export default function SettingsScreen() {
         <View style={styles.card}>
           <TouchableOpacity
             style={styles.menuItem}
-            onPress={() => Alert.alert('Help Center', 'Visit help.shield-security.app for FAQs and guides.')}
+            onPress={() => Alert.alert('Help Center', 'Visit shieldhq.co.uk/help for FAQs and guides.')}
             activeOpacity={0.7}
           >
             <Text style={styles.menuIcon}>❓</Text>
@@ -279,7 +264,7 @@ export default function SettingsScreen() {
 
           <TouchableOpacity
             style={styles.menuItem}
-            onPress={() => Alert.alert('Contact Support', 'Email: support@shield-security.app')}
+            onPress={() => Alert.alert('Contact Support', 'Email: support@shieldhq.co.uk')}
             activeOpacity={0.7}
           >
             <Text style={styles.menuIcon}>💬</Text>

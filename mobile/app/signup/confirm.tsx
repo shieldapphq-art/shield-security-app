@@ -122,7 +122,7 @@ export default function ConfirmEmail() {
       {/* Help */}
       <View style={[styles.helpSection, { paddingBottom: insets.bottom + 20 }]}>
         <Text style={styles.helpText}>
-          Having trouble? Contact support@shield.app
+          Having trouble? Contact support@shieldhq.co.uk
         </Text>
       </View>
     </View>

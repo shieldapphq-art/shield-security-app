@@ -2,7 +2,7 @@
   "expo": {
     "name": "Shield HQ",
     "slug": "shield-mobile",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -16,6 +16,7 @@
     },
     "ios": {
       "supportsTablet": true,
+      "buildNumber": "1",
       "bundleIdentifier": "app.shield.mobile",
       "usesAppleSignIn": true,
       "infoPlist": {
@@ -25,8 +26,16 @@
         "NSLocationWhenInUseUsageDescription": "Shield HQ uses your location to verify shift check-in and show you nearby venues. Upgrading to Always lets venues see your live ETA before your shift starts.",
         "NSLocationAlwaysAndWhenInUseUsageDescription": "Shield HQ uses your location to verify shift attendance, share live ETA with venues before your shift, and protect you on the way to and during work — even when the app is in the background.",
         "NSLocationAlwaysUsageDescription": "Shield HQ tracks your location during scheduled shifts so venues can verify check-in and respond if you don't arrive on time.",
+        "UIBackgroundModes": [
+          "location",
+          "fetch",
+          "remote-notification",
+          "audio",
+          "voip"
+        ],
         "ITSAppUsesNonExemptEncryption": false,
         "NSSupportsLiveActivities": true,
+        "NSSupportsLiveActivitiesFrequentUpdates": true,
         "UIApplicationShortcutItems": [
           {
             "UIApplicationShortcutItemIconType": "UIApplicationShortcutIconTypeSearch",
@@ -61,13 +70,33 @@
         "backgroundColor": "#0c0d10"
       },
       "package": "app.shield.mobile",
+      "versionCode": 1,
+      "softwareKeyboardLayoutMode": "pan",
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.RECORD_AUDIO",
         "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
+        "android.permission.POST_NOTIFICATIONS",
         "android.permission.VIBRATE",
-        "android.permission.ACCESS_COARSE_LOCATION"
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.BLUETOOTH_CONNECT"
+      ],
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "shield"
+            }
+          ],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
       ]
     },
     "plugins": [
@@ -89,9 +118,21 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Shield HQ needs your location for shift check-ins.",
+          "locationWhenInUsePermission": "Shield HQ uses your location to verify shift check-in and show nearby venues.",
+          "locationAlwaysAndWhenInUsePermission": "Shield HQ tracks your location during scheduled shifts so agencies and venues can verify attendance — even when the app is in the background or your phone screen is off.",
+          "isIosBackgroundLocationEnabled": true,
           "isAndroidBackgroundLocationEnabled": true,
           "isAndroidForegroundServiceEnabled": true
+        }
+      ],
+      [
+        "react-native-live-activity-kit",
+        {
+          "widgetName": "ShieldLiveActivity",
+          "deploymentTarget": "16.2",
+          "appGroup": "group.app.shield.mobile",
+          "frequentUpdates": true,
+          "enablePush": false
         }
       ],
       "expo-document-picker",

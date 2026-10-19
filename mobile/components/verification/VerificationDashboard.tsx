@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { supabase } from "../../lib/supabase";
 import { fetchApi } from "../../lib/api";
+import { verifySiaSelf } from "../../lib/onboarding/sia";
 import { colors, typography, spacing, radius } from "../../theme";
 
 const TOTAL_STEPS = 3;
@@ -26,6 +27,7 @@ const STEP_INFO = [
 
 interface SIAVerifyResult {
   valid: boolean;
+  matched?: boolean;
   message: string;
   data?: {
     license_number: string;
@@ -97,6 +99,8 @@ export function VerificationDashboard({
   const [siaVerifying, setSiaVerifying] = useState(false);
   const [siaError, setSiaError] = useState<string | null>(null);
   const [siaResult, setSiaResult] = useState<SIAVerifyResult | null>(null);
+  /** When true, skip the auto-jump to the completion screen so "Try again" can edit details. */
+  const [isRetrying, setIsRetrying] = useState(false);
 
   useEffect(() => {
     loadData();
@@ -157,16 +161,26 @@ export function VerificationDashboard({
       setSiaError("SIA licence must be 16 digits.");
       return null;
     }
+    if (!firstName.trim() || !lastName.trim()) {
+      setSiaError("Add your legal first and last name on the previous step first.");
+      return null;
+    }
     setSiaVerifying(true);
     setSiaError(null);
     setSiaResult(null);
     try {
-      const res = await fetchApi("/api/verify/sia", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sia_number: digits }),
+      // Mobile has no web session cookies — use bearer-auth self-verify (same as signup).
+      const result = await verifySiaSelf({
+        siaNumber: digits,
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
       });
-      const json: SIAVerifyResult = await res.json();
+      const json: SIAVerifyResult = {
+        valid: result.valid,
+        matched: result.matched,
+        message: result.message,
+        data: result.data ?? null,
+      };
       setSiaResult(json);
       if (!json.valid) {
         setSiaError(json.message || "Licence could not be verified.");
@@ -176,7 +190,7 @@ export function VerificationDashboard({
         setSiaExpiry(json.data.expiry_date);
       }
       return json;
-    } catch (err: any) {
+    } catch {
       setSiaError("Could not reach verification service. Check your connection.");
       return null;
     } finally {
@@ -341,10 +355,11 @@ export function VerificationDashboard({
   const alreadySubmitted = verification?.status === "submitted" || verification?.status === "verified" || allStepsSubmitted;
 
   useEffect(() => {
+    if (isRetrying) return;
     if (!loading && ownerType === "personnel" && alreadySubmitted && currentStep <= TOTAL_STEPS) {
       setCurrentStep(TOTAL_STEPS + 1);
     }
-  }, [loading, ownerType, alreadySubmitted, currentStep]);
+  }, [loading, ownerType, alreadySubmitted, currentStep, isRetrying]);
 
   async function markVerificationVerified() {
     if (!verification?.id) return;
@@ -407,15 +422,15 @@ export function VerificationDashboard({
       }
     }
     if (currentStep === 3) {
-      const siaResponse = await verifySIALicence();
-      if (!siaResponse) return;
-      await saveSIADetails();
-
-      // Show verifying loading screen
+      // Show verifying loading screen while the live check runs
       setVerifyingAccount(true);
+      const siaResponse = await verifySIALicence();
+      if (!siaResponse) {
+        setVerifyingAccount(false);
+        return;
+      }
 
-      // Use the freshly returned data, not stale React state
-      const matched = namesMatch(siaResponse.data || null);
+      const matched = siaResponse.matched ?? namesMatch(siaResponse.data || null);
       console.log("[Verify] Name match check:", {
         siaFirst: siaResponse.data?.first_name,
         siaLast: siaResponse.data?.last_name,
@@ -424,18 +439,24 @@ export function VerificationDashboard({
         matched,
       });
 
+      // verifySiaSelf already persisted licence + verification status server-side.
+      await loadData();
+
       // Wait 6 seconds for the verification animation
       await new Promise((resolve) => setTimeout(resolve, 6000));
 
-      if (matched) {
-        await markVerificationVerified();
-        setVerification((prev: any) => prev ? { ...prev, status: "verified", identity_verified: true } : prev);
-      } else {
-        await markVerificationSubmitted();
-        setVerification((prev: any) => prev ? { ...prev, status: "submitted" } : prev);
-      }
+      setVerification((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              status: matched ? "verified" : "submitted",
+              identity_verified: matched,
+            }
+          : prev,
+      );
 
       setVerifyingAccount(false);
+      setIsRetrying(false);
       setCurrentStep(TOTAL_STEPS + 1);
       return;
     }
@@ -768,6 +789,7 @@ export function VerificationDashboard({
           <TouchableOpacity
             style={styles.tryAgainButton}
             onPress={() => {
+              setIsRetrying(true);
               setSiaResult(null);
               setSiaError(null);
               setCurrentStep(2);

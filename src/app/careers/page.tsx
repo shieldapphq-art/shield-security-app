@@ -107,9 +107,9 @@ export default function CareersPage() {
               that shows what you can do — send it over.
             </p>
             <div className="mt-6">
-              <a href="mailto:careers@shieldsecurity.app?subject=I%20want%20to%20join%20Shield%20HQ">
+              <a href="mailto:careers@shieldhq.co.uk?subject=I%20want%20to%20join%20Shield%20HQ">
                 <PulseButton variant="primary" className="text-base">
-                  Email us at careers@shieldsecurity.app
+                  Email us at careers@shieldhq.co.uk
                 </PulseButton>
               </a>
             </div>

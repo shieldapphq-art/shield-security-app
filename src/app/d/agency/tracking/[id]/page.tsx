@@ -177,6 +177,17 @@ export default function PersonnelGpsHistoryPage() {
           ))}
         </div>
 
+        {selectedShiftFilter !== "all" && (
+          <div className="mb-4">
+            <Link
+              href={`/d/agency/tracking/shift/${selectedShiftFilter}`}
+              className="inline-flex items-center gap-2 rounded-lg bg-shield-500/20 px-3 py-2 text-sm font-medium text-shield-300 transition hover:bg-shield-500/30"
+            >
+              Open full shift audit (playback, events, CSV) →
+            </Link>
+          </div>
+        )}
+
         {shiftIds.length > 1 && (
           <div className="mb-4 flex flex-wrap gap-2">
             <button

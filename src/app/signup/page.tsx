@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
@@ -8,9 +9,38 @@ import { AuthBrandLink } from "@/components/brand/ShieldLogo";
 import { trackPageView, trackSignupStarted } from "@/lib/analytics";
 
 const roles = [
-  { id: "venue", label: "Venue", description: "Find security for your events", icon: "🏢", color: "from-violet-500 to-purple-600", href: "/signup/venue", comingSoon: false },
-  { id: "personnel", label: "Security Professional", description: "Get booked for shifts", icon: "🛡️", color: "from-emerald-500 to-teal-600", href: "/signup/personnel", comingSoon: false },
-  { id: "agency", label: "Security Agency", description: "Manage your team and bookings", icon: "🏛️", color: "from-blue-500 to-indigo-600", href: "/signup/agency", comingSoon: true },
+  {
+    id: "venue" as const,
+    label: "Venue",
+    description: "Book verified security staff for your venue or event",
+    href: "/signup/venue",
+    learnHref: "/for-venues",
+    icon: (
+      <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M3 21h18M5 21V7a2 2 0 012-2h10a2 2 0 012 2v14M9 21v-4a1 1 0 011-1h4a1 1 0 011 1v4M9 9h.01M15 9h.01M9 13h.01M15 13h.01"
+        />
+      </svg>
+    ),
+  },
+  {
+    id: "personnel" as const,
+    label: "Security Professional",
+    description: "Claim shifts, check in from your phone, get paid fast",
+    href: "/signup/personnel",
+    learnHref: "/for-security",
+    icon: (
+      <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
+        />
+      </svg>
+    ),
+  },
 ];
 
 export default function SignUp() {
@@ -20,78 +50,113 @@ export default function SignUp() {
     trackPageView("signup_role_selection");
   }, []);
 
-  const handleRoleSelect = (role: { id: string; href: string }) => {
-    trackSignupStarted(role.id as "venue" | "personnel" | "agency");
+  const handleRoleSelect = (role: { id: "venue" | "personnel"; href: string }) => {
+    trackSignupStarted(role.id);
     router.push(role.href);
   };
 
   return (
-    <div className="flex min-h-screen">
-      {/* Left: Branding (desktop) */}
-      <div className="hidden lg:flex lg:w-1/2 flex-col justify-center px-12 xl:px-20 bg-gradient-to-br from-[#080a0f] via-[#0d1117] to-[#080a0f] relative overflow-hidden">
-        <div className="absolute inset-0 mesh-gradient opacity-60" />
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] rounded-full bg-[#00d4aa]/10 blur-[120px]" />
-        <motion.div className="relative z-10" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.5 }}>
+    <div className="marketing -mt-16 flex min-h-screen">
+      {/* Left: brand panel */}
+      <div className="relative hidden overflow-hidden lg:flex lg:w-1/2 flex-col justify-center px-12 xl:px-20">
+        <Image
+          src="/marketing/hero-venue.jpg"
+          alt=""
+          fill
+          priority
+          sizes="50vw"
+          className="object-cover object-center opacity-30"
+        />
+        <div className="absolute inset-0 bg-gradient-to-br from-[#070a10]/80 via-[#070a10]/70 to-[#070a10]" />
+        <motion.div
+          className="relative z-10"
+          initial={{ opacity: 0, x: -20 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.5 }}
+        >
           <AuthBrandLink size="md" className="mb-16" />
-          <h1 className="font-display text-4xl xl:text-5xl font-bold text-white tracking-tight leading-tight">Join Shield HQ</h1>
-          <p className="mt-4 text-lg text-zinc-400 max-w-sm">
-            Create an account and get started—whether you run a venue or work in security.
+          <h1 className="font-display text-4xl font-semibold leading-tight tracking-tight text-white xl:text-5xl">
+            Join Shield HQ
+          </h1>
+          <p className="mt-4 max-w-sm text-lg text-white/60">
+            The security workforce platform — verified staff for venues, fair pay for
+            professionals.
           </p>
-          <div className="mt-10 flex flex-wrap gap-3">
-            <span className="px-4 py-2 rounded-full bg-white/5 border border-white/10 text-zinc-400 text-sm">Venues & security</span>
-            <span className="px-4 py-2 rounded-full bg-white/5 border border-white/10 text-zinc-400 text-sm">Verified staff</span>
+          <div className="mt-10 space-y-3">
+            {["SIA-verified professionals", "Live GPS check-in", "Free for venues — guards keep 90%"].map(
+              (item) => (
+                <p key={item} className="flex items-center gap-3 text-sm text-white/55">
+                  <svg className="h-4 w-4 shrink-0 text-shield-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
+                  {item}
+                </p>
+              )
+            )}
           </div>
         </motion.div>
       </div>
 
-      {/* Right: Role selection */}
-      <div className="flex-1 flex flex-col justify-center px-6 py-12 sm:px-10 lg:px-12 bg-[#080a0f]">
-        <div className="w-full max-w-md mx-auto">
-          <AuthBrandLink size="sm" className="lg:hidden mb-10" />
+      {/* Right: role selection */}
+      <div className="flex flex-1 flex-col justify-center bg-[#070a10] px-6 py-24 sm:px-10 lg:px-12">
+        <div className="mx-auto w-full max-w-md">
+          <AuthBrandLink size="sm" className="mb-10 lg:hidden" />
 
           <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
-            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-white">Create an account</h2>
-            <p className="mt-2 text-zinc-400">Choose your role to get started.</p>
+            <h2 className="font-display text-2xl font-semibold text-white sm:text-3xl">
+              Create an account
+            </h2>
+            <p className="mt-2 text-white/50">Choose how you&apos;ll use Shield HQ.</p>
 
             <div className="mt-8 space-y-4">
               {roles.map((role, i) => (
-                <motion.button
+                <motion.div
                   key={role.id}
-                  type="button"
-                  onClick={() => !role.comingSoon && handleRoleSelect(role)}
-                  disabled={role.comingSoon}
                   initial={{ opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: 0.05 * i }}
-                  className={`w-full rounded-2xl border p-5 text-left flex items-center gap-4 transition focus:outline-none ${
-                    role.comingSoon
-                      ? "border-white/5 bg-white/[0.02] opacity-50 cursor-not-allowed"
-                      : "border-white/10 bg-white/[0.06] hover:border-[#00d4aa]/30 hover:bg-white/[0.08] focus:ring-2 focus:ring-[#00d4aa]/30 focus:ring-offset-2 focus:ring-offset-[#080a0f]"
-                  }`}
                 >
-                  <div className={`flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br ${role.color} text-2xl flex-shrink-0 ${role.comingSoon ? "grayscale" : ""}`}>
-                    {role.icon}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <span className="block text-base font-semibold text-white">{role.label}</span>
-                    <span className="mt-0.5 block text-sm text-zinc-400">
-                      {role.comingSoon ? "Coming Soon" : role.description}
-                    </span>
-                  </div>
-                  {role.comingSoon ? (
-                    <span className="flex-shrink-0 rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-zinc-400">Soon</span>
-                  ) : (
-                    <svg className="w-5 h-5 text-zinc-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <button
+                    type="button"
+                    onClick={() => handleRoleSelect(role)}
+                    className="group flex w-full items-center gap-4 rounded-2xl border border-white/10 bg-white/[0.04] p-5 text-left transition hover:border-shield-500/40 hover:bg-white/[0.07] focus:outline-none focus:ring-2 focus:ring-shield-500/40 focus:ring-offset-2 focus:ring-offset-[#070a10]"
+                  >
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-shield-500/25 bg-shield-500/10 text-shield-400">
+                      {role.icon}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <span className="block text-base font-semibold text-white">{role.label}</span>
+                      <span className="mt-0.5 block text-sm text-white/50">{role.description}</span>
+                    </div>
+                    <svg
+                      className="h-5 w-5 shrink-0 text-white/30 transition group-hover:translate-x-0.5 group-hover:text-shield-400"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
                     </svg>
-                  )}
-                </motion.button>
+                  </button>
+                  <p className="mt-2 px-1 text-xs text-white/35">
+                    Not sure what you need?{" "}
+                    <Link href={role.learnHref} className="font-medium text-shield-400 transition hover:text-shield-300">
+                      See requirements
+                    </Link>
+                  </p>
+                </motion.div>
               ))}
             </div>
 
-            <p className="mt-8 text-center text-sm text-zinc-500">
+            <p className="mt-6 rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3 text-xs text-white/35">
+              Security agency? Agency accounts are coming soon — join as a security professional in
+              the meantime.
+            </p>
+
+            <p className="mt-8 text-center text-sm text-white/40">
               Already have an account?{" "}
-              <Link href="/login" className="text-[#00d4aa] font-medium hover:text-[#5eead4] transition">Log in</Link>
+              <Link href="/login" className="font-medium text-shield-400 transition hover:text-shield-300">
+                Log in
+              </Link>
             </p>
           </motion.div>
         </div>

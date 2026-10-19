@@ -3,6 +3,7 @@ import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { getStripe, PLATFORM_CONFIG, calculatePaymentFees } from "@/lib/stripe";
+import { assertAccountApproved } from "@/lib/auth/requireAdmin";
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -42,9 +43,13 @@ async function getAuthenticatedUser(request: NextRequest) {
 }
 
 /**
- * Creates a PaymentIntent for an upfront booking payment.
- * Money is collected to the platform account; transfers to guards
- * happen later when shifts are completed.
+ * Venue booking payment gate.
+ *
+ * Venues are on invoice + Direct Debit: this endpoint only checks the account
+ * is approved, then tells the client to post instantly with payment_status
+ * unpaid. Money is reconciled later by weekly invoices + Bacs collection.
+ *
+ * Non-venue callers (legacy) can still create a PaymentIntent.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -63,47 +68,48 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Resolve the venue's billing method. 'card_hold' venues get a manual-capture
-    // authorization (with a buffer so we can capture actual hours incl. overtime);
-    // everyone else is charged in full at post ('card_capture', current default).
-    let billingMethod = "card_capture";
     if (venue_id) {
-      const { data: venueRow } = await supabaseAdmin
-        .from("venues")
-        .select("billing_method")
-        .eq("id", venue_id)
-        .maybeSingle();
-      billingMethod = (venueRow as { billing_method?: string } | null)?.billing_method ?? "card_capture";
-    }
+      const venueBlock = await assertAccountApproved("venue", venue_id);
+      if (venueBlock) return NextResponse.json(venueBlock, { status: 403 });
 
-    // Invoice + Direct Debit venues never pay by card at posting — the weekly
-    // invoice is the money-in. Tell the client to post the job without payment.
-    if (billingMethod === "invoice_dd") {
+      // Keep the row on invoice_dd so weekly invoice crons include this venue.
+      await supabaseAdmin
+        .from("venues")
+        .update({ billing_method: "invoice_dd" })
+        .eq("id", venue_id)
+        .neq("billing_method", "invoice_dd");
+
       return NextResponse.json({
         skip_payment: true,
-        billing_method: billingMethod,
+        billing_method: "invoice_dd",
       });
     }
 
-    const isHold = billingMethod === "card_hold";
-    // Authorize a little above estimate so we can capture actual hours later.
-    const authAmount = isHold ? Math.round(amount_pence * 1.15) : amount_pence;
-    const fees = calculatePaymentFees(authAmount);
+    if (agency_id) {
+      const agencyBlock = await assertAccountApproved("agency", agency_id);
+      if (agencyBlock) return NextResponse.json(agencyBlock, { status: 403 });
+      // Agencies post without card — same instant-post contract.
+      return NextResponse.json({
+        skip_payment: true,
+        billing_method: "invoice_dd",
+      });
+    }
 
+    // Legacy non-venue path: create a PaymentIntent if somehow still used.
+    const fees = calculatePaymentFees(amount_pence);
     const stripe = await getStripe();
     const paymentIntent = await stripe.paymentIntents.create({
       amount: fees.grossAmount,
       currency: PLATFORM_CONFIG.currency,
       automatic_payment_methods: { enabled: true },
-      ...(isHold ? { capture_method: "manual" as const } : {}),
       metadata: {
         type: "booking_upfront",
-        venue_id: venue_id || "",
-        agency_id: agency_id || "",
+        venue_id: "",
+        agency_id: "",
         payer_id: user.id,
         event_name: event_name || "",
         platform_fee: fees.platformFee.toString(),
-        billing_method: billingMethod,
+        billing_method: "card_capture",
         estimate_pence: String(amount_pence),
       },
       description: `Booking payment: ${event_name || "Security booking"}`,
@@ -114,8 +120,8 @@ export async function POST(request: NextRequest) {
       payment_intent_id: paymentIntent.id,
       amount: fees.grossAmount,
       platform_fee: fees.platformFee,
-      billing_method: billingMethod,
-      capture_method: isHold ? "manual" : "automatic",
+      billing_method: "card_capture",
+      capture_method: "automatic",
     });
   } catch (error: any) {
     console.error("Error creating booking payment intent:", error);

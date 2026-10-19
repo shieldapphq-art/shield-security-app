@@ -2,7 +2,7 @@
  * Messages Tab — Mission Control only (group chats per booking / shift).
  */
 
-import { router, usePathname } from "expo-router";
+import { router, usePathname, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -19,13 +19,13 @@ import {
   Vibration,
   View,
 } from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { supabase } from "../../lib/supabase";
 import { colors, typography, spacing, radius } from "../../theme";
 import { safeHaptic } from "../../lib/haptics";
 import { withAvatarUrls } from "../../lib/avatarUrls";
 import { getLiveVoiceChatIds, subscribeToLiveSessions } from "../../lib/groupCalls";
+import { setFocusedMissionChat, peekPendingOpenMissionChat, consumePendingOpenMissionChat, subscribePendingOpenMissionChat } from "../../lib/missionChatFocus";
 import { useCall } from "../../contexts/CallContext";
 import { useTabBar } from "../../contexts/TabBarContext";
 import { useUnreadMessages } from "../../contexts/UnreadMessagesContext";
@@ -34,6 +34,18 @@ import { LocationMessageCard, hasLocationCoords } from "../../components/message
 import { getCurrentLocation } from "../../services/location";
 import { GuestGate } from "../../components/auth/GuestGate";
 import { VoiceRoom } from "../../components/mission-control/VoiceRoom";
+import {
+  AgencyEmptyState,
+  AgencyFilterPills,
+  AgencySearchField,
+  AgencySegmentTabs,
+  AgencyStackHeader,
+} from "../../components/agency/AgencyChrome";
+import { GuardScreenHeader } from "../../components/guard/GuardChrome";
+import {
+  VenueEmptyState,
+  VenueScreenHeader,
+} from "../../components/venue/VenueChrome";
 
 // ——— Types ———
 
@@ -51,8 +63,12 @@ interface GroupChat {
   // Computed
   unread_count?: number;
   last_message?: string;
+  last_message_at?: string | null;
   last_message_sender?: string;
   last_message_sender_role?: string;
+  // Per-user state (from group_chat_members)
+  archived_at?: string | null;
+  hidden_at?: string | null;
 }
 
 interface ChatMember {
@@ -76,24 +92,14 @@ interface ChatMessage {
   read_by?: string[];
 }
 
-type MissionTimeFilter = "upcoming" | "past";
+type MissionTab = "active" | "past" | "archived";
+type MissionFilter = "all" | "unread" | "today" | "week";
 
-/** How to order the mission list after Upcoming/Past filtering. */
-type MissionListSort =
-  | "event_asc"
-  | "event_desc"
-  | "activity_desc"
-  | "activity_asc"
-  | "name_asc"
-  | "name_desc";
-
-const MISSION_SORT_OPTIONS: { id: MissionListSort; label: string }[] = [
-  { id: "event_asc", label: "Soonest" },
-  { id: "event_desc", label: "Latest event" },
-  { id: "activity_desc", label: "Recent activity" },
-  { id: "activity_asc", label: "Oldest activity" },
-  { id: "name_asc", label: "A–Z" },
-  { id: "name_desc", label: "Z–A" },
+const MISSION_FILTER_OPTIONS: { key: MissionFilter; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "unread", label: "Unread" },
+  { key: "today", label: "Today" },
+  { key: "week", label: "This week" },
 ];
 
 function missionEventSortKey(eventDate: string | null): number | null {
@@ -103,7 +109,7 @@ function missionEventSortKey(eventDate: string | null): number | null {
   return Number.isNaN(d.getTime()) ? null : d.getTime();
 }
 
-/** Past = booking event date before today (local); undated chats stay in Upcoming. */
+/** Past = booking event date before today (local); undated chats stay in Active. */
 function isMissionChatPast(chat: GroupChat): boolean {
   const t = missionEventSortKey(chat.event_date);
   if (t === null) return false;
@@ -114,39 +120,50 @@ function isMissionChatPast(chat: GroupChat): boolean {
   return ev.getTime() < start.getTime();
 }
 
-function compareMissionChats(a: GroupChat, b: GroupChat, sort: MissionListSort): number {
+/**
+ * Deleted ("hidden") chats stay gone unless a message newer than hidden_at
+ * arrives — an active booking must never go silent for a member.
+ */
+function isMissionChatVisible(chat: GroupChat): boolean {
+  if (!chat.hidden_at) return true;
+  if (!chat.last_message_at) return false;
+  return chat.last_message_at > chat.hidden_at;
+}
+
+function missionTabOf(chat: GroupChat): MissionTab {
+  if (chat.archived_at) return "archived";
+  return isMissionChatPast(chat) ? "past" : "active";
+}
+
+function matchesMissionFilter(chat: GroupChat, filter: MissionFilter): boolean {
+  if (filter === "all") return true;
+  if (filter === "unread") return (chat.unread_count || 0) > 0;
+
+  const t = missionEventSortKey(chat.event_date);
+  if (t === null) return false;
+  const ev = new Date(t);
+  ev.setHours(0, 0, 0, 0);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  if (filter === "today") return ev.getTime() === today.getTime();
+  // "This week" = within 7 days either side, so it's useful on Past too.
+  const diffDays = Math.abs(ev.getTime() - today.getTime()) / 86_400_000;
+  return diffDays <= 7;
+}
+
+/** Unread first, then soonest event, then most recent activity. */
+function compareMissionChats(a: GroupChat, b: GroupChat): number {
+  const unreadDiff = (b.unread_count ? 1 : 0) - (a.unread_count ? 1 : 0);
+  if (unreadDiff !== 0) return unreadDiff;
+
   const ta = missionEventSortKey(a.event_date);
   const tb = missionEventSortKey(b.event_date);
-  const ua = new Date(a.updated_at).getTime();
-  const ub = new Date(b.updated_at).getTime();
-  const nameCmp = a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+  if (ta !== null && tb !== null && ta !== tb) return ta - tb;
+  if (ta === null && tb !== null) return 1;
+  if (ta !== null && tb === null) return -1;
 
-  switch (sort) {
-    case "event_asc": {
-      if (ta === null && tb === null) return ub - ua;
-      if (ta === null) return 1;
-      if (tb === null) return -1;
-      if (ta !== tb) return ta - tb;
-      return ub - ua;
-    }
-    case "event_desc": {
-      if (ta === null && tb === null) return ub - ua;
-      if (ta === null) return 1;
-      if (tb === null) return -1;
-      if (ta !== tb) return tb - ta;
-      return ub - ua;
-    }
-    case "activity_desc":
-      return ub - ua;
-    case "activity_asc":
-      return ua - ub;
-    case "name_asc":
-      return nameCmp !== 0 ? nameCmp : ub - ua;
-    case "name_desc":
-      return nameCmp !== 0 ? -nameCmp : ub - ua;
-    default:
-      return 0;
-  }
+  return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
 }
 
 export default function MessagesTab() {
@@ -166,7 +183,9 @@ function MessagesTabContent() {
   // (agency/mission-control). There's no tab bar there, so the chat list
   // needs its own way back out.
   const pathname = usePathname();
-  const isStandalone = pathname?.startsWith("/agency/") ?? false;
+  const { chatId: chatIdParam } = useLocalSearchParams<{ chatId?: string }>();
+  const isStandalone = pathname?.includes("/agency") ?? false;
+  const isVenueShell = (pathname?.includes("mission-control") && !isStandalone) || (pathname?.includes("/venue") ?? false);
   const goBackToShell = useCallback(() => {
     if (router.canGoBack()) router.back();
     else router.replace("/(agency)/home");
@@ -175,8 +194,9 @@ function MessagesTabContent() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [userId, setUserId] = useState<string | null>(null);
-  const [missionTimeFilter, setMissionTimeFilter] = useState<MissionTimeFilter>("upcoming");
-  const [missionSort, setMissionSort] = useState<MissionListSort>("event_asc");
+  const [missionTab, setMissionTab] = useState<MissionTab>("active");
+  const [missionFilter, setMissionFilter] = useState<MissionFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const { refreshUnreadCount } = useUnreadMessages();
 
   // Mission Control (Group Chats)
@@ -190,14 +210,15 @@ function MessagesTabContent() {
   const chatIdsKey = chats.map((c) => c.id).join(",");
   useEffect(() => {
     if (!supabase) return;
+    const client = supabase;
     let cancelled = false;
     const ids = chatIdsKey ? chatIdsKey.split(",") : [];
     const refresh = async () => {
-      const set = await getLiveVoiceChatIds(supabase, ids);
+      const set = await getLiveVoiceChatIds(client, ids);
       if (!cancelled) setLiveVoiceChatIds(set);
     };
     void refresh();
-    const unsub = subscribeToLiveSessions(supabase, () => void refresh());
+    const unsub = subscribeToLiveSessions(client, () => void refresh());
     return () => {
       cancelled = true;
       unsub();
@@ -219,51 +240,57 @@ function MessagesTabContent() {
     } else {
       showTabBar();
     }
+    setFocusedMissionChat(activeChat?.id ?? null);
   }, [activeChat, hideTabBar, showTabBar]);
 
   // Ensure tab bar is shown when component unmounts
   useEffect(() => {
     return () => {
       showTabBar();
+      setFocusedMissionChat(null);
     };
   }, [showTabBar]);
 
   // Load user and data
   const loadData = useCallback(async () => {
     if (!supabase) return;
+    const client = supabase;
 
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { user } } = await client.auth.getUser();
       if (!user) {
         setLoading(false);
         return;
       }
       setUserId(user.id);
 
-      // Load group chats (Mission Control)
-      const { data: groupChats } = await supabase
-        .from("group_chats")
-        .select("*")
-        .eq("is_active", true)
-        .order("updated_at", { ascending: false });
+      // Load all Mission Control chats (active + past) and the user's
+      // membership state (read cursor, archive, delete) in parallel.
+      const [chatsResult, membershipsResult] = await Promise.all([
+        client
+          .from("group_chats")
+          .select("*")
+          .eq("chat_type", "mission_control")
+          .order("updated_at", { ascending: false }),
+        client
+          .from("group_chat_members")
+          .select("group_chat_id, last_read_at, archived_at, hidden_at")
+          .eq("user_id", user.id),
+      ]);
 
-      // Get user's membership info for unread counts
-      const { data: memberships } = await supabase
-        .from("group_chat_members")
-        .select("group_chat_id, last_read_at")
-        .eq("user_id", user.id);
-
-      const membershipMap = new Map(
-        memberships?.map((m: any) => [m.group_chat_id, m.last_read_at]) || []
+      const groupChats = chatsResult.data || [];
+      const membershipMap = new Map<string, any>(
+        (membershipsResult.data || []).map((m: any) => [m.group_chat_id, m])
       );
 
       // Enrich chats with unread counts and last message
       const enrichedChats = await Promise.all(
-        (groupChats || []).map(async (chat: GroupChat) => {
-          const lastReadAt = membershipMap.get(chat.id) || "1970-01-01";
+        groupChats.map(async (chat: GroupChat) => {
+          const membership = membershipMap.get(chat.id);
+          const lastReadAt = membership?.last_read_at || "1970-01-01";
 
           // Get unread count
-          const { count: unreadCount } = await supabase
+          const { count: unreadCount } = await client
             .from("group_chat_messages")
             .select("*", { count: "exact", head: true })
             .eq("group_chat_id", chat.id)
@@ -271,9 +298,9 @@ function MessagesTabContent() {
             .gt("created_at", lastReadAt);
 
           // Get last message
-          const { data: lastMessages } = await supabase
+          const { data: lastMessages } = await client
             .from("group_chat_messages")
-            .select("content, sender_id")
+            .select("content, sender_id, created_at")
             .eq("group_chat_id", chat.id)
             .order("created_at", { ascending: false })
             .limit(1);
@@ -283,7 +310,7 @@ function MessagesTabContent() {
           // Get sender role if there's a last message
           let lastMsgSenderRole = "member";
           if (lastMsg) {
-            const { data: memberData } = await supabase
+            const { data: memberData } = await client
               .from("group_chat_members")
               .select("role, display_name")
               .eq("group_chat_id", chat.id)
@@ -299,8 +326,11 @@ function MessagesTabContent() {
             ...chat,
             unread_count: unreadCount || 0,
             last_message: lastMsg?.content,
+            last_message_at: lastMsg?.created_at ?? null,
             last_message_sender: lastMsg?.sender_id,
             last_message_sender_role: lastMsgSenderRole,
+            archived_at: membership?.archived_at ?? null,
+            hidden_at: membership?.hidden_at ?? null,
           };
         })
       );
@@ -390,6 +420,51 @@ function MessagesTabContent() {
       flatListRef.current?.scrollToEnd({ animated: false });
     }, 200);
   };
+
+  // Open a specific chat from voice/message toasts (pending id) or ?chatId=.
+  const [pendingOpenTick, setPendingOpenTick] = useState(0);
+  const lastAutoOpenedRef = useRef<string | null>(null);
+  useEffect(() => subscribePendingOpenMissionChat(() => setPendingOpenTick((n) => n + 1)), []);
+
+  useEffect(() => {
+    const raw = chatIdParam;
+    const fromParam = typeof raw === "string" ? raw : Array.isArray(raw) ? raw[0] : null;
+    const fromPending = peekPendingOpenMissionChat();
+    const targetId = fromPending || fromParam;
+    if (!targetId || loading) return;
+    if (activeChat?.id === targetId) {
+      consumePendingOpenMissionChat();
+      lastAutoOpenedRef.current = targetId;
+      return;
+    }
+    // Stale ?chatId= after the user backed out of that thread — don't bounce them back in.
+    // A fresh toast/Join always sets a pending id, which bypasses this.
+    if (!fromPending && fromParam && lastAutoOpenedRef.current === fromParam) return;
+
+    let cancelled = false;
+
+    const open = async () => {
+      let chat = chats.find((c) => c.id === targetId) || null;
+      if (!chat && supabase) {
+        const { data } = await supabase
+          .from("group_chats")
+          .select("*")
+          .eq("id", targetId)
+          .maybeSingle();
+        if (data) chat = data as GroupChat;
+      }
+      if (cancelled || !chat) return;
+      consumePendingOpenMissionChat();
+      lastAutoOpenedRef.current = targetId;
+      await selectChat(chat);
+    };
+
+    void open();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- selectChat closes over latest helpers
+  }, [chatIdParam, loading, chats, pendingOpenTick, activeChat?.id]);
 
   // Subscribe to new group messages (when inside a chat)
   useEffect(() => {
@@ -747,11 +822,106 @@ function MessagesTabContent() {
   };
 
   const sortedMissionChats = useMemo(() => {
-    const filtered = chats.filter((c) =>
-      missionTimeFilter === "upcoming" ? !isMissionChatPast(c) : isMissionChatPast(c)
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = chats
+      .filter(isMissionChatVisible)
+      .filter((c) => missionTabOf(c) === missionTab)
+      .filter((c) => matchesMissionFilter(c, missionFilter))
+      .filter((c) => {
+        if (!q) return true;
+        const venueName = (c.metadata?.venue_name as string | undefined) ?? "";
+        return (
+          c.name.toLowerCase().includes(q) || venueName.toLowerCase().includes(q)
+        );
+      });
+    return [...filtered].sort(compareMissionChats);
+  }, [chats, missionTab, missionFilter, searchQuery]);
+
+  const missionTabCounts = useMemo(() => {
+    const counts = { active: 0, past: 0, archived: 0 };
+    for (const chat of chats) {
+      if (!isMissionChatVisible(chat)) continue;
+      counts[missionTabOf(chat)] += 1;
+    }
+    return counts;
+  }, [chats]);
+
+  // ——— Archive / Delete (per-user, WhatsApp-style) ———
+
+  const setChatArchivedLocal = (chatId: string, archived: boolean) => {
+    setChats((prev) =>
+      prev.map((c) =>
+        c.id === chatId
+          ? { ...c, archived_at: archived ? new Date().toISOString() : null }
+          : c
+      )
     );
-    return [...filtered].sort((a, b) => compareMissionChats(a, b, missionSort));
-  }, [chats, missionTimeFilter, missionSort]);
+  };
+
+  const handleArchiveToggle = async (chat: GroupChat) => {
+    if (!supabase || !userId) return;
+    const next = !chat.archived_at;
+    safeHaptic("selection");
+    setChatArchivedLocal(chat.id, next);
+    const { error } = await supabase
+      .from("group_chat_members")
+      .update({ archived_at: next ? new Date().toISOString() : null })
+      .eq("group_chat_id", chat.id)
+      .eq("user_id", userId);
+    if (error) {
+      setChatArchivedLocal(chat.id, !next);
+      Alert.alert("Couldn't update", "Please try again.");
+    }
+  };
+
+  const handleDeleteChat = (chat: GroupChat) => {
+    Alert.alert(
+      "Delete this chat?",
+      "It only disappears from your list — other members keep the conversation, and it comes back if someone sends a new message.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete for me",
+          style: "destructive",
+          onPress: async () => {
+            if (!supabase || !userId) return;
+            setChats((prev) =>
+              prev.map((c) =>
+                c.id === chat.id
+                  ? { ...c, hidden_at: new Date().toISOString(), archived_at: null }
+                  : c
+              )
+            );
+            const { error } = await supabase
+              .from("group_chat_members")
+              .update({ hidden_at: new Date().toISOString(), archived_at: null })
+              .eq("group_chat_id", chat.id)
+              .eq("user_id", userId);
+            if (error) {
+              Alert.alert("Couldn't delete", "Please try again.");
+              loadData();
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const showChatActions = (chat: GroupChat) => {
+    safeHaptic("selection");
+    Alert.alert(chat.name, undefined, [
+      {
+        text: chat.archived_at ? "Unarchive" : "Archive",
+        onPress: () => void handleArchiveToggle(chat),
+      },
+      {
+        text: "Delete for me",
+        style: "destructive",
+        onPress: () => handleDeleteChat(chat),
+      },
+      { text: "Cancel", style: "cancel" },
+    ]);
+  };
 
   const isVenueOrAgency = (role: string) => {
     return role === "venue" || role === "agency" || role === "owner";
@@ -773,18 +943,13 @@ function MessagesTabContent() {
   if (!userId) {
     return (
       <View style={[styles.centered, { paddingTop: insets.top }]}>
-        <LinearGradient
-          colors={["rgba(45, 212, 191, 0.2)", "rgba(45, 212, 191, 0)"]}
-          style={styles.emptyGradient}
-        />
-        <Text style={{ fontSize: 56, marginBottom: spacing.md }}>💬</Text>
-        <Text style={styles.emptyTitle}>Login Required</Text>
-        <Text style={styles.emptySubtitle}>Sign in to access your messages</Text>
+        <Text style={styles.emptyTitle}>Sign in required</Text>
+        <Text style={styles.emptySubtitle}>Log in to open Mission Control and message your team.</Text>
         <TouchableOpacity
           style={styles.primaryBtn}
           onPress={() => router.push("/login")}
         >
-          <Text style={styles.primaryBtnText}>Log In</Text>
+          <Text style={styles.primaryBtnText}>Log in</Text>
         </TouchableOpacity>
       </View>
     );
@@ -833,7 +998,7 @@ function MessagesTabContent() {
             >
               <View style={[styles.memberAvatar, m.role === "owner" && styles.memberAvatarOwner]}>
                 <Text style={styles.memberAvatarText}>
-                  {m.role === "owner" ? "🏢" : "🛡️"}
+                  {(m.display_name || "?")[0].toUpperCase()}
                 </Text>
               </View>
               <Text style={styles.memberChipName} numberOfLines={1}>
@@ -902,7 +1067,7 @@ function MessagesTabContent() {
             
             // Calculate read status for own messages
             const otherMembers = members.filter(m => m.user_id !== userId);
-            const readByOthers = msg.read_by?.filter(id => id !== msg.sender_id) || [];
+            const readByOthers = msg.read_by?.filter((id: string) => id !== msg.sender_id) || [];
             const isDelivered = !!msg.delivered_at;
             const isReadByAll = otherMembers.length > 0 && readByOthers.length >= otherMembers.length;
             const isReadBySome = readByOthers.length > 0;
@@ -1058,89 +1223,58 @@ function MessagesTabContent() {
   // ——— Main Chat List View ———
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
-      {/* Header */}
-      {isStandalone && (
-        <TouchableOpacity onPress={goBackToShell} style={styles.standaloneBack}>
-          <Text style={styles.standaloneBackText}>← Back</Text>
-        </TouchableOpacity>
+    <View style={[styles.container, !isStandalone && { paddingTop: insets.top }]}>
+      {isStandalone ? (
+        <AgencyStackHeader
+          backLabel="Home"
+          onBack={goBackToShell}
+          eyebrow="Operations"
+          title="Mission Control"
+          subtitle="Team chat for each booking"
+        />
+      ) : isVenueShell ? (
+        <VenueScreenHeader
+          title="Mission Control"
+          subtitle="Chat with the team on your door"
+          insetTop={false}
+        />
+      ) : (
+        <GuardScreenHeader
+          title="Mission Control"
+          subtitle="Chat with the venue team for each shift"
+          insetTop={false}
+        />
       )}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Mission Control</Text>
-      </View>
 
-      <View style={styles.missionSubFilterRow}>
-          <TouchableOpacity
-            style={[
-              styles.missionSubFilterBtn,
-              missionTimeFilter === "upcoming" && styles.missionSubFilterBtnActive,
-            ]}
-            onPress={() => {
-              setMissionTimeFilter("upcoming");
-              safeHaptic("selection");
-            }}
-          >
-            <Text
-              style={[
-                styles.missionSubFilterText,
-                missionTimeFilter === "upcoming" && styles.missionSubFilterTextActive,
-              ]}
-            >
-              Upcoming
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[
-              styles.missionSubFilterBtn,
-              missionTimeFilter === "past" && styles.missionSubFilterBtnActive,
-            ]}
-            onPress={() => {
-              setMissionTimeFilter("past");
-              safeHaptic("selection");
-            }}
-          >
-            <Text
-              style={[
-                styles.missionSubFilterText,
-                missionTimeFilter === "past" && styles.missionSubFilterTextActive,
-              ]}
-            >
-              Past
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-      <View style={styles.sortSection}>
-        <Text style={styles.sortSectionLabel}>Sort</Text>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.missionSortChipScroll}
-        >
-          {MISSION_SORT_OPTIONS.map((opt) => (
-            <TouchableOpacity
-              key={opt.id}
-              style={[
-                styles.missionSortChip,
-                missionSort === opt.id && styles.missionSortChipActive,
-              ]}
-              onPress={() => {
-                setMissionSort(opt.id);
-                safeHaptic("selection");
-              }}
-              activeOpacity={0.85}
-            >
-              <Text
-                style={[
-                  styles.missionSortChipText,
-                  missionSort === opt.id && styles.missionSortChipTextActive,
-                ]}
-              >
-                {opt.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
+      <View style={styles.listControls}>
+        <AgencySearchField
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          placeholder="Search bookings or venues"
+        />
+        <AgencySegmentTabs
+          tabs={[
+            { key: "active", label: `Active${missionTabCounts.active ? ` (${missionTabCounts.active})` : ""}` },
+            { key: "past", label: `Past${missionTabCounts.past ? ` (${missionTabCounts.past})` : ""}` },
+            { key: "archived", label: `Archived${missionTabCounts.archived ? ` (${missionTabCounts.archived})` : ""}` },
+          ]}
+          value={missionTab}
+          onChange={(key) => {
+            setMissionTab(key);
+            setMissionFilter("all");
+            safeHaptic("selection");
+          }}
+        />
+        <AgencyFilterPills
+          options={MISSION_FILTER_OPTIONS}
+          value={missionFilter}
+          onChange={(key) => {
+            setMissionFilter(key);
+            safeHaptic("selection");
+          }}
+          flush
+          distribute
+        />
       </View>
 
       <ScrollView
@@ -1158,68 +1292,74 @@ function MessagesTabContent() {
         }
       >
         {chats.length === 0 ? (
-            <View style={styles.emptyState}>
-              <LinearGradient
-                colors={["rgba(45, 212, 191, 0.15)", "transparent"]}
-                style={styles.emptyGradientSmall}
-              />
-              <View style={styles.emptyIconContainer}>
-                <Text style={{ fontSize: 56 }}>🎯</Text>
-              </View>
-              <Text style={styles.emptyTitle}>No missions yet</Text>
-              <Text style={styles.emptySubtitle}>
-                {isStandalone
-                  ? "When a booking goes live, Mission Control connects you with everyone working it here."
-                  : "When you claim a shift, Mission Control will connect you with the venue team here."}
-              </Text>
-              {!isStandalone && (
-                <TouchableOpacity style={styles.primaryBtn} onPress={() => router.push("/jobs")}>
-                  <Text style={styles.primaryBtnText}>Find Jobs</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          ) : sortedMissionChats.length === 0 ? (
-            <View style={styles.emptyState}>
-              <Text style={{ fontSize: 48 }}>📋</Text>
-              <Text style={styles.emptyTitle}>
-                {missionTimeFilter === "upcoming" ? "No upcoming missions" : "No past missions"}
-              </Text>
-              <Text style={styles.emptySubtitle}>
-                {missionTimeFilter === "upcoming"
-                  ? "Completed jobs move to Past."
-                  : "Upcoming and in-progress jobs stay under Upcoming."}
-              </Text>
-            </View>
+          isVenueShell ? (
+            <VenueEmptyState
+              title="No missions yet"
+              body="When you book security, a team chat appears here for everyone working the night."
+              actionLabel="Book security"
+              onAction={() => router.push("/booking/new")}
+            />
           ) : (
-            sortedMissionChats.map((chat, index) => {
-              const venueName = chat.metadata?.venue_name || chat.name;
-              const hasUnread = (chat.unread_count || 0) > 0;
-              const isFromVenue =
-                chat.last_message_sender_role === "owner" ||
-                chat.last_message_sender_role === "venue";
+            <AgencyEmptyState
+              title="No missions yet"
+              body={
+                isStandalone
+                  ? "When a booking goes live, a team chat appears here for everyone working it."
+                  : "When you claim a shift, Mission Control connects you with the venue team here."
+              }
+              actionLabel={!isStandalone ? "Find work" : undefined}
+              onAction={!isStandalone ? () => router.push("/(tabs)/explore") : undefined}
+            />
+          )
+        ) : sortedMissionChats.length === 0 ? (
+          <AgencyEmptyState
+            title={
+              searchQuery.trim() || missionFilter !== "all"
+                ? "No matches"
+                : missionTab === "active"
+                  ? "Nothing active"
+                  : missionTab === "past"
+                    ? "No past missions"
+                    : "Nothing archived"
+            }
+            body={
+              searchQuery.trim()
+                ? "Try a different booking or venue name."
+                : missionFilter !== "all"
+                  ? "Try switching the filter back to All."
+                  : missionTab === "active"
+                    ? "Finished bookings move to Past."
+                    : missionTab === "past"
+                      ? "Active and upcoming bookings stay under Active."
+                      : "Press and hold any chat to archive it here."
+            }
+          />
+        ) : (
+          sortedMissionChats.map((chat) => {
+            const venueName = chat.metadata?.venue_name || chat.name;
+            const hasUnread = (chat.unread_count || 0) > 0;
+            const isFromVenue =
+              chat.last_message_sender_role === "owner" ||
+              chat.last_message_sender_role === "venue";
+            const voiceLive = liveVoiceChatIds.has(chat.id);
 
-              return (
-                <TouchableOpacity
-                  key={chat.id}
-                  style={[
-                    styles.chatCard,
-                    index === 0 && styles.chatCardFirst,
-                    hasUnread && styles.chatCardUnread,
-                  ]}
-                  onPress={() => selectChat(chat)}
-                  activeOpacity={0.7}
-                >
-                  <View style={styles.chatCardIconContainer}>
-                    <LinearGradient
-                      colors={
-                        hasUnread
-                          ? ["rgba(168, 85, 247, 0.4)", "rgba(168, 85, 247, 0.2)"]
-                          : ["rgba(168, 85, 247, 0.25)", "rgba(168, 85, 247, 0.1)"]
-                      }
-                      style={styles.chatCardIconBg}
-                    />
-                    <Text style={styles.chatCardInitials}>{getInitials(venueName)}</Text>
-                    {hasUnread && <View style={styles.unreadDot} />}
+            return (
+              <TouchableOpacity
+                key={chat.id}
+                activeOpacity={0.8}
+                onPress={() => selectChat(chat)}
+                onLongPress={() => showChatActions(chat)}
+                delayLongPress={350}
+                style={[styles.chatCardTouchable, hasUnread && styles.chatCardTouchableUnread]}
+              >
+                <View style={styles.chatCardRow}>
+                  <View
+                    style={[
+                      styles.chatAvatar,
+                      hasUnread && styles.chatAvatarUnread,
+                    ]}
+                  >
+                    <Text style={styles.chatAvatarText}>{getInitials(venueName)}</Text>
                   </View>
                   <View style={styles.chatCardInfo}>
                     <View style={styles.chatCardHeader}>
@@ -1229,23 +1369,23 @@ function MessagesTabContent() {
                       >
                         {chat.name}
                       </Text>
-                      {liveVoiceChatIds.has(chat.id) && (
+                      {voiceLive ? (
                         <View style={styles.liveVoicePill}>
                           <View style={styles.liveVoiceDot} />
-                          <Text style={styles.liveVoiceText}>Live</Text>
+                          <Text style={styles.liveVoiceText}>Voice</Text>
                         </View>
-                      )}
+                      ) : null}
                       <Text style={[styles.chatCardTime, hasUnread && styles.chatCardTimeUnread]}>
                         {formatLastSeen(chat.updated_at)}
                       </Text>
                     </View>
                     {chat.last_message ? (
                       <View style={styles.lastMessageRow}>
-                        {isFromVenue && (
+                        {isFromVenue ? (
                           <View style={styles.venueMessageIndicator}>
                             <Text style={styles.venueMessageIndicatorText}>Venue</Text>
                           </View>
-                        )}
+                        ) : null}
                         <Text
                           style={[
                             styles.chatCardMeta,
@@ -1259,7 +1399,7 @@ function MessagesTabContent() {
                       </View>
                     ) : (
                       <Text style={styles.chatCardMeta} numberOfLines={1}>
-                        {chat.event_date ? `📅 ${formatDate(chat.event_date)}` : "Active mission"}
+                        {chat.event_date ? formatDate(chat.event_date) : "No date set"}
                         {chat.metadata?.venue_name ? ` · ${chat.metadata.venue_name}` : ""}
                       </Text>
                     )}
@@ -1269,14 +1409,16 @@ function MessagesTabContent() {
                       <Text style={styles.unreadBadgeText}>{chat.unread_count}</Text>
                     </View>
                   ) : (
-                    <View style={styles.chatCardArrow}>
-                      <Text style={styles.chatCardArrowText}>›</Text>
-                    </View>
+                    <Text style={styles.chatCardArrowText}>›</Text>
                   )}
-                </TouchableOpacity>
-              );
-            })
-          )}
+                </View>
+              </TouchableOpacity>
+            );
+          })
+        )}
+        {sortedMissionChats.length > 0 ? (
+          <Text style={styles.listHint}>Press and hold a chat to archive or delete it.</Text>
+        ) : null}
       </ScrollView>
     </View>
   );
@@ -1307,6 +1449,57 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
     paddingBottom: spacing.md,
+  },
+  listControls: {
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  chatCardSurface: {
+    marginBottom: spacing.sm,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.md,
+  },
+  chatCardTouchable: {
+    marginBottom: spacing.sm,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.md,
+    backgroundColor: colors.surfaceElevated,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  chatCardTouchableUnread: {
+    borderColor: colors.glassBorderAccent,
+    backgroundColor: colors.accentSoft,
+  },
+  listHint: {
+    fontSize: 12,
+    color: colors.textMuted,
+    textAlign: "center",
+    marginTop: spacing.xs,
+    marginBottom: spacing.md,
+  },
+  chatCardRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  chatAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceHover,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  chatAvatarUnread: {
+    backgroundColor: colors.accentSoft,
+    borderWidth: 1,
+    borderColor: colors.glassBorderAccent,
+  },
+  chatAvatarText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: colors.text,
   },
   standaloneBack: {
     paddingHorizontal: spacing.lg,
@@ -1468,7 +1661,7 @@ const styles = StyleSheet.create({
     width: 14,
     height: 14,
     borderRadius: 7,
-    backgroundColor: "#A855F7",
+    backgroundColor: colors.accent,
     borderWidth: 2,
     borderColor: colors.surface,
   },
@@ -1498,7 +1691,7 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
   },
   chatCardTimeUnread: {
-    color: "#A855F7",
+    color: colors.accent,
     fontWeight: "600",
   },
   liveVoicePill: {
@@ -1523,7 +1716,7 @@ const styles = StyleSheet.create({
     fontWeight: "500",
   },
   chatCardMetaVenue: {
-    color: "#A855F7",
+    color: colors.accentLight,
   },
   lastMessageRow: {
     flexDirection: "row",
@@ -1531,7 +1724,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   venueMessageIndicator: {
-    backgroundColor: "rgba(168, 85, 247, 0.2)",
+    backgroundColor: colors.accentSoft,
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
@@ -1539,7 +1732,7 @@ const styles = StyleSheet.create({
   venueMessageIndicatorText: {
     fontSize: 10,
     fontWeight: "700",
-    color: "#A855F7",
+    color: colors.accent,
   },
   chatCardArrow: {
     paddingLeft: spacing.sm,
@@ -1741,19 +1934,19 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   memberChipOwner: {
-    backgroundColor: "rgba(168, 85, 247, 0.1)",
-    borderColor: "rgba(168, 85, 247, 0.3)",
+    backgroundColor: colors.accentSoft,
+    borderColor: colors.glassBorderAccent,
   },
   memberAvatar: {
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: "rgba(45, 212, 191, 0.15)",
+    backgroundColor: colors.accentSoft,
     alignItems: "center",
     justifyContent: "center",
   },
   memberAvatarOwner: {
-    backgroundColor: "rgba(168, 85, 247, 0.15)",
+    backgroundColor: colors.accentMuted,
   },
   memberAvatarText: {
     fontSize: 14,

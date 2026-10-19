@@ -5,7 +5,6 @@ import { motion } from "framer-motion";
 import { createClient } from "@/lib/supabase/client";
 import { ThemeToggle } from "@/components/settings/ThemeToggle";
 import { ReplayTourButton } from "@/components/onboarding/ReplayTourButton";
-import { DemoExportButtons } from "@/components/exports/ExportButtons";
 import {
   AddressAutocomplete,
   type AddressSuggestion,
@@ -13,7 +12,6 @@ import {
 import { SiteGeofenceManager } from "@/components/venue/SiteGeofenceManager";
 import { VenueDirectDebitSetup } from "@/components/venue/VenueDirectDebitSetup";
 import { VenueInvoices } from "@/components/venue/VenueInvoices";
-import { VenueAgencyDocs } from "@/components/venue/VenueAgencyDocs";
 import { COUNTRIES, DEFAULT_COUNTRY_CODE } from "@/lib/countries";
 import { isMissingColumnError } from "@/lib/postgresErrors";
 
@@ -31,7 +29,7 @@ const venueTypes = [
 export default function SettingsPage() {
   const supabase = createClient();
   const [activeTab, setActiveTab] = useState<
-    "general" | "sites" | "billing" | "exports"
+    "general" | "sites" | "billing"
   >("general");
   const [venueId, setVenueId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -74,13 +72,14 @@ export default function SettingsPage() {
     venueRef.current = venue;
   }, [venue]);
 
-  const [notifications, setNotifications] = useState({
+  const NOTIFICATION_DEFAULTS = {
     bookingConfirmations: true,
     staffCheckIns: true,
     incidentReports: true,
     invoices: true,
     marketing: false,
-  });
+  };
+  const [notifications, setNotifications] = useState(NOTIFICATION_DEFAULTS);
 
   useEffect(() => {
     loadVenue();
@@ -122,6 +121,11 @@ export default function SettingsPage() {
           is_rural: data.is_rural === true,
           is_critical: data.is_critical === true,
         });
+        const prefs = (data as { notification_prefs?: Record<string, boolean> | null })
+          .notification_prefs;
+        if (prefs && typeof prefs === "object") {
+          setNotifications((prev) => ({ ...prev, ...prefs }));
+        }
       }
     } finally {
       setIsLoading(false);
@@ -238,6 +242,15 @@ export default function SettingsPage() {
       }
 
       if (!error) {
+        // Persist notification prefs separately so a missing column (pre-0110)
+        // never blocks the core venue save.
+        const { error: prefsError } = await supabase
+          .from("venues")
+          .update({ notification_prefs: notifications })
+          .eq("id", venueId);
+        if (prefsError && !isMissingColumnError(prefsError)) {
+          console.warn("[Settings] notification prefs save failed", prefsError);
+        }
         setSaved(true);
         if (lat != null && lng != null) {
           setVenue((p) => ({ ...p, latitude: lat, longitude: lng }));
@@ -273,7 +286,7 @@ export default function SettingsPage() {
       </div>
 
       <div className="flex gap-2 mb-6 overflow-x-auto pb-2">
-        {([{ id: "general", label: "General" }, { id: "sites", label: "Sites & Geofences" }, { id: "billing", label: "Billing" }, { id: "exports", label: "Export Reports" }] as const).map((tab) => (
+        {([{ id: "general", label: "General" }, { id: "sites", label: "Sites & Geofences" }, { id: "billing", label: "Billing" }] as const).map((tab) => (
           <button key={tab.id} onClick={() => setActiveTab(tab.id)} className={`px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition ${activeTab === tab.id ? "bg-[#00d4aa] text-[#0c0d10]" : "bg-white/5 text-zinc-400 hover:text-white hover:bg-white/10"}`}>
             {tab.label}
           </button>
@@ -295,20 +308,6 @@ export default function SettingsPage() {
               Your Shield invoices for shifts billed on weekly terms.
             </p>
             <VenueInvoices />
-          </div>
-          <div className="glass rounded-xl p-6">
-            <h3 className="text-lg font-semibold text-white mb-1">Agency quotes &amp; invoices</h3>
-            <VenueAgencyDocs />
-          </div>
-        </div>
-      )}
-
-      {activeTab === "exports" && (
-        <div className="space-y-6">
-          <div className="glass rounded-xl p-6">
-            <h3 className="text-lg font-semibold text-white mb-2">Export Your Data</h3>
-            <p className="text-sm text-zinc-400 mb-6">Generate PDF invoices for your bookings and reports for accounting.</p>
-            <DemoExportButtons />
           </div>
         </div>
       )}

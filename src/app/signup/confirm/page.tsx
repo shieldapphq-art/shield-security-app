@@ -134,8 +134,8 @@ export default function ConfirmEmail() {
           <FadeIn delay={0.5}>
             <p className="mt-8 text-center text-xs text-zinc-600">
               Having trouble? Contact{" "}
-              <a href="mailto:support@shield.app" className="text-zinc-500 hover:text-zinc-400">
-                support@shield.app
+              <a href="mailto:support@shieldhq.co.uk" className="text-zinc-500 hover:text-zinc-400">
+                support@shieldhq.co.uk
               </a>
             </p>
           </FadeIn>

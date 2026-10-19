@@ -4,11 +4,10 @@ import { useState } from "react";
 import { motion } from "framer-motion";
 import { ThemeToggle } from "@/components/settings/ThemeToggle";
 import { InsuranceVerification } from "@/components/verification/InsuranceVerification";
-import { DemoExportButtons } from "@/components/exports/ExportButtons";
 import { ReplayTourButton } from "@/components/onboarding/ReplayTourButton";
 
 export default function SettingsPage() {
-  const [activeTab, setActiveTab] = useState<'general' | 'insurance' | 'exports'>('general');
+  const [activeTab, setActiveTab] = useState<'general' | 'insurance'>('general');
   const [notifications, setNotifications] = useState({
     newJobs: true,
     shiftReminders: true,
@@ -39,7 +38,6 @@ export default function SettingsPage() {
         {[
           { id: 'general', label: 'General' },
           { id: 'insurance', label: 'Insurance' },
-          { id: 'exports', label: 'Export Reports' },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -58,19 +56,6 @@ export default function SettingsPage() {
       {/* Insurance Tab */}
       {activeTab === 'insurance' && (
         <InsuranceVerification userType="personnel" />
-      )}
-
-      {/* Exports Tab */}
-      {activeTab === 'exports' && (
-        <div className="space-y-6">
-          <div className="glass rounded-xl p-6">
-            <h3 className="text-lg font-semibold text-white mb-2">Export Your Data</h3>
-            <p className="text-sm text-zinc-400 mb-6">
-              Generate PDF reports for your shifts and earnings. Great for tax records and invoices.
-            </p>
-            <DemoExportButtons />
-          </div>
-        </div>
       )}
 
       {/* General Tab */}

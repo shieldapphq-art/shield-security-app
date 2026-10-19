@@ -1,0 +1,101 @@
+id,business_name,area,category,tier,address,postcode,phone,email,website,security_need,decision_maker,notes,call_status
+1,LAB11,Digbeth,Warehouse club,1,Trent Street,B5 5NL,0121 643 2422,info@lab11.co.uk,https://www.lab11.co.uk/,Large capacity late licence searches every event,General Manager,Independent award-winning warehouse venue,Not contacted
+2,Forum Digbeth,Digbeth,Warehouse club,1,68 Glover Street,B5 5SA,0121 796 5491,info@forumbirmingham.uk,https://forumdigbeth.co.uk/,4000-capacity club and live events,Venue Manager,Independent; Forge and Annexe rooms,Not contacted
+3,XOYO,Digbeth,Club,1,Lower Trinity Street,B9 4AG,,,https://www.skiddle.com/whats-on/Birmingham/XOYO/,Late club nights rooftop events,Operations Manager,Independent Digbeth club,Not contacted
+4,SUKi10C,Digbeth,Underground club,1,21 Bordesley Street,B5 5PJ,,,https://www.suki10c.com/,Full searches small capacity late finish,Venue Manager,Independent ~150 capacity,Not contacted
+5,Club Colette,Digbeth,Club,1,5 Lower Trinity Street,B9 4AG,,benjy@birminghamspaces.co.uk,https://clubcolette.co.uk/,Strict search policy zero tolerance drugs,Owner / Manager,Independent electronic venue,Not contacted
+6,Mama Roux's,Digbeth,Club / bar,1,2-3 Lower Trinity Street,B9 4AG,,,https://www.mamarouxs.com/,Late weekend club programming,Venue Manager,Independent Digbeth staple,Not contacted
+7,The Night Owl,Digbeth,Live music / club,1,17-18 Lower Trinity Street,B9 4AG,,,https://thenightowl.club/,Bag searches metal detectors Fri/Sat,Venue Manager,Independent soul and retro venue,Not contacted
+8,Dead Wax,Digbeth,Bar / live music,1,28 Adderley Street,B9 4BA,,,https://deadwaxdigbeth.com/,Late gigs and club nights,Manager,Independent vinyl bar and gig space,Not contacted
+9,Luna Springs Digbeth,Digbeth,Bar / day parties,1,17-18 Lower Trinity Street,B9 4AG,,,https://www.lunasprings.co.uk/,Large outdoor events fan zones,Events Manager,Independent Digbeth arena,Not contacted
+10,The Rainbow Pub & Venue,Digbeth,Pub / live venue,1,160 High Street Deritend,B12 0LD,,,https://www.therainbowvenues.co.uk/,Club nights and live events upstairs,Manager,Independent pub and venue,Not contacted
+11,Asylum,Digbeth,Club,1,38-43 Hampton Street,B19 3LS,,,https://www.facebook.com/asylumbirmingham/,Themed club nights late trading,Manager,Independent alternative club,Not contacted
+12,Coded Birmingham,Digbeth,Club,1,90-96 Hospital Street,B19 3QP,,,https://www.facebook.com/codedbirmingham/,Live music and club events,Manager,Independent club venue,Not contacted
+13,Sector 57,Digbeth,Club,1,21 Milk Street,B5 5TR,,,https://www.sector57.co.uk/,Weekend club nights,Manager,Independent Digbeth club,Not contacted
+14,Sophys Digbeth,Digbeth,Club / bar,1,1 Gibb Street,B9 4AA,,,https://www.sophys.co.uk/,Latin and party nights,Manager,Independent Custard Factory area,Not contacted
+15,The Drop Inn,Digbeth,Club,1,77 Upper Trinity Street,B9 4EG,,,https://www.facebook.com/thedropinndigbeth/,Electronic and club nights,Manager,Independent late-night club,Not contacted
+16,Low Places,Digbeth,Bar / club,1,60-64 Heath Mill Lane,B9 4AT,,,https://www.lowplaces.co.uk/,Country bar late events,Manager,Independent Digbeth bar,Not contacted
+17,Secret Space Digbeth,Digbeth,Events venue,1,30 River Street,B5 5SA,,,https://www.secretspace.co/,Ticketed events MMA markets exhibitions,Owner,Independent multipurpose venue,Not contacted
+18,The Crossing Digbeth,Digbeth,Live music venue,1,1 Milk Street,B5 5TR,,,https://www.thecrossingdigbeth.co.uk/,Ticketed gigs,Venue Manager,Independent live room,Not contacted
+19,komunal,Digbeth,Club,1,Digbeth,B5,,,https://www.instagram.com/komunalbirmingham/,Underground club nights,Promoter / Manager,Independent electronic nights,Not contacted
+20,The Anchor Digbeth,Digbeth,Pub,2,124 Digbeth High Street,B5 6DR,0121 753 1720,,https://anchordigbeth.com/,Live music busy weekends large capacity,Manager,Independent; Grade II listed pub,Not contacted
+21,The Old Crown,Digbeth,Pub / events,2,188 High Street Deritend,B12 0LD,0121 622 6363,,https://theoldcrown.co.uk/,Live music events accommodation,Manager,Birmingham's oldest pub independent,Not contacted
+22,Nortons Digbeth,Digbeth,Irish bar / live music,2,39-45 Meriden Street,B5 5LS,,,https://www.nortonsdigbeth.com/,500-cap live room events,Manager,Independent Irish bar and music venue,Not contacted
+23,Hennessey's Bar,Digbeth,Pub,2,30-31 Allison Street,B5 5TJ,,,https://www.hennesseysbar.co.uk/,1000+ capacity events private hire,Manager,Family-owned independent pub,Not contacted
+24,DropShot Digbeth,Digbeth,Activity bar,2,Digbeth,B9,,,https://dropshotdigbeth.co.uk/,Late trading sports and events,Manager,Independent activity bar,Not contacted
+25,Spotted Dog,Digbeth,Pub,2,104 Warwick Street,B12 0NH,,,https://www.facebook.com/spotteddogdigbeth/,Late licence live music match days,Landlord,Independent traditional Irish pub,Not contacted
+26,Woodman,Digbeth,Pub,2,New Canal Street,B5 5LG,,,https://www.facebook.com/woodmanpubdigbeth/,Weekend trade Grade II listed,Manager,Independent CAMRA heritage pub,Not contacted
+27,The Engine Room,Digbeth,Events venue,2,Digbeth,B5,,,https://www.theengineroomdigbeth.co.uk/,Private events corporate weddings,Owner,Independent event space,Not contacted
+28,The Bond,Digbeth,Events venue,2,180-182 Fazeley Street,B5 5SE,,,https://thebond.co.uk/,Ticketed events up to 300 standing,Events Manager,Independent converted warehouse,Not contacted
+29,Pan-Pan,Digbeth,Bar / live music,2,Digbeth,B9,,,https://www.panpanbar.com/,Ticketed live shows,Manager,Independent live music bar,Not contacted
+30,Alfred Works,Digbeth,Food hall / bar,2,13a Gibb Street Custard Factory,B9 4DJ,,,https://www.alfredworks.co.uk/,Events late trading,Manager,Independent Custard Factory food hall,Not contacted
+31,Mockingbird Cinema,Custard Factory,Cinema / bar,2,Custard Factory Gibb Street,B9 4AA,0121 448 8970,,https://mockingbirdcinema.co.uk/,Ticketed events bar nights,Manager,Independent cinema and bar,Not contacted
+32,Passing Fancies,Custard Factory,Cocktail bar,2,Custard Factory Gibb Street,B9 4AA,,,https://www.instagram.com/passingfanciesbirmingham/,Late bar events,Manager,Independent cocktail bar,Not contacted
+33,Red Brick Market,Custard Factory,Market / events,2,Custard Factory Gibb Street,B9 4AA,,,https://redbrickmarket.com/,Large public events,Market Manager,Independent market and events,Not contacted
+34,Birdies Bar,Digbeth,Bar / street food,2,Digbeth,B9,,,https://www.birdiesbar.co.uk/,Live music late nights,Manager,Independent bar Digbeth,Not contacted
+35,The Tunnel Club,City centre,Club,1,Livery Street,B3,,,https://www.facebook.com/thetunnelclubbirmingham/,Electronic and bass nights,Manager,Independent club,Not contacted
+36,Velvet Music Rooms,Broad Street,Pub / club,1,200 Broad Street,B15 1SU,0121 643 9292,,https://velvetmusicrooms.co.uk/,Broad Street strip late nights events,Manager,Independent Irish venue ~20 years,Not contacted
+37,Barbara's Bier Haus,Broad Street,Bar / club,1,195-196 Broad Street,B15 1SU,,,https://www.barbarasbierhaus.co.uk/,Saturday club nights,Manager,Independent German bar and club,Not contacted
+38,The Jam House,Jewellery Quarter,Live music / restaurant,1,3-5 St Paul's Square,B3 1QU,0121 200 3030,,https://www.thejamhouse.com/birmingham/,Live bands late events,Venue Manager,Independent live music venue,Not contacted
+39,Brasshouse,Broad Street,Pub,2,44 Broad Street,B1 2HP,0121 643 6666,,https://www.brasshouse.co.uk/,Busy weekends Broad Street,Manager,Independent pub,Not contacted
+40,The Wellington,City centre,Pub,2,37 Bennetts Hill,B2 5SN,0121 632 6160,,https://www.facebook.com/thewellingtonbirmingham/,Late licence city-centre footfall,Manager,Independent award-winning ale pub,Not contacted
+41,Cherry Reds,City centre,Pub,2,88-92 John Bright Street,B1 1BN,,,https://www.cherryreds.co.uk/,Independent late Fri/Sat,Manager,Independent pub since 2010,Not contacted
+42,The Victoria,City centre,Pub / live music,1,48 John Bright Street,B1 1BN,0121 632 5987,,https://www.thevictoriabirmingham.co.uk/,Upstairs gigs open till 2am Fri/Sat,Manager,Independent live music pub,Not contacted
+43,Island Bar,City centre,Bar / live music,2,23-25 Wolverhampton Street,B1 1NN,,,https://www.islandbar.co.uk/,Live music upstairs sister to The Vic,Manager,Independent cocktail and live bar,Not contacted
+44,The Flapper,City centre,Pub / live music,2,8 Kingston Row Cambrian Wharf,B1 2NU,0121 236 5858,,https://www.theflapper.co.uk/,Canal-side gigs,Manager,Independent live music pub,Not contacted
+45,The Sunflower Lounge,City centre,Live music venue,1,76 Smallbrook Queensway,B5 4EG,0121 632 6756,,https://www.sunflowerlounge.co.uk/,Nightly gigs busy entry,Manager,Independent indie venue,Not contacted
+46,King of Clubs,City centre,Club,1,73 Hill Street,B5 4AN,,,https://www.kingofclubs.co.uk/,City-centre club nights,Manager,Independent club,Not contacted
+47,RumRum Birmingham,City centre,Bar / lounge,1,Unit B24 Southside,B1 1NH,,,https://www.rumrum.co.uk/,Weekend party nights,Manager,Independent R&B and afrobeat bar,Not contacted
+48,RumRum VIP Bar & Lounge,City centre,Club / lounge,1,Foundry Lane Southside,B1 1NH,,,https://www.rumrum.co.uk/,VIP nights late entry,Manager,Independent VIP lounge,Not contacted
+49,44 Lounge,City centre,Club / lounge,1,44 Howard Street,B19 3HH,,,https://www.facebook.com/44loungebirmingham/,Weekend events,Manager,Independent lounge club,Not contacted
+50,OVUELLO,City centre,Club / lounge,1,14-16 Suffolk Street Queensway,B1 1TT,,,https://www.ovuello.co.uk/,Late electronic and R&B nights,Manager,Independent club lounge,Not contacted
+51,The Rhodehouse,City centre,Live music / bar,2,123 Parade,B1 3QJ,,,https://www.therhodehouse.co.uk/,Regular live events,Manager,Independent live bar,Not contacted
+52,Henman and Cooper,City centre,Bar / club,1,110 Colmore Row,B3 3AG,,,https://www.henmanandcooper.co.uk/,Saturday house nights,Manager,Independent city-centre bar,Not contacted
+53,Craven Arms,City centre,Pub,2,47 Upper Gough Street,B1 1JG,,,https://www.facebook.com/cravenarmsbirmingham/,City-centre events,Manager,Independent early 19th-century pub,Not contacted
+54,Gunmakers Arms,City centre,Pub,2,93 Bath Street,B4 6HG,,,https://www.gunmakersarms.co.uk/,Late Fri/Sat,Landlord,Independent Grade II listed pub,Not contacted
+55,Post Office Vaults,City centre,Pub,2,84 New Street,B2 4BA,,,https://www.postofficevaults.co.uk/,Busy evenings underground pub,Manager,Independent real ale pub,Not contacted
+56,Old Joint Stock,City centre,Pub / theatre,2,4 Temple Row West,B2 5NY,0121 200 1892,,https://www.oldjointstock.co.uk/,Theatre upstairs events,Manager,Independent Victorian pub theatre,Not contacted
+57,The Glee Club,Arcadian,Comedy club,2,The Arcadian 70 Hurst Street,B5 4TD,0871 472 0400,,https://www.glee.co.uk/birmingham/,Ticketed shows bar late nights,General Manager,Birmingham original comedy club,Not contacted
+58,Nightingale Club,Gay Village,Superclub,1,18 Kent Street,B5 4AN,0121 622 8219,,https://www.nightingaleclub.co.uk/,Multi-floor large capacity,Manager,Independent UK's largest LGBTQ+ club,Not contacted
+59,Missing Bar,Gay Village,Party bar,1,48 Bromsgrove Street,B5 6NU,0121 622 4256,,https://www.missingbar.co.uk/,Open till 4am two floors,Manager,Independent award-winning party bar,Not contacted
+60,Eden Bar,Gay Village,Cabaret bar,1,138 Gooch Street,B5 7LB,,,https://www.edenbar.co.uk/,Live shows late nights,Manager,Independent cabaret venue,Not contacted
+61,The Village Inn,Gay Village,Cabaret bar,1,18 Kent Street,B5 4AN,,,https://www.villageinnbirmingham.com/,Drag shows daily trading,Manager,Independent cabaret bar,Not contacted
+62,The Fountain Inn,Gay Village,Pub,2,102 Wrentham Street,B5 4EG,,,https://www.fountaininnbirmingham.co.uk/,Village staple busy weekends,Manager,Independent traditional gay pub,Not contacted
+63,The Fox,Gay Village,Community pub,2,17 Lower Essex Street,B5 6SN,,,https://www.thefoxbar.co.uk/,LGBTQ+ village pub,Manager,Independent community pub,Not contacted
+64,Equator Bar,Gay Village,Cocktail bar,2,123 Hurst Street,B5 4TJ,,,https://www.equatorbar.co.uk/,Village bar weekend trade,Manager,Independent relaxed cocktail bar,Not contacted
+65,Glamorous,Gay Village,Late-night club,1,27-35 Hurst Street,B5 4BN,,,https://www.glamorousclub.co.uk/,Open till 6am,Manager,Independent late club,Not contacted
+66,Sobar Birmingham,Gay Village,Bar,2,86 Hurst Street,B5 4TD,,,https://www.sobar.co.uk/,Hurst Street events,Manager,Independent LGBTQ+ bar,Not contacted
+67,The Hub,Gay Village,Club / venue,1,Kent Street,B5 4AN,,,https://www.thehubbirmingham.com/,Late-night venue,Manager,Independent club and play space,Not contacted
+68,The Actress & Bishop,Jewellery Quarter,Pub / live music,1,36 Ludgate Hill St Paul's Square,B3 1EH,0121 200 3030,,https://www.actressandbishop.com/,Nightly live music late parties,Manager,Independent since 2003,Not contacted
+69,1000 Trades,Jewellery Quarter,Craft bar,2,16 Frederick Street,B1 3HE,,,https://1000trades.org.uk/,Live music comedy events,Manager,Independent neighbourhood bar,Not contacted
+70,The Church,Jewellery Quarter,Pub / restaurant,2,22 Great Hampton Street,B18 6AQ,0121 236 9080,,https://www.thechurchjq.co.uk/,Rooftop terrace late Fri/Sat,Manager,Independent Victorian corner pub,Not contacted
+71,The Button Factory,Jewellery Quarter,Restaurant / bar,2,25 Frederick Street,B1 3HH,0121 236 4653,hello@thebuttonfactorybirmingham.co.uk,https://thebuttonfactorybirmingham.co.uk/,DJs late weekends till 1am,Manager,Independent JQ restaurant bar,Not contacted
+72,Samai Thai,Jewellery Quarter,Restaurant / lounge,2,30 Mary Ann Street,B3 1RL,,,https://samaithai.co.uk/,Late-night lounge live acts,Manager,Independent Thai restaurant and lounge,Not contacted
+73,Temper and Brown,Jewellery Quarter,Gastropub,2,12-13 Albion Street,B1 3ED,,,https://www.temperandbrown.co.uk/,Events weekend trade,Manager,Independent Grade II gastropub,Not contacted
+74,Rose Villa Tavern,Jewellery Quarter,Pub,2,172 Warstone Lane,B18 6JR,,,https://www.rosevillatavern.co.uk/,JQ landmark busy evenings,Manager,Independent Victorian pub,Not contacted
+75,Lord Clifden,Jewellery Quarter,Pub,2,34 Great Hampton Street,B18 6AA,,,https://www.lordclifden.com/,JQ local events,Manager,Independent Hockley pub,Not contacted
+76,The Queens Arms,Jewellery Quarter,Pub,2,43-45 Hampton Street,B19 3LS,,,https://www.queensarmsbirmingham.co.uk/,Quiz nights events,Manager,Independent JQ pub,Not contacted
+77,Grain and Glass,Jewellery Quarter,Whisky bar,2,Jewellery Quarter,B18,,,https://www.grainandglass.co.uk/,Private events,Manager,Independent whisky bar,Not contacted
+78,Hockley Social Club,Hockley,Bar / events,2,1-3 Great Hampton Street,B18 6EL,,,https://www.hockleysocialclub.com/,Community events,Manager,Independent social club bar,Not contacted
+79,40 St Paul's,Jewellery Quarter,Gin bar,2,16 St Paul's Square,B3 1EF,0121 448 8181,,https://www.40stpauls.co.uk/,Premium events reservations essential,Manager,Independent award-winning gin bar,Not contacted
+80,Fox and Chance,City centre,Cocktail bar,2,19 Great Hampton Street,B18 6AU,,,https://www.foxandchance.com/,City-centre late bar,Manager,Independent cocktail bar,Not contacted
+81,The Jekyll and Hyde,City centre,Gin parlour / bar,2,38 Steelhouse Lane,B4 6BJ,,,https://www.thejekyllandhyde.co.uk/,Cocktail bar events,Manager,Independent Victorian-themed bar,Not contacted
+82,The Wolf,Jewellery Quarter,Bar,2,Jewellery Quarter,B18,,,https://www.thewolfjq.co.uk/,JQ nightlife,Manager,Independent JQ bar,Not contacted
+83,Hare & Hounds,Kings Heath,Pub / live venue,1,106 High Street,B14 7JT,0121 444 2081,,https://hareandhoundskingsheath.co.uk/,Two upstairs rooms security Fri/Sat,Manager,Fully independent major live venue,Not contacted
+84,The Castle and Falcon,Moseley,Live music venue,1,402 Moseley Road,B12 9AT,0121 440 1860,,https://castleandfalcon.com/,Ticketed gigs searches on entry,Manager,Independent SIA policy on door,Not contacted
+85,The Cuban Embassy (Bull's Head),Moseley,Pub / club,1,23 St Marys Row,B13 8HW,,,https://www.thecubanembassy.co.uk/,Club nights late Fri/Sat,Manager,Independent Moseley pub and club,Not contacted
+86,The Dark Horse,Moseley,Pub / restaurant,2,145-147 Alcester Road,B13 8JP,0121 449 6300,,https://darkhorsemoseley.co.uk/,Open till 2am Fri/Sat comedy nights,Manager,Independent Moseley pub,Not contacted
+87,The Patrick Kavanagh,Moseley,Pub,2,142 Trafalgar Road,B13 8BX,,,https://www.patrickkavanagh.co.uk/,Comedy and events,Landlord,Independent Moseley local,Not contacted
+88,Billesley Rock Club,Kings Heath,Live music / club,2,Brook Lane,B13 0AB,,,https://www.facebook.com/billesleyrockclub/,Rock nights ticketed events,Manager,Independent rock club,Not contacted
+89,King's Heath Cricket & Sports Club,Kings Heath,Sports club,3,247 Alcester Road South,B14 6DT,,,https://www.kingsheathcc.co.uk/,Live music events,Club Secretary,Independent sports club with bar,Not contacted
+90,The Prince of Wales,Moseley,Pub,2,118 Alcester Road,B13 8EE,,,https://www.princeofwalesmoseley.co.uk/,Moseley village busy weekends,Manager,Independent village pub,Not contacted
+91,The Fighting Cocks,Moseley,Pub,2,110 Alcester Road,B13 8EE,,,https://www.fightingcocks.co.uk/,Live music events,Manager,Independent Moseley pub,Not contacted
+92,Hop Garden,Harborne,Pub,2,19 Metchley Lane,B17 0HT,,,https://www.thehopgarden.co.uk/,Comedy nights live music,Manager,Independent Harborne pub,Not contacted
+93,The Plough,Harborne,Pub,2,21 High Street,B17 9NT,,,https://www.theploughharborne.co.uk/,Harborne high street events,Manager,Independent Harborne pub,Not contacted
+94,The White Horse,Harborne,Pub,2,2 York Street,B17 0HG,,,https://www.whitehorseharborne.co.uk/,Live music Fri/Sat,Landlord,Independent free house brewery on site,Not contacted
+95,The Physician,Edgbaston,Pub,2,Harborne Road,B15 3DH,0121 454 6166,,https://www.thephysicianbirmingham.co.uk/,Upmarket events,Manager,Independent converted library pub,Not contacted
+96,The Blue Piano,Edgbaston,Bar / live music,2,24-26 Harborne Road,B15 3AA,,,https://www.thebluepiano.com/,Jazz soul late events,Manager,Independent jazz bar,Not contacted
+97,Stir Stores,Stirchley,Bar,2,1469 Pershore Road,B30 2JL,,,https://www.stirstores.com/,Comedy club live music,Manager,Independent Stirchley bar,Not contacted
+98,Herbert's Yard,Longbridge,Bar / events,2,49 Austin Way,B31 2QR,,,https://www.herbertsyard.co.uk/,Comedy events,Manager,Independent Longbridge bar,Not contacted
+99,The Bartons Arms,Newtown,Pub,2,144 High Street,B6 4UP,0121 333 5988,,https://www.bartonsarms.co.uk/,Live music beer festivals late Sat,Manager,Independent Grade II listed pub,Not contacted
+100,The Cave,Bearwood / Smethwick,Club,1,The Grill at the Abbey Abbey Road,B19 3NH,,,https://www.facebook.com/thecavebirmingham/,Club nights ticketed events,Manager,Independent club venue,Not contacted

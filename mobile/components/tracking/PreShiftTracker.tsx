@@ -24,6 +24,12 @@ import { AppState, AppStateStatus } from "react-native";
 import { useAuthStore } from "../../stores";
 import { useLocationTracking } from "../../hooks/useLocationTracking";
 import { supabase } from "../../lib/supabase";
+import { bookingLiveActivityCopy } from "../../lib/bookingDisplay";
+import {
+  endShiftLiveActivity,
+  startShiftLiveActivity,
+  updateShiftLiveActivity,
+} from "../../lib/liveActivity";
 
 const PRE_SHIFT_WINDOW_MS = 60 * 60 * 1000; // 60 minutes — never earlier
 const POLL_INTERVAL_MS = 30_000; // 30 seconds — recover quickly if tracking ever stops
@@ -54,7 +60,15 @@ export function PreShiftTracker() {
       // task, etc.) we want to re-start it on the next poll.
       const { data: shifts, error } = await supabase
         .from("shifts")
-        .select("id, booking_id, scheduled_start, scheduled_end, status")
+        .select(
+          `id, booking_id, scheduled_start, scheduled_end, status, role,
+           booking:bookings(
+             event_name,
+             site_label,
+             site_address_text,
+             venue:venues(name)
+           )`,
+        )
         .eq("personnel_id", personnelId)
         .in("status", ["accepted", "checked_in"])
         .lte("scheduled_start", windowEnd.toISOString())
@@ -66,6 +80,7 @@ export function PreShiftTracker() {
         if (isTracking) {
           await stopTracking();
           activeShiftRef.current = null;
+          await endShiftLiveActivity();
           console.log("[PreShiftTracker] No active shift — stopped tracking");
         }
         return;
@@ -80,11 +95,11 @@ export function PreShiftTracker() {
         if (isTracking) {
           await stopTracking();
           activeShiftRef.current = null;
+          await endShiftLiveActivity();
         }
         return;
       }
 
-      if (isTracking && activeShiftRef.current === nextShift.id) return;
       if (isTracking && activeShiftRef.current && activeShiftRef.current !== nextShift.id) {
         await stopTracking();
       }
@@ -103,6 +118,8 @@ export function PreShiftTracker() {
         // continue without geofences
       }
 
+      // Always call startTracking — if already running for this shift it
+      // re-asserts the OS background task (important after screen-off kills).
       const success = await startTracking(personnelId, nextShift.id, {
         authToken: session.access_token,
         scheduledStartIso: nextShift.scheduled_start,
@@ -112,8 +129,30 @@ export function PreShiftTracker() {
       });
 
       if (success) {
+        const sameShift = activeShiftRef.current === nextShift.id;
         activeShiftRef.current = nextShift.id;
-        console.log(`[PreShiftTracker] Started tracking for shift ${nextShift.id} (starts ${nextShift.scheduled_start})`);
+        const { title, location } = bookingLiveActivityCopy(
+          (nextShift as { booking?: unknown }).booking as any,
+          (nextShift as { role?: string | null }).role,
+        );
+        const livePayload = {
+          shiftId: nextShift.id,
+          venueName: title,
+          siteLabel: location,
+          role: (nextShift as { role?: string | null }).role,
+          status: (nextShift.status === "checked_in"
+            ? "checked_in"
+            : "en_route") as "checked_in" | "en_route",
+          scheduledEnd: nextShift.scheduled_end,
+        };
+        if (sameShift) {
+          void updateShiftLiveActivity(livePayload);
+        } else {
+          void startShiftLiveActivity(livePayload);
+        }
+        if (!isTracking || !sameShift) {
+          console.log(`[PreShiftTracker] Started tracking for shift ${nextShift.id} (starts ${nextShift.scheduled_start})`);
+        }
       }
     } catch (err) {
       console.warn("[PreShiftTracker] Error (non-fatal):", err);

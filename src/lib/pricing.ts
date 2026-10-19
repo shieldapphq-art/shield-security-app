@@ -1,5 +1,8 @@
 import { normaliseRole, roleLabel } from "@/lib/roles";
 
+/** Venue-set hourly rate floor (GBP). */
+export const MIN_HOURLY_RATE_GBP = 15;
+
 export type PricingRole = {
   label: string;
   count: number;

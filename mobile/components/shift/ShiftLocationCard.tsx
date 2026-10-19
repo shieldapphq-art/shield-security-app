@@ -115,7 +115,7 @@ export function ShiftLocationCard({
           ) : missingAddress ? (
             <Text style={styles.missingAddress}>
               Full street address not set for this site. Check the shift brief or contact
-              your agency before travelling.
+              the venue before travelling.
             </Text>
           ) : null}
         </View>

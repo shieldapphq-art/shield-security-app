@@ -1,6 +1,6 @@
 /**
  * Shared layout + surface components for agency mobile screens.
- * Keeps headers, cards, chips, and CTAs visually consistent.
+ * Flat operational UI — solid surfaces, minimal decoration.
  */
 
 import React from "react";
@@ -12,11 +12,10 @@ import {
   TextInput,
   ScrollView,
   ViewStyle,
+  type StyleProp,
 } from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { AnimatedBackground } from "../ui/AnimatedBackground";
-import { colors, typography, spacing, radius, gradients } from "../../theme";
+import { colors, typography, spacing, radius } from "../../theme";
 
 export const AGENCY_TAB_BAR_SPACE = 120;
 
@@ -25,12 +24,7 @@ export const AGENCY_TAB_BAR_SPACE = 120;
 // ---------------------------------------------------------------------------
 
 export function AgencyStackShell({ children }: { children: React.ReactNode }) {
-  return (
-    <View style={chromeStyles.stackShell}>
-      <AnimatedBackground variant="subtle" watermark />
-      <View style={chromeStyles.stackContent}>{children}</View>
-    </View>
-  );
+  return <View style={chromeStyles.stackShell}>{children}</View>;
 }
 
 export function AgencyStackHeader({
@@ -39,12 +33,14 @@ export function AgencyStackHeader({
   eyebrow,
   title,
   subtitle,
+  action,
 }: {
   backLabel: string;
   onBack: () => void;
   eyebrow?: string;
   title: string;
   subtitle?: string;
+  action?: React.ReactNode;
 }) {
   const insets = useSafeAreaInsets();
   return (
@@ -52,9 +48,14 @@ export function AgencyStackHeader({
       <TouchableOpacity onPress={onBack} style={chromeStyles.backBtn} hitSlop={8}>
         <Text style={chromeStyles.backLabel}>← {backLabel}</Text>
       </TouchableOpacity>
-      {eyebrow ? <Text style={chromeStyles.eyebrow}>{eyebrow}</Text> : null}
-      <Text style={chromeStyles.title}>{title}</Text>
-      {subtitle ? <Text style={chromeStyles.subtitle}>{subtitle}</Text> : null}
+      <View style={chromeStyles.headerRow}>
+        <View style={chromeStyles.headerText}>
+          {eyebrow ? <Text style={chromeStyles.eyebrow}>{eyebrow}</Text> : null}
+          <Text style={chromeStyles.title}>{title}</Text>
+          {subtitle ? <Text style={chromeStyles.subtitle}>{subtitle}</Text> : null}
+        </View>
+        {action}
+      </View>
     </View>
   );
 }
@@ -79,9 +80,6 @@ export function AgencySegmentTabs<T extends string>({
             onPress={() => onChange(t.key)}
             activeOpacity={0.85}
           >
-            {active ? (
-              <LinearGradient colors={gradients.accent} style={StyleSheet.absoluteFill} />
-            ) : null}
             <Text style={[chromeStyles.segmentText, active && chromeStyles.segmentTextActive]}>
               {t.label}
             </Text>
@@ -139,15 +137,12 @@ export function AgencyPrimaryButton({
   compact?: boolean;
 }) {
   return (
-    <TouchableOpacity activeOpacity={0.88} onPress={onPress}>
-      <LinearGradient
-        colors={gradients.accent}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={[chromeStyles.primaryBtn, compact && chromeStyles.primaryBtnCompact]}
-      >
-        <Text style={chromeStyles.primaryBtnText}>{label}</Text>
-      </LinearGradient>
+    <TouchableOpacity
+      activeOpacity={0.88}
+      onPress={onPress}
+      style={[chromeStyles.primaryBtn, compact && chromeStyles.primaryBtnCompact]}
+    >
+      <Text style={chromeStyles.primaryBtnText}>{label}</Text>
     </TouchableOpacity>
   );
 }
@@ -190,15 +185,15 @@ export function AgencySurface({
 }: {
   children: React.ReactNode;
   onPress?: () => void;
-  style?: ViewStyle;
+  style?: StyleProp<ViewStyle>;
   accent?: boolean;
   danger?: boolean;
 }) {
   const borderColor = danger
-    ? colors.error
+    ? "rgba(239, 68, 68, 0.4)"
     : accent
-      ? colors.borderActive
-      : colors.glassBorder;
+      ? "rgba(0, 212, 170, 0.35)"
+      : colors.border;
 
   const bg = danger
     ? colors.errorSoft
@@ -207,13 +202,7 @@ export function AgencySurface({
       : colors.surfaceElevated;
 
   const inner = (
-    <View
-      style={[
-        chromeStyles.surface,
-        { borderColor, backgroundColor: bg },
-        style,
-      ]}
-    >
+    <View style={[chromeStyles.surface, { borderColor, backgroundColor: bg }, style]}>
       {children}
     </View>
   );
@@ -245,15 +234,10 @@ export function AgencyStatTile({
         : colors.text;
 
   const body = (
-    <LinearGradient
-      colors={gradients.darkCard}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={chromeStyles.statTile}
-    >
+    <View style={chromeStyles.statTile}>
       <Text style={[chromeStyles.statValue, { color: valueColor }]}>{value}</Text>
       <Text style={chromeStyles.statLabel}>{label}</Text>
-    </LinearGradient>
+    </View>
   );
 
   if (!onPress) return body;
@@ -275,12 +259,6 @@ export function AgencyQuickAction({
 }) {
   return (
     <TouchableOpacity style={chromeStyles.quickAction} activeOpacity={0.85} onPress={onPress}>
-      <LinearGradient
-        colors={gradients.card}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={StyleSheet.absoluteFill}
-      />
       <Text style={chromeStyles.quickIcon}>{icon}</Text>
       <Text style={chromeStyles.quickLabel}>{label}</Text>
     </TouchableOpacity>
@@ -318,16 +296,54 @@ export function AgencyFilterPills<T extends string>({
   value,
   onChange,
   flush,
+  /** Stretch pills evenly across the row (matches segment tab alignment). */
+  distribute,
 }: {
   options: { key: T; label: string }[];
   value: T;
   onChange: (key: T) => void;
   flush?: boolean;
+  distribute?: boolean;
 }) {
+  if (distribute) {
+    return (
+      <View
+        style={[
+          chromeStyles.filtersDistribute,
+          flush && chromeStyles.filtersDistributeFlush,
+        ]}
+      >
+        {options.map((opt) => {
+          const active = opt.key === value;
+          return (
+            <TouchableOpacity
+              key={opt.key}
+              style={[
+                chromeStyles.chip,
+                chromeStyles.chipDistribute,
+                active && chromeStyles.chipActive,
+              ]}
+              onPress={() => onChange(opt.key)}
+              activeOpacity={0.85}
+            >
+              <Text
+                style={[chromeStyles.chipText, active && chromeStyles.chipTextActive]}
+                numberOfLines={1}
+              >
+                {opt.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    );
+  }
+
   return (
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
+      style={chromeStyles.filtersScroll}
       contentContainerStyle={[chromeStyles.filters, flush && chromeStyles.filtersFlush]}
     >
       {options.map((opt) => {
@@ -339,13 +355,10 @@ export function AgencyFilterPills<T extends string>({
             onPress={() => onChange(opt.key)}
             activeOpacity={0.85}
           >
-            {active ? (
-              <LinearGradient
-                colors={gradients.accentSoft}
-                style={StyleSheet.absoluteFill}
-              />
-            ) : null}
-            <Text style={[chromeStyles.chipText, active && chromeStyles.chipTextActive]}>
+            <Text
+              style={[chromeStyles.chipText, active && chromeStyles.chipTextActive]}
+              numberOfLines={1}
+            >
               {opt.label}
             </Text>
           </TouchableOpacity>
@@ -420,9 +433,9 @@ export function AgencyEmptyState({
 export function AgencyCountBadge({ count }: { count: number }) {
   if (count <= 0) return null;
   return (
-    <LinearGradient colors={gradients.accent} style={chromeStyles.countBadge}>
+    <View style={chromeStyles.countBadge}>
       <Text style={chromeStyles.countBadgeText}>{count > 99 ? "99+" : count}</Text>
-    </LinearGradient>
+    </View>
   );
 }
 
@@ -432,7 +445,6 @@ export function AgencyCountBadge({ count }: { count: number }) {
 
 const chromeStyles = StyleSheet.create({
   stackShell: { flex: 1, backgroundColor: colors.background },
-  stackContent: { flex: 1, backgroundColor: "transparent" },
   backBtn: { paddingVertical: spacing.sm, alignSelf: "flex-start", marginBottom: spacing.xs },
   backLabel: { ...typography.label, color: colors.accent, fontWeight: "600" },
   segmentRow: {
@@ -445,17 +457,19 @@ const chromeStyles = StyleSheet.create({
   segment: {
     flex: 1,
     paddingVertical: spacing.sm + 2,
-    borderRadius: radius.lg,
+    borderRadius: radius.sm,
     backgroundColor: colors.surfaceElevated,
     borderWidth: 1,
-    borderColor: colors.glassBorder,
+    borderColor: colors.border,
     alignItems: "center",
-    overflow: "hidden",
+    justifyContent: "center",
+    minHeight: 40,
   },
   segmentActive: {
-    borderColor: colors.borderActive,
+    backgroundColor: colors.accent,
+    borderColor: colors.accent,
   },
-  segmentText: { ...typography.label, color: colors.textMuted, fontWeight: "600" },
+  segmentText: { fontSize: 13, fontWeight: "600", color: colors.textSecondary },
   segmentTextActive: { color: colors.textInverse, fontWeight: "700" },
   headerWrap: {
     paddingHorizontal: spacing.lg,
@@ -469,10 +483,8 @@ const chromeStyles = StyleSheet.create({
   },
   headerText: { flex: 1 },
   eyebrow: {
-    ...typography.captionMuted,
-    color: colors.accent,
-    textTransform: "uppercase",
-    letterSpacing: 1.2,
+    ...typography.caption,
+    color: colors.textMuted,
     marginBottom: 4,
   },
   title: {
@@ -487,9 +499,10 @@ const chromeStyles = StyleSheet.create({
   primaryBtn: {
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm + 2,
-    borderRadius: radius.md,
+    borderRadius: radius.sm,
     minWidth: 96,
     alignItems: "center",
+    backgroundColor: colors.accent,
   },
   primaryBtnCompact: {
     paddingHorizontal: spacing.md,
@@ -518,32 +531,30 @@ const chromeStyles = StyleSheet.create({
     fontWeight: "600",
   },
   groupLabel: {
-    ...typography.captionMuted,
+    fontSize: 12,
+    fontWeight: "600",
     color: colors.textMuted,
-    textTransform: "uppercase",
-    letterSpacing: 1,
     marginBottom: spacing.sm,
   },
   surface: {
-    borderRadius: radius.lg,
+    borderRadius: radius.md,
     borderWidth: 1,
     padding: spacing.lg,
-    overflow: "hidden",
   },
   statTileWrap: { flex: 1 },
   statTile: {
     flex: 1,
-    borderRadius: radius.lg,
+    borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.glassBorder,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceElevated,
     paddingVertical: spacing.lg,
     paddingHorizontal: spacing.md,
-    overflow: "hidden",
   },
   statValue: {
     ...typography.display,
-    fontSize: 30,
-    lineHeight: 36,
+    fontSize: 28,
+    lineHeight: 34,
   },
   statLabel: {
     ...typography.caption,
@@ -553,14 +564,14 @@ const chromeStyles = StyleSheet.create({
   quickAction: {
     width: "47.5%",
     flexGrow: 1,
-    borderRadius: radius.lg,
+    borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.glassBorder,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceElevated,
     padding: spacing.lg,
     alignItems: "center",
-    overflow: "hidden",
   },
-  quickIcon: { fontSize: 28, marginBottom: spacing.xs },
+  quickIcon: { fontSize: 24, marginBottom: spacing.xs },
   quickLabel: { ...typography.label, color: colors.text, textAlign: "center" },
   searchWrap: {
     flexDirection: "row",
@@ -569,9 +580,9 @@ const chromeStyles = StyleSheet.create({
     marginTop: spacing.md,
     marginBottom: spacing.sm,
     backgroundColor: colors.surfaceElevated,
-    borderRadius: radius.lg,
+    borderRadius: radius.sm,
     borderWidth: 1,
-    borderColor: colors.glassBorder,
+    borderColor: colors.border,
     paddingHorizontal: spacing.md,
   },
   searchWrapFlush: {
@@ -585,37 +596,67 @@ const chromeStyles = StyleSheet.create({
     color: colors.text,
     ...typography.body,
   },
+  filtersScroll: {
+    flexGrow: 0,
+  },
   filters: {
     flexDirection: "row",
     gap: spacing.sm,
     paddingHorizontal: spacing.lg,
     marginTop: spacing.md,
-    paddingBottom: spacing.sm,
+    paddingBottom: spacing.xs,
+  },
+  filtersDistribute: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    marginTop: spacing.md,
+    paddingBottom: spacing.xs,
+    alignItems: "center",
+    justifyContent: "center",
   },
   filtersFlush: {
     paddingHorizontal: 0,
     marginTop: 0,
     paddingBottom: 0,
   },
+  filtersDistributeFlush: {
+    marginTop: 0,
+    paddingBottom: 0,
+  },
   chip: {
     paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
+    paddingVertical: spacing.sm + 2,
     borderRadius: radius.full,
     backgroundColor: colors.surfaceElevated,
     borderWidth: 1,
-    borderColor: colors.glassBorder,
-    overflow: "hidden",
+    borderColor: colors.border,
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 36,
+  },
+  chipDistribute: {
+    flex: 1,
+    paddingHorizontal: spacing.sm,
   },
   chipActive: {
-    borderColor: colors.borderActive,
+    backgroundColor: colors.accent,
+    borderColor: colors.accent,
   },
-  chipText: { ...typography.label, color: colors.textMuted },
-  chipTextActive: { color: colors.accent, fontWeight: "700" },
+  chipText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: colors.textSecondary,
+  },
+  chipTextActive: {
+    color: colors.textInverse,
+    fontWeight: "700",
+  },
   menuGroup: {
     backgroundColor: colors.surfaceElevated,
-    borderRadius: radius.lg,
+    borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.glassBorder,
+    borderColor: colors.border,
     overflow: "hidden",
   },
   menuRow: {
@@ -632,8 +673,10 @@ const chromeStyles = StyleSheet.create({
   menuIconWrap: {
     width: 36,
     height: 36,
-    borderRadius: radius.sm,
-    backgroundColor: colors.accentSoft,
+    borderRadius: radius.xs,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -670,6 +713,7 @@ const chromeStyles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 6,
+    backgroundColor: colors.accent,
   },
   countBadgeText: {
     ...typography.caption,

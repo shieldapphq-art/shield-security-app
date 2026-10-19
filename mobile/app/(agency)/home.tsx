@@ -104,9 +104,8 @@ export default function AgencyHome() {
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
     >
       <AgencyScreenHeader
-        eyebrow="Operations centre"
         title={agencyName ?? "Your agency"}
-        subtitle="Live overview of shifts, cover, and alerts"
+        subtitle="Shifts, cover, and alerts"
       />
 
       {sos.length > 0 && (

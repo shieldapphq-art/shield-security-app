@@ -21,6 +21,8 @@ export default function VenueSettingsScreen() {
   const [capacity, setCapacity] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [billingMethod, setBillingMethod] = useState<string | null>(null);
+  const [ddStatus, setDdStatus] = useState<string | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -35,7 +37,7 @@ export default function VenueSettingsScreen() {
         setVenueId(vid);
         const { data } = await supabase
           .from("venues")
-          .select("name, type, address_line1, city, postcode, capacity, email, phone")
+          .select("name, type, address_line1, city, postcode, capacity, email, phone, billing_method, dd_mandate_status")
           .eq("id", vid)
           .single();
         if (!data) return;
@@ -47,6 +49,8 @@ export default function VenueSettingsScreen() {
         setCapacity(data.capacity ? String(data.capacity) : "");
         setEmail(data.email || "");
         setPhone(data.phone || "");
+        setBillingMethod((data as { billing_method?: string | null }).billing_method ?? null);
+        setDdStatus((data as { dd_mandate_status?: string | null }).dd_mandate_status ?? null);
       } finally {
         setLoading(false);
       }
@@ -127,6 +131,24 @@ export default function VenueSettingsScreen() {
         <Text style={styles.label}>Contact Phone</Text>
         <TextInput style={styles.input} value={phone} onChangeText={setPhone} placeholder="+44..." placeholderTextColor={colors.textMuted} />
 
+        <Text style={styles.label}>Billing</Text>
+        <View style={styles.billingCard}>
+          <Text style={styles.billingTitle}>
+            {billingMethod === "invoice_dd"
+              ? "Weekly invoice (Direct Debit)"
+              : billingMethod === "card_hold"
+                ? "Card hold — captured after the shift"
+                : "Card at booking"}
+          </Text>
+          <Text style={styles.billingBody}>
+            {billingMethod === "invoice_dd"
+              ? ddStatus === "active"
+                ? "Direct Debit is active. Invoices collect automatically."
+                : "Set up Direct Debit on the web dashboard (Settings → Billing) so weekly invoices can collect."
+              : "Pay by card when you book. Direct Debit and invoices are on the web dashboard under Settings → Billing."}
+          </Text>
+        </View>
+
         <TouchableOpacity style={[styles.saveBtn, saving && styles.saveBtnDisabled]} onPress={save} disabled={saving}>
           {saving ? <ActivityIndicator color={colors.text} /> : <Text style={styles.saveBtnText}>Save Changes</Text>}
         </TouchableOpacity>
@@ -173,4 +195,14 @@ const styles = StyleSheet.create({
   },
   saveBtnDisabled: { opacity: 0.6 },
   saveBtnText: { ...typography.body, color: colors.text, fontWeight: "700" },
+  billingCard: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    marginTop: 4,
+  },
+  billingTitle: { ...typography.body, color: colors.text, fontWeight: "700" },
+  billingBody: { ...typography.caption, color: colors.textMuted, marginTop: 4, lineHeight: 18 },
 });

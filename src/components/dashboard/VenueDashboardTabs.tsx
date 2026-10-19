@@ -85,7 +85,7 @@ export function VenueDashboardTabs({
                   : "text-zinc-500 hover:bg-white/5 hover:text-zinc-300"
               }`}
             >
-              {t === "live" ? "Live View" : t === "personnel" ? "Personnel" : t === "agencies" ? "Agencies" : "Bookings"}
+              {t === "live" ? "Live View" : t === "personnel" ? "Personnel" : "Bookings"}
             </button>
           ))}
         </div>

@@ -163,7 +163,7 @@ export function ShiftAttendanceConfirmPopup() {
       // 0054. We request it tolerantly: if the column doesn't exist (older DB),
       // Supabase returns an error and we fall back to a simpler select. This
       // keeps the prompt working during the migration rollout window.
-      let shiftsRows: Array<{
+      type ShiftRow = {
         id: string;
         booking_id: string;
         scheduled_start: string;
@@ -171,7 +171,8 @@ export function ShiftAttendanceConfirmPopup() {
         role: string | null;
         status: string;
         attendance_confirmed_at?: string | null;
-      }> | null = null;
+      };
+      let shiftsRows: ShiftRow[] | null = null;
       const richResp = await supabase
         .from("shifts")
         .select(
@@ -191,9 +192,9 @@ export function ShiftAttendanceConfirmPopup() {
           .gt("scheduled_start", nowIso)
           .order("scheduled_start", { ascending: true })
           .limit(20);
-        shiftsRows = fallback.data as typeof shiftsRows;
+        shiftsRows = fallback.data as unknown as ShiftRow[] | null;
       } else {
-        shiftsRows = richResp.data as typeof shiftsRows;
+        shiftsRows = richResp.data as unknown as ShiftRow[] | null;
       }
 
       if (!shiftsRows || shiftsRows.length === 0) {

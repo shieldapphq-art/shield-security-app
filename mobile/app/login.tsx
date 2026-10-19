@@ -35,7 +35,7 @@ function ConfigNeeded() {
 
 export default function Login() {
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ message?: string }>();
+  const params = useLocalSearchParams<{ message?: string; next?: string }>();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -80,8 +80,9 @@ export default function Login() {
       return;
     }
 
+    const next = typeof params.next === "string" ? params.next : null;
     const home = await resolveHomePath(sb, data.user.id);
-    router.replace(home);
+    router.replace((next as any) ?? home);
   }
 
   return (
@@ -95,7 +96,7 @@ export default function Login() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <BackButton />
+          <BackButton fallback="/welcome" />
 
           <View style={styles.header}>
             <View style={styles.logo}>
@@ -168,7 +169,9 @@ export default function Login() {
               onError={(msg) => setError(msg)}
               onSuccess={async ({ profileExists, userId }) => {
                 if (!profileExists) {
-                  router.replace("/signup/oauth-complete");
+                  // Pick a role on the normal signup path — no separate
+                  // "Finish setting up" screen.
+                  router.replace("/signup");
                   return;
                 }
                 router.replace(await resolveHomePath(sb, userId));

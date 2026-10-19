@@ -73,26 +73,26 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Messages required" }, { status: 400 });
     }
     
-    // Try to verify user if we have a token
+    // Auth is required: this route spends real money on LLM calls, so
+    // anonymous access would let anyone burn the API keys.
+    if (!token) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
+
     let userId: string | null = null;
-    let supabase;
-    
-    if (token) {
-      // Use service key if available, otherwise anon key
-      const key = supabaseServiceKey && supabaseServiceKey !== "YOUR_SERVICE_ROLE_KEY_HERE" 
-        ? supabaseServiceKey 
+    const key =
+      supabaseServiceKey && supabaseServiceKey !== "YOUR_SERVICE_ROLE_KEY_HERE"
+        ? supabaseServiceKey
         : supabaseAnonKey;
-      
-      supabase = createClient(supabaseUrl, key);
-      
-      try {
-        const { data: { user } } = await supabase.auth.getUser(token);
-        userId = user?.id || null;
-      } catch {
-        // Continue without user context
-      }
-    } else {
-      supabase = createClient(supabaseUrl, supabaseAnonKey);
+    const supabase = createClient(supabaseUrl, key);
+    try {
+      const { data: { user } } = await supabase.auth.getUser(token);
+      userId = user?.id || null;
+    } catch {
+      userId = null;
+    }
+    if (!userId) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
 
     const userMessage = messages[messages.length - 1]?.content || "";

@@ -67,6 +67,8 @@ type LiveShift = {
   dispute_status?: string | null;
   hours_worked?: number | null;
   total_pay?: number | null;
+  check_in_selfie_path?: string | null;
+  check_in_selfie_review_status?: "pending" | "confirmed" | "rejected" | null;
   personnel?: {
     id: string;
     user_id: string;
@@ -87,6 +89,7 @@ type LiveBooking = {
   status: string;
   /** Agency-scheduled roster bookings skip Stripe escrow — no confirm/pay UI. */
   self_managed?: boolean | null;
+  check_in_method?: "geofence" | "selfie" | null;
   shifts: LiveShift[];
 };
 
@@ -217,6 +220,8 @@ export function LiveCheckIn({ ownerType = "venue" }: { ownerType?: "venue" | "ag
   // Booking ids flagged self_managed (agency-scheduled, no escrow). Resolved
   // tolerantly so a not-yet-applied 0068 migration doesn't break the page.
   const [selfManagedIds, setSelfManagedIds] = useState<Set<string>>(new Set());
+  /** Signed selfie URLs for pending check-in reviews. */
+  const [selfieUrls, setSelfieUrls] = useState<Record<string, string>>({});
   // The selected booking's drawn on-site boundary (if any) + its check-in pin.
   const [siteGeofence, setSiteGeofence] = useState<GeoJsonPolygon | null>(null);
   const [siteCoords, setSiteCoords] = useState<{ lat: number; lng: number } | null>(null);
@@ -259,6 +264,7 @@ export function LiveCheckIn({ ownerType = "venue" }: { ownerType?: "venue" | "ag
         start_time,
         end_time,
         status,
+        check_in_method,
         shifts (
           id,
           personnel_id,
@@ -277,6 +283,8 @@ export function LiveCheckIn({ ownerType = "venue" }: { ownerType?: "venue" | "ag
           dispute_status,
           hours_worked,
           total_pay,
+          check_in_selfie_path,
+          check_in_selfie_review_status,
           personnel:personnel_id (
             id,
             user_id,
@@ -363,6 +371,46 @@ export function LiveCheckIn({ ownerType = "venue" }: { ownerType?: "venue" | "ag
   useEffect(() => {
     fetchBookings();
   }, [fetchBookings]);
+
+  // Load signed selfie URLs for pending venue reviews on the selected booking.
+  useEffect(() => {
+    if (!selectedBooking || selectedBooking.check_in_method !== "selfie") {
+      setSelfieUrls({});
+      return;
+    }
+    const pending = selectedBooking.shifts.filter(
+      (s) =>
+        s.status === "checked_in" &&
+        s.check_in_selfie_path &&
+        s.check_in_selfie_review_status === "pending",
+    );
+    if (pending.length === 0) {
+      setSelfieUrls({});
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      const next: Record<string, string> = {};
+      await Promise.all(
+        pending.map(async (s) => {
+          try {
+            const res = await fetch(
+              `/api/shifts/checkin-selfie/review?shift_id=${encodeURIComponent(s.id)}`,
+            );
+            if (!res.ok) return;
+            const data = await res.json();
+            if (data?.url) next[s.id] = data.url as string;
+          } catch {
+            /* ignore */
+          }
+        }),
+      );
+      if (!cancelled) setSelfieUrls(next);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedBooking]);
 
   // Real-time subscription for shift updates
   useEffect(() => {
@@ -1004,6 +1052,45 @@ export function LiveCheckIn({ ownerType = "venue" }: { ownerType?: "venue" | "ag
     setActionLoading(null);
   };
 
+  const handleSelfieReview = async (
+    shiftId: string,
+    decision: "confirm" | "reject",
+  ) => {
+    if (decision === "reject") {
+      if (
+        !confirm(
+          "Reject this selfie? The guard will be unchecked in and must take a new photo.",
+        )
+      ) {
+        return;
+      }
+    }
+    setActionLoading(shiftId);
+    try {
+      const res = await fetch("/api/shifts/checkin-selfie/review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shift_id: shiftId, decision }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(data.error || "Could not update selfie review");
+        return;
+      }
+      setSelfieUrls((prev) => {
+        const next = { ...prev };
+        delete next[shiftId];
+        return next;
+      });
+      await fetchBookings();
+    } catch (e) {
+      console.error(e);
+      alert("Failed to review selfie. Please try again.");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
   // Mark as no-show
   const handleMarkNoShow = async (shiftId: string) => {
     if (!confirm('Are you sure you want to mark this staff as a no-show? This will affect their Shield HQ Score.')) {
@@ -1556,6 +1643,9 @@ export function LiveCheckIn({ ownerType = "venue" }: { ownerType?: "venue" | "ag
                     </button>
                   )}
                   <button onClick={() => handleDownloadEvidence(shift)} disabled={actionLoading === shift.id} className="bg-white/[0.06] hover:bg-white/[0.1] disabled:opacity-50 text-zinc-300 text-xs font-medium px-4 py-2.5 rounded-xl transition" title="Download attendance evidence PDF">Evidence PDF</button>
+                  {isAgency && (
+                    <Link href={`/d/agency/tracking/shift/${shift.id}`} className="bg-shield-500/20 hover:bg-shield-500/30 text-shield-300 text-xs font-medium px-4 py-2.5 rounded-xl transition" title="Open full GPS shift audit">Full audit</Link>
+                  )}
                   {!isSelfManaged && (
                     <button onClick={() => handleOpenDispute(shift)} disabled={actionLoading === shift.id} className="bg-white/[0.06] hover:bg-white/[0.1] disabled:opacity-50 text-red-400 text-xs font-medium px-4 py-2.5 rounded-xl transition">Dispute</button>
                   )}
@@ -1654,6 +1744,51 @@ export function LiveCheckIn({ ownerType = "venue" }: { ownerType?: "venue" | "ag
                           </div>
                         </div>
                       </div>
+
+                      {/* Check-in selfie review (venue confirms or rejects) */}
+                      {selectedBooking.check_in_method === "selfie" &&
+                        shift.status === "checked_in" &&
+                        shift.check_in_selfie_review_status === "pending" && (
+                          <div className="mt-3 rounded-lg border border-amber-500/25 bg-amber-500/[0.06] p-3 space-y-2">
+                            <p className="text-xs font-medium text-amber-300">
+                              Selfie check-in — confirm this is your guard
+                            </p>
+                            {selfieUrls[shift.id] ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={selfieUrls[shift.id]}
+                                alt="Check-in selfie"
+                                className="w-full max-h-56 object-cover rounded-lg border border-white/10"
+                              />
+                            ) : (
+                              <p className="text-[11px] text-zinc-500">Loading photo…</p>
+                            )}
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleSelfieReview(shift.id, "confirm")}
+                                disabled={actionLoading === shift.id}
+                                className="flex-1 text-xs bg-emerald-500 hover:bg-emerald-600 text-white disabled:opacity-50 px-3 py-2 rounded-lg transition font-medium"
+                              >
+                                {actionLoading === shift.id ? "…" : "Confirm match"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSelfieReview(shift.id, "reject")}
+                                disabled={actionLoading === shift.id}
+                                className="flex-1 text-xs bg-red-500/15 text-red-400 hover:bg-red-500/25 disabled:opacity-50 px-3 py-2 rounded-lg transition font-medium"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      {selectedBooking.check_in_method === "selfie" &&
+                        shift.check_in_selfie_review_status === "confirmed" && (
+                          <div className="mt-2 text-[11px] text-emerald-400/90">
+                            Selfie confirmed
+                          </div>
+                        )}
 
                       {/* GPS row */}
                       {(hasLiveGps || (displayStatus === "checked_in" && shift.check_in_latitude)) && (

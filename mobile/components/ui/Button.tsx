@@ -92,7 +92,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent,
   },
   secondary: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.surfaceElevated,
     borderWidth: 1,
     borderColor: colors.border,
   },
@@ -138,7 +138,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   text_primary: {
-    color: colors.text,
+    color: colors.textInverse,
   },
   text_secondary: {
     color: colors.text,

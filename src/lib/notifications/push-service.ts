@@ -40,7 +40,11 @@ export type NotificationType =
   | "missed_call"
   | "agency_invitation"
   | "voice_room_started"
-  | "voice_room_speaker";
+  | "voice_room_speaker"
+  | "agency_opportunity"
+  | "request_awarded"
+  | "request_not_selected"
+  | "request_bid";
 
 // Expo push notification endpoint
 const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";

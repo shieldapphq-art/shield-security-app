@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -18,11 +19,11 @@ export default function Login() {
 
 function LoginSkeleton() {
   return (
-    <div className="flex min-h-screen">
-      <div className="hidden lg:flex lg:w-1/2 bg-gradient-to-br from-[#080a0f] via-[#0d1117] to-[#080a0f] items-center justify-center p-12">
+    <div className="-mt-16 flex min-h-screen">
+      <div className="hidden lg:flex lg:w-1/2 bg-[#070a10] items-center justify-center p-12">
         <div className="h-12 w-48 rounded-xl bg-white/10 animate-pulse" />
       </div>
-      <div className="flex-1 flex items-center justify-center p-6 lg:p-12">
+      <div className="flex-1 flex items-center justify-center bg-[#070a10] p-6 lg:p-12">
         <div className="w-full max-w-md space-y-6">
           <div className="h-10 w-24 rounded-lg bg-white/10 animate-pulse" />
           <div className="h-8 w-32 rounded bg-white/10 animate-pulse" />
@@ -112,11 +113,18 @@ function LoginContent() {
   }
 
   return (
-    <div className="flex min-h-screen">
+    <div className="marketing -mt-16 flex min-h-screen">
       {/* Left: Branding (desktop) */}
-      <div className="hidden lg:flex lg:w-1/2 flex-col justify-center px-12 xl:px-20 bg-gradient-to-br from-[#080a0f] via-[#0d1117] to-[#080a0f] relative overflow-hidden">
-        <div className="absolute inset-0 mesh-gradient opacity-60" />
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] rounded-full bg-[#00d4aa]/10 blur-[120px]" />
+      <div className="relative hidden overflow-hidden lg:flex lg:w-1/2 flex-col justify-center px-12 xl:px-20">
+        <Image
+          src="/marketing/hero-venue.jpg"
+          alt=""
+          fill
+          priority
+          sizes="50vw"
+          className="object-cover object-center opacity-30"
+        />
+        <div className="absolute inset-0 bg-gradient-to-br from-[#070a10]/80 via-[#070a10]/70 to-[#070a10]" />
         <motion.div
           className="relative z-10"
           initial={{ opacity: 0, x: -20 }}
@@ -124,21 +132,29 @@ function LoginContent() {
           transition={{ duration: 0.5 }}
         >
           <AuthBrandLink size="md" className="mb-16" />
-          <h1 className="font-display text-4xl xl:text-5xl font-bold text-white tracking-tight leading-tight">
+          <h1 className="font-display text-4xl xl:text-5xl font-semibold text-white tracking-tight leading-tight">
             Welcome back
           </h1>
-          <p className="mt-4 text-lg text-zinc-400 max-w-sm">
+          <p className="mt-4 text-lg text-white/60 max-w-sm">
             Sign in to manage your venue, shifts, and security team in one place.
           </p>
-          <div className="mt-10 flex flex-wrap gap-3">
-            <span className="px-4 py-2 rounded-full bg-white/5 border border-white/10 text-zinc-400 text-sm">Venues & security</span>
-            <span className="px-4 py-2 rounded-full bg-white/5 border border-white/10 text-zinc-400 text-sm">Verified staff</span>
+          <div className="mt-10 space-y-3">
+            {["Live cover at a glance", "Bookings, payments, and payouts", "Mission control for the night"].map(
+              (item) => (
+                <p key={item} className="flex items-center gap-3 text-sm text-white/55">
+                  <svg className="h-4 w-4 shrink-0 text-shield-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
+                  {item}
+                </p>
+              )
+            )}
           </div>
         </motion.div>
       </div>
 
       {/* Right: Form */}
-      <div className="flex-1 flex flex-col justify-center px-6 py-12 sm:px-10 lg:px-12 bg-[#080a0f]">
+      <div className="flex-1 flex flex-col justify-center px-6 py-24 sm:px-10 lg:px-12 bg-[#070a10]">
         <div className="w-full max-w-md mx-auto">
           {/* Logo (mobile) */}
           <AuthBrandLink size="sm" className="lg:hidden mb-10" />

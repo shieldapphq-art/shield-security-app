@@ -73,6 +73,7 @@ function DemoPlayer({ url, label }: { url: string; label: string }) {
 
 export function WaitlistForm({ kind, videoUrl }: WaitlistFormProps) {
   const [fullName, setFullName] = useState("");
+  const [organizationName, setOrganizationName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [role, setRole] = useState<BusinessRole>("venue");
@@ -106,6 +107,7 @@ export function WaitlistForm({ kind, videoUrl }: WaitlistFormProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           full_name: fullName,
+          organization_name: kind === "business" ? organizationName : null,
           email,
           phone,
           segment,
@@ -183,6 +185,24 @@ export function WaitlistForm({ kind, videoUrl }: WaitlistFormProps) {
           className="w-full rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-white placeholder-zinc-500 outline-none transition-colors focus:border-shield-400/60 focus:bg-white/[0.06]"
         />
       </div>
+
+      {kind === "business" && (
+        <div className="space-y-1.5">
+          <label htmlFor="wl-org" className="text-xs font-medium text-zinc-400">
+            {role === "venue" ? "Venue name" : "Agency name"}
+          </label>
+          <input
+            id="wl-org"
+            type="text"
+            autoComplete="organization"
+            required
+            value={organizationName}
+            onChange={(e) => setOrganizationName(e.target.value)}
+            placeholder={role === "venue" ? "The Vaults" : "Shield Security Ltd"}
+            className="w-full rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-white placeholder-zinc-500 outline-none transition-colors focus:border-shield-400/60 focus:bg-white/[0.06]"
+          />
+        </div>
+      )}
 
       <div className="space-y-1.5">
         <label htmlFor="wl-email" className="text-xs font-medium text-zinc-400">

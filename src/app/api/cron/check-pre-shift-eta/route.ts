@@ -127,7 +127,8 @@ export async function GET(request: NextRequest) {
         .single();
 
       // Venue-owned or agency-owned bookings both get travel-risk evaluation.
-      if (!booking?.venue_id && !(booking as { agency_id?: string | null } | null)?.agency_id) {
+      if (!booking) continue;
+      if (!booking.venue_id && !(booking as { agency_id?: string | null }).agency_id) {
         continue;
       }
 

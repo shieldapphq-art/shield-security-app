@@ -42,7 +42,12 @@ export async function checkNotifications(): Promise<NotificationsState> {
   if (!Device.isDevice) {
     // Simulators can't actually receive pushes but we still want to let
     // signup complete so devs aren't blocked.
-    return { granted: true, status: "granted" as const, token: null, blockedBySettings: false };
+    return {
+      granted: true,
+      status: Notifications.PermissionStatus.GRANTED,
+      token: null,
+      blockedBySettings: false,
+    };
   }
 
   const settings = await Notifications.getPermissionsAsync();
@@ -71,7 +76,12 @@ export async function checkNotifications(): Promise<NotificationsState> {
  */
 export async function requestNotifications(): Promise<NotificationsState> {
   if (!Device.isDevice) {
-    return { granted: true, status: "granted" as const, token: null, blockedBySettings: false };
+    return {
+      granted: true,
+      status: Notifications.PermissionStatus.GRANTED,
+      token: null,
+      blockedBySettings: false,
+    };
   }
 
   const existing = await Notifications.getPermissionsAsync();
@@ -117,10 +127,7 @@ export async function requestNotifications(): Promise<NotificationsState> {
 export async function checkLocation(): Promise<LocationState> {
   const fg = await Location.getForegroundPermissionsAsync();
   if (fg.status !== "granted") {
-    return {
-      level: "denied",
-      blockedBySettings: !fg.canAskAgain && fg.status !== "granted",
-    };
+    return { level: "denied", blockedBySettings: !fg.canAskAgain };
   }
 
   const bg = await Location.getBackgroundPermissionsAsync();
@@ -128,10 +135,7 @@ export async function checkLocation(): Promise<LocationState> {
     return { level: "always", blockedBySettings: false };
   }
 
-  return {
-    level: "while_using",
-    blockedBySettings: !bg.canAskAgain && bg.status !== "granted",
-  };
+  return { level: "while_using", blockedBySettings: !bg.canAskAgain };
 }
 
 /**

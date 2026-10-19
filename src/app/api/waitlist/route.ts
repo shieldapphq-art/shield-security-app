@@ -26,6 +26,7 @@ export async function POST(request: Request) {
 
   let body: {
     full_name?: unknown;
+    organization_name?: unknown;
     email?: unknown;
     phone?: unknown;
     segment?: unknown;
@@ -40,6 +41,8 @@ export async function POST(request: Request) {
   }
 
   const fullName = typeof body.full_name === "string" ? body.full_name.trim() : "";
+  const organizationName =
+    typeof body.organization_name === "string" ? body.organization_name.trim() : "";
   const email = typeof body.email === "string" ? body.email.trim() : "";
   const phoneRaw = typeof body.phone === "string" ? body.phone : "";
   const segment = typeof body.segment === "string" ? body.segment : "";
@@ -65,6 +68,19 @@ export async function POST(request: Request) {
   if (!SEGMENTS.includes(segment as Segment)) {
     return NextResponse.json({ error: "Invalid segment" }, { status: 400 });
   }
+  if (segment === "venue" || segment === "agency") {
+    if (!organizationName || organizationName.length > 160) {
+      return NextResponse.json(
+        {
+          error:
+            segment === "venue"
+              ? "Please enter your venue name"
+              : "Please enter your agency name",
+        },
+        { status: 400 },
+      );
+    }
+  }
 
   const supabase = createClient(url, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -73,6 +89,7 @@ export async function POST(request: Request) {
   const { error } = await supabase.from("waitlist_leads").insert({
     segment,
     full_name: fullName,
+    organization_name: organizationName || null,
     email,
     phone,
     source,

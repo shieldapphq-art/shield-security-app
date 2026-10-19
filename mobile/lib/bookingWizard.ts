@@ -63,10 +63,27 @@ export function buildRotaLines(dates: Date[], startTime: Date, endTime: Date, ho
   }));
 }
 
+/** Minutes since local midnight for a Date (ignores calendar day). */
+export function minutesSinceMidnight(d: Date): number {
+  return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
+}
+
+/**
+ * Daily shift length in hours from clock times only.
+ * Overnight shifts (e.g. 22:00→06:00) wrap by +24h.
+ * Ignores the calendar date on the Date objects — iOS time pickers often leave
+ * mismatched days on From/Until, which previously produced nonsense like 28h
+ * for a 4h same-day slot.
+ */
 export function shiftHours(startTime: Date, endTime: Date): number {
-  let hours = (endTime.getTime() - startTime.getTime()) / 3_600_000;
+  let hours = (minutesSinceMidnight(endTime) - minutesSinceMidnight(startTime)) / 60;
   if (hours <= 0) hours += 24;
   return hours;
+}
+
+/** Keep only the clock time on a fixed reference day (avoids picker date drift). */
+export function withClockTime(source: Date): Date {
+  return new Date(2000, 0, 1, source.getHours(), source.getMinutes(), source.getSeconds(), 0);
 }
 
 export type RoleSelection = { roleId: string; count: number | ""; rate: number | "" };

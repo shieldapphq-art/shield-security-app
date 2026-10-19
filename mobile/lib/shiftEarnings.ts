@@ -15,6 +15,11 @@ export function shiftHasRecordedWork(shift: ShiftPayInput): boolean {
   return Boolean(shift.actual_start) || shift.status === "checked_out";
 }
 
+/** Finished shifts only — earnings / completed counts must not include in-progress. */
+export function shiftIsFullyCompleted(shift: ShiftPayInput): boolean {
+  return shift.status === "checked_out";
+}
+
 export function computeShiftPay(shift: ShiftPayInput): {
   hours: number;
   pay: number;

@@ -1,14 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
-import { createServerClient } from "@supabase/ssr";
 import { sendPushNotification } from "@/lib/notifications/push-service";
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-const supabaseAdmin = createClient(
-  supabaseUrl,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-);
 // Internal-server-to-server token for trusted callers (cron, webhooks). NEVER
 // expose this to the client. The previous implementation accepted the Supabase
 // service role key in the `x-service-key` header, which leaked the key on every
@@ -18,35 +10,18 @@ const internalApiSecret = process.env.INTERNAL_API_SECRET;
 async function authorize(request: NextRequest): Promise<NextResponse | null> {
   const authHeader = request.headers.get("authorization");
 
-  // Server-to-server: bearer the internal secret.
-  if (
-    internalApiSecret &&
-    authHeader === `Bearer ${internalApiSecret}`
-  ) {
+  // Server-to-server only: bearer the internal secret. There is deliberately
+  // no user-authenticated path — this route can push to ANY userId, so letting
+  // arbitrary logged-in users call it enabled phishing/spam pushes. All
+  // in-app notification sends go through sendPushNotification() server-side.
+  if (internalApiSecret && authHeader === `Bearer ${internalApiSecret}`) {
     return null;
   }
-
-  // User-authenticated path: the caller must be a real, signed-in user (the
-  // push-service itself enforces that the target userId has a valid push token,
-  // so the worst-case is a logged-in user spamming themselves or another known
-  // user; rate limiting upstream covers that).
-  const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
-    cookies: {
-      getAll() {
-        return request.cookies
-          .getAll()
-          .map((c) => ({ name: c.name, value: c.value }));
-      },
-      setAll() {},
-    },
-  });
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!internalApiSecret) {
+    console.error("[notifications/send] INTERNAL_API_SECRET not set — refusing all calls");
+    return NextResponse.json({ error: "Not configured" }, { status: 503 });
   }
-  return null;
+  return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 }
 
 export async function POST(request: NextRequest) {

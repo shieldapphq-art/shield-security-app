@@ -6,6 +6,7 @@ import { isWithinGeofence, type GeofenceCheckResult } from "@/lib/geo/polygon";
 import { sendPushNotification } from "@/lib/notifications/push-service";
 import { applyLateCheckInPenalty } from "@/lib/shifts/shieldScoreEvents";
 import { recordShiftPaymentAndCompleteBooking } from "@/lib/shifts/finalizeShiftWork";
+import { assertAccountApproved } from "@/lib/auth/requireAdmin";
 
 function maxCheckInDistanceM(): number {
   const n = Number(process.env.CHECK_IN_MAX_DISTANCE_METERS);
@@ -79,7 +80,7 @@ export async function POST(request: NextRequest) {
   }
 
   const body = await request.json();
-  const { shift_id, action, latitude, longitude, auto, mocked } = body as {
+  const { shift_id, action, latitude, longitude, auto, mocked, selfie_path } = body as {
     shift_id: string;
     action: "check_in" | "check_out";
     latitude: number;
@@ -87,6 +88,8 @@ export async function POST(request: NextRequest) {
     auto?: boolean;
     /** Device reported the fix as a mock/fake location (Android). */
     mocked?: boolean;
+    /** Storage path in check-in-selfies bucket when booking uses selfie check-in. */
+    selfie_path?: string;
   };
 
   if (!shift_id || !action || latitude == null || longitude == null) {
@@ -121,11 +124,24 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const reviewBlock = await assertAccountApproved("personnel", personnel.id);
+  if (reviewBlock) {
+    return NextResponse.json(reviewBlock, { status: 403 });
+  }
+
   const { data: bookingRow } = await supabaseAdmin
     .from("bookings")
-    .select("venue_id, venue_location_id, site_latitude, site_longitude, site_label")
+    .select(
+      "venue_id, venue_location_id, site_latitude, site_longitude, site_label, check_in_method, event_name",
+    )
     .eq("id", shift.booking_id)
     .single();
+
+  const checkInMethod =
+    (bookingRow as { check_in_method?: string | null } | null)?.check_in_method ===
+    "selfie"
+      ? "selfie"
+      : "geofence";
 
   let venueLat: number | null = null;
   let venueLon: number | null = null;
@@ -262,8 +278,43 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Reject faked GPS — a mocked fix can't prove the guard is on-site.
-    if (mocked === true) {
+    // Selfie bookings must use the camera path — geofence auto check-in is off.
+    if (checkInMethod === "selfie" && auto === true) {
+      return NextResponse.json(
+        {
+          error:
+            "This booking uses selfie check-in. Open the shift and take a photo to check in.",
+          selfie_required: true,
+          check_in_method: "selfie",
+        },
+        { status: 422 },
+      );
+    }
+
+    const selfiePath =
+      typeof selfie_path === "string" && selfie_path.trim()
+        ? selfie_path.trim()
+        : null;
+
+    if (checkInMethod === "selfie") {
+      if (!selfiePath) {
+        return NextResponse.json(
+          {
+            error: "This booking requires a check-in selfie. Take a photo at the venue to continue.",
+            selfie_required: true,
+            check_in_method: "selfie",
+          },
+          { status: 422 },
+        );
+      }
+      // Path must belong to this guard's auth folder.
+      if (!selfiePath.startsWith(`${user.id}/`)) {
+        return NextResponse.json({ error: "Invalid selfie path" }, { status: 400 });
+      }
+    }
+
+    // Reject faked GPS for geofence bookings — a mocked fix can't prove on-site.
+    if (checkInMethod === "geofence" && mocked === true) {
       return NextResponse.json(
         {
           error:
@@ -275,7 +326,7 @@ export async function POST(request: NextRequest) {
     }
 
     const geo = evaluateGeofence();
-    if (geo.mode !== "none" && !geo.inside) {
+    if (checkInMethod === "geofence" && geo.mode !== "none" && !geo.inside) {
       return geofenceFailureResponse(geo, "check_in");
     }
 
@@ -302,6 +353,17 @@ export async function POST(request: NextRequest) {
       cover_unfilled_at: null,
       dispatcher_status: "none",
       is_urgent: false,
+      ...(checkInMethod === "selfie" && selfiePath
+        ? {
+            check_in_selfie_path: selfiePath,
+            check_in_selfie_review_status: "pending",
+            check_in_selfie_reviewed_at: null,
+          }
+        : {
+            check_in_selfie_path: null,
+            check_in_selfie_review_status: null,
+            check_in_selfie_reviewed_at: null,
+          }),
     };
     const minimalPatch: Record<string, unknown> = {
       status: "checked_in",
@@ -309,6 +371,13 @@ export async function POST(request: NextRequest) {
       check_in_latitude: latitude,
       check_in_longitude: longitude,
       updated_at: now,
+      ...(checkInMethod === "selfie" && selfiePath
+        ? {
+            check_in_selfie_path: selfiePath,
+            check_in_selfie_review_status: "pending",
+            check_in_selfie_reviewed_at: null,
+          }
+        : {}),
     };
 
     let upErr: any = null;
@@ -335,6 +404,17 @@ export async function POST(request: NextRequest) {
 
     await postStatusToMissionControl(shift, personnel, "checked_in");
 
+    if (checkInMethod === "selfie") {
+      await notifyVenueSelfieCheckIn({
+        shiftId: shift_id,
+        bookingId: shift.booking_id,
+        personnelName: personnel.display_name || "Guard",
+        eventName:
+          (bookingRow as { event_name?: string | null } | null)?.event_name ??
+          "your booking",
+      });
+    }
+
     const lateMs = Date.now() - new Date(shift.scheduled_start).getTime();
     const lateMinutes = Math.floor(lateMs / (60 * 1000));
     if (lateMinutes >= 15) {
@@ -353,7 +433,9 @@ export async function POST(request: NextRequest) {
       distance_meters: geo.distanceMeters,
       max_distance_meters: geo.allowedMeters,
       geofence_mode: geo.mode,
-      geofence_skipped: geo.mode === "none",
+      geofence_skipped: checkInMethod === "selfie" || geo.mode === "none",
+      check_in_method: checkInMethod,
+      selfie_review_pending: checkInMethod === "selfie",
     });
   }
 
@@ -524,6 +606,63 @@ async function notifyVenueAttendanceConfirmation(params: {
     body,
     data: {
       reminder_kind: "venue_attendance_confirmation",
+      shift_id: shiftId,
+      booking_id: bookingId,
+      action: "open_live_checkin",
+    },
+  });
+}
+
+async function notifyVenueSelfieCheckIn(params: {
+  shiftId: string;
+  bookingId: string;
+  personnelName: string;
+  eventName: string;
+}): Promise<void> {
+  const { shiftId, bookingId, personnelName, eventName } = params;
+
+  const { data: booking } = await supabaseAdmin
+    .from("bookings")
+    .select("id, event_name, venue_id")
+    .eq("id", bookingId)
+    .single();
+
+  if (!booking?.venue_id) return;
+
+  const { data: venue } = await supabaseAdmin
+    .from("venues")
+    .select("id, user_id")
+    .eq("id", booking.venue_id)
+    .single();
+
+  const venueUserId =
+    (venue as { user_id?: string | null } | null)?.user_id ?? null;
+  if (!venueUserId) return;
+
+  const title = "Selfie check-in — confirm match";
+  const body = `${personnelName} checked in to "${booking.event_name || eventName}" with a photo. Confirm it matches, or reject to undo check-in.`;
+
+  await supabaseAdmin.from("notifications").insert({
+    user_id: venueUserId,
+    type: "shift",
+    title,
+    body,
+    data: {
+      type: "venue_selfie_checkin_review",
+      shift_id: shiftId,
+      booking_id: bookingId,
+      action: "open_live_checkin",
+    },
+    is_read: false,
+  } as any);
+
+  await sendPushNotification({
+    userId: venueUserId,
+    type: "shift_reminder",
+    title,
+    body,
+    data: {
+      reminder_kind: "venue_selfie_checkin_review",
       shift_id: shiftId,
       booking_id: bookingId,
       action: "open_live_checkin",

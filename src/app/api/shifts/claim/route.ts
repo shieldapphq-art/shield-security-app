@@ -16,6 +16,7 @@ import {
   isPersonnelPayoutReady,
   PAYOUT_SETUP_REQUIRED_MESSAGE,
 } from "@/lib/shifts/payoutReadiness";
+import { assertAccountApproved } from "@/lib/auth/requireAdmin";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
@@ -113,6 +114,12 @@ export async function POST(request: NextRequest) {
         { status: 404 },
       );
     }
+
+    const reviewBlock = await assertAccountApproved("personnel", personnel.id);
+    if (reviewBlock) {
+      return NextResponse.json(reviewBlock, { status: 403 });
+    }
+
     // Verification lookup and shift lookup are independent — fire in parallel
     // to shave one round-trip off the hot path.
     const [verifRes, shiftRes] = await Promise.all([

@@ -14,6 +14,12 @@ const adminApiSecret = process.env.ADMIN_API_SECRET;
  * Returns null on success, NextResponse on failure.
  */
 async function requireAdmin(request: NextRequest): Promise<NextResponse | null> {
+  // Debug/ops tooling only — hard-disabled in production so this service-role
+  // data dump can never be reached on the live site, even by admins.
+  if (process.env.NODE_ENV === "production") {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
   const authHeader = request.headers.get("authorization");
   if (
     adminApiSecret &&

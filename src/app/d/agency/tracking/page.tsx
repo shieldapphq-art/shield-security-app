@@ -225,7 +225,7 @@ export default function GpsHistoryPage() {
                 {summaries.map((s) => (
                   <Link
                     key={s.shiftId}
-                    href={`/d/agency/tracking/${s.personnelId}?shift=${s.shiftId}`}
+                    href={`/d/agency/tracking/shift/${s.shiftId}`}
                     className={`block p-4 transition hover:bg-white/[0.03] ${
                       selectedShiftId === s.shiftId ? "bg-shield-500/10" : ""
                     }`}

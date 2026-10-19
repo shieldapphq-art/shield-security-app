@@ -63,7 +63,7 @@ export function VenueInvoices() {
       invoiceNumber: inv.number,
       issueDate: inv.created_at,
       dueDate: inv.due_date ?? inv.created_at,
-      from: { name: "Shield Security", email: "billing@shield-security.app" },
+      from: { name: "Shield Security", email: "billing@shieldhq.co.uk" },
       to: { name: venueName },
       items: (inv.line_items ?? []).map((li) => ({
         description: li.description || "Security shift",

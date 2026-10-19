@@ -28,14 +28,18 @@ import {
   notificationRoute,
   sortNotifications,
   timeAgo,
+  type AttentionAudience,
 } from "../../lib/agency/attentionInbox";
 
 export function AttentionInboxList({
   userId,
+  audience = "agency",
   pollMs = 20_000,
   compact = false,
 }: {
   userId: string;
+  /** Who is reading — drives tap destinations (agency live vs venue live). */
+  audience?: AttentionAudience;
   pollMs?: number;
   compact?: boolean;
 }) {
@@ -71,20 +75,32 @@ export function AttentionInboxList({
     return sortNotifications(base);
   }, [items, filter]);
 
-  const onPress = useCallback(async (n: AgencyNotification) => {
-    if (!n.is_read) {
-      setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, is_read: true } : x)));
-      await markNotificationRead(n.id);
-    }
-    const route = notificationRoute(n);
-    if (route) router.push(route as never);
-  }, []);
+  const onPress = useCallback(
+    async (n: AgencyNotification) => {
+      if (!n.is_read) {
+        setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, is_read: true } : x)));
+        await markNotificationRead(n.id);
+      }
+      const route = notificationRoute(n, audience);
+      if (route) router.push(route as never);
+    },
+    [audience],
+  );
 
   const markAll = useCallback(async () => {
     if (unreadIds.length === 0) return;
     setItems((prev) => prev.map((n) => ({ ...n, is_read: true })));
     await markAllNotificationsRead(unreadIds);
   }, [unreadIds]);
+
+  const emptyBody =
+    audience === "venue"
+      ? filter === "unread"
+        ? "SOS alerts, late arrivals, and attendance confirmations will appear here."
+        : "Alerts about your bookings and door staff will show up as they happen."
+      : filter === "unread"
+        ? "SOS alerts, cover gaps, and attendance confirmations will appear here."
+        : "Alerts about your shifts and staff will show up as they happen.";
 
   if (loading) {
     return (
@@ -119,11 +135,7 @@ export function AttentionInboxList({
       {visible.length === 0 ? (
         <AgencyEmptyState
           title={filter === "unread" ? "You're all caught up" : "Nothing here yet"}
-          body={
-            filter === "unread"
-              ? "SOS alerts, cover gaps, and attendance confirmations will appear here."
-              : "Alerts about your shifts and staff will show up as they happen."
-          }
+          body={emptyBody}
         />
       ) : (
         visible.map((n) => {

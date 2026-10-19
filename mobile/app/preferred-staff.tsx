@@ -172,7 +172,10 @@ export default function PreferredStaffScreen() {
           <View style={s.emptyCard}>
             <Text style={{ fontSize: 28 }}>👥</Text>
             <Text style={s.emptyTitle}>No staff found</Text>
-            <Text style={s.emptySub}>Guards who work your events will appear here</Text>
+            <Text style={s.emptySub}>Guards who work your events will appear here. Scout the network to star regulars now.</Text>
+            <TouchableOpacity style={s.findCta} onPress={() => router.push("/venue/find-staff")} activeOpacity={0.85}>
+              <Text style={s.findCtaText}>Find staff</Text>
+            </TouchableOpacity>
           </View>
         ) : (
           filtered.map((row) => {
@@ -248,6 +251,8 @@ const s = StyleSheet.create({
   emptyCard: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, padding: spacing.xl, alignItems: "center", gap: spacing.xs, marginTop: spacing.md },
   emptyTitle: { ...typography.body, color: colors.text, fontWeight: "600" },
   emptySub: { ...typography.caption, color: colors.textMuted, textAlign: "center" },
+  findCta: { marginTop: spacing.md, backgroundColor: colors.accent, paddingHorizontal: spacing.xl, paddingVertical: spacing.sm + 2, borderRadius: radius.md },
+  findCtaText: { ...typography.label, color: colors.textInverse, fontWeight: "800" },
 
   card: { flexDirection: "row", alignItems: "center", backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, padding: spacing.md, marginBottom: spacing.sm },
   avatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(45,212,191,0.12)", alignItems: "center", justifyContent: "center", marginRight: spacing.md },

@@ -1,0 +1,28 @@
+{
+  "createdAt": "2026-09-09T02:12:47.483Z",
+  "base": "http://localhost:3000",
+  "videos": [
+    {
+      "path": "/Users/aliparsi99/security app/docs/waitlist-demos/guard-demo.mp4",
+      "duration": 63.733333,
+      "size": 1667425
+    },
+    {
+      "path": "/Users/aliparsi99/security app/docs/waitlist-demos/venue-demo.mp4",
+      "duration": 62.933333,
+      "size": 1561078
+    },
+    {
+      "path": "/Users/aliparsi99/security app/docs/waitlist-demos/agency-demo.mp4",
+      "duration": 69.4,
+      "size": 1616609
+    },
+    {
+      "path": "/Users/aliparsi99/security app/docs/waitlist-demos/business-demo.mp4",
+      "duration": 82.366667,
+      "size": 1957287
+    }
+  ],
+  "blockers": [],
+  "note": "Captions/title burned via Playwright DOM overlay; ffmpeg converts webm→h264 yuv420p."
+}

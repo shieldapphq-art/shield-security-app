@@ -24,9 +24,9 @@ async function getAuthUserId(request: NextRequest): Promise<string | null> {
   try {
     const sb = await createServerClient();
     const {
-      data: { session },
-    } = await sb.auth.getSession();
-    return session?.user?.id ?? null;
+      data: { user },
+    } = await sb.auth.getUser();
+    return user?.id ?? null;
   } catch {
     return null;
   }

@@ -56,9 +56,11 @@ export function UnreadMessagesProvider({ children }: { children: React.ReactNode
   // Initialize user
   useEffect(() => {
     if (!supabase) return;
+    // Capture the non-null client — narrowing doesn't survive into closures.
+    const sb = supabase;
 
     const init = async () => {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { user } } = await sb.auth.getUser();
       if (user) {
         setUserId(user.id);
       }

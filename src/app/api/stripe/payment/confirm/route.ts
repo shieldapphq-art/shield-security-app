@@ -75,6 +75,22 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Ownership check: only the payer of this transaction may confirm it.
+    // Without this, any logged-in user who learns a payment_intent_id could
+    // mark someone else's booking as paid.
+    const { data: transaction } = await supabaseAdmin
+      .from("transactions")
+      .select("id, payer_id")
+      .eq("stripe_payment_intent_id", payment_intent_id)
+      .maybeSingle();
+
+    if (!transaction) {
+      return NextResponse.json({ error: "Transaction not found" }, { status: 404 });
+    }
+    if (transaction.payer_id !== user.id) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
     // Update transaction status to succeeded (using admin to bypass RLS)
     const { error: updateError } = await supabaseAdmin
       .from("transactions")
@@ -82,7 +98,7 @@ export async function POST(request: NextRequest) {
         status: "succeeded",
         stripe_charge_id: paymentIntent.latest_charge as string,
       })
-      .eq("stripe_payment_intent_id", payment_intent_id);
+      .eq("id", transaction.id);
 
     if (updateError) {
       console.error("Failed to update transaction:", updateError);

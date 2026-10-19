@@ -54,6 +54,8 @@ export function guestPreviewRole(
   if (!isGuestDashboardAccessAllowed()) return null;
   if (!cookieValue) return null;
 
-  const valid: Role[] = ["venue", "personnel", "agency", "admin"];
+  // Never "admin": the admin shell must require a real authenticated admin,
+  // even in demo builds.
+  const valid: Role[] = ["venue", "personnel", "agency"];
   return valid.includes(cookieValue as Role) ? (cookieValue as Role) : null;
 }

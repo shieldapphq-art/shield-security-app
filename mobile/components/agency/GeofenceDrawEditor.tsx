@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import {
+  Alert,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Mapbox, { MAP_STYLE, boundsFor } from "../../lib/mapbox";
 import { colors, typography, spacing, radius } from "../../theme";
 import {
@@ -17,19 +27,19 @@ import {
 const MAX_REASONABLE_AREA_SQM = 5_000_000;
 const DRAWN_COLOR = "#a78bfa";
 
-type DrawFeature = GeoJSON.Feature<GeoJSON.Point>;
-
 /**
- * Tap-to-draw geofence editor for React Native — mirrors web GeofenceEditor
- * without Mapbox GL Draw. Tap the map to place corners; finish when you have
- * at least three points.
+ * Mobile-friendly geofence editor.
+ *
+ * Drawing opens a full-screen map (avoids fighting the parent ScrollView),
+ * places corners via a fixed crosshair + "Add corner" (no tap-vs-pan conflict),
+ * and lets you drag vertices to fine-tune before confirming.
  */
 export function GeofenceDrawEditor({
   lat,
   lng,
   value,
   onChange,
-  height = 300,
+  height = 280,
   disabled,
 }: {
   lat: number;
@@ -39,103 +49,25 @@ export function GeofenceDrawEditor({
   height?: number;
   disabled?: boolean;
 }) {
-  const cameraRef = useRef<Mapbox.Camera>(null);
-  const [drawing, setDrawing] = useState(false);
-  const [draftPoints, setDraftPoints] = useState<LngLat[]>([]);
-
+  const [editorOpen, setEditorOpen] = useState(false);
   const hasPin = Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0;
-  const displayPolygon = drawing ? ringFromPoints(draftPoints) : value;
-  const areaSqm = displayPolygon ? polygonAreaSqMeters(displayPolygon) : 0;
+  const areaSqm = value ? polygonAreaSqMeters(value) : 0;
   const oversized = areaSqm > MAX_REASONABLE_AREA_SQM;
 
-  const center = useMemo((): [number, number] => {
-    const c = displayPolygon ? polygonCentroid(displayPolygon) : null;
+  const previewCenter = useMemo((): [number, number] => {
+    const c = value ? polygonCentroid(value) : null;
     if (c) return [c.lng, c.lat];
     return [lng, lat];
-  }, [displayPolygon, lat, lng]);
+  }, [value, lat, lng]);
 
-  const fit = useMemo(() => {
-    const ring = outerRing(displayPolygon);
+  const previewFit = useMemo(() => {
+    const ring = outerRing(value);
     const pts = ring ? ring.map(([x, y]) => ({ lat: y, lng: x })) : [{ lat, lng }];
     return boundsFor(pts);
-  }, [displayPolygon, lat, lng]);
+  }, [value, lat, lng]);
 
-  useEffect(() => {
-    if (!fit || drawing) return;
-    cameraRef.current?.fitBounds(fit.ne, fit.sw, 48, 0);
-  }, [fit, drawing]);
-
-  const startDrawing = useCallback(() => {
+  const previewFeature: GeoJSON.FeatureCollection | null = useMemo(() => {
     const ring = outerRing(value);
-    const open = ring && ring.length > 1 ? ring.slice(0, -1) : [];
-    setDraftPoints(open);
-    setDrawing(true);
-  }, [value]);
-
-  const onMapPress = useCallback(
-    (feature: DrawFeature) => {
-      if (!drawing || disabled) return;
-      const coords = feature.geometry?.coordinates;
-      if (!coords || coords.length < 2) return;
-      setDraftPoints((prev) => [...prev, [coords[0], coords[1]]]);
-    },
-    [drawing, disabled],
-  );
-
-  const undoPoint = () => setDraftPoints((prev) => prev.slice(0, -1));
-
-  const finishDrawing = () => {
-    const poly = ringFromPoints(draftPoints);
-    if (!poly) {
-      Alert.alert("Need more points", "Tap at least three corners around your site, then tap Finish.");
-      return;
-    }
-    onChange(poly);
-    setDrawing(false);
-    setDraftPoints([]);
-  };
-
-  const cancelDrawing = () => {
-    setDrawing(false);
-    setDraftPoints([]);
-  };
-
-  const clearBoundary = () => {
-    onChange(null);
-    setDrawing(false);
-    setDraftPoints([]);
-  };
-
-  const applyStarter = () => {
-    const square = squarePolygonAround(lat, lng, 60);
-    onChange(square);
-    setDrawing(false);
-    setDraftPoints([]);
-  };
-
-  const applyLarge = () => {
-    const square = squarePolygonAround(lat, lng, 100);
-    onChange(square);
-    setDrawing(false);
-    setDraftPoints([]);
-  };
-
-  const draftLine: GeoJSON.FeatureCollection | null = useMemo(() => {
-    if (draftPoints.length < 2) return null;
-    return {
-      type: "FeatureCollection",
-      features: [
-        {
-          type: "Feature",
-          properties: {},
-          geometry: { type: "LineString", coordinates: draftPoints },
-        },
-      ],
-    };
-  }, [draftPoints]);
-
-  const polygonFeature: GeoJSON.FeatureCollection | null = useMemo(() => {
-    const ring = outerRing(displayPolygon);
     if (!ring) return null;
     return {
       type: "FeatureCollection",
@@ -147,78 +79,73 @@ export function GeofenceDrawEditor({
         },
       ],
     };
-  }, [displayPolygon]);
+  }, [value]);
 
-  const vertexFeatures: GeoJSON.FeatureCollection | null = useMemo(() => {
-    if (!drawing || draftPoints.length === 0) return null;
-    return {
-      type: "FeatureCollection",
-      features: draftPoints.map((p, i) => ({
-        type: "Feature" as const,
-        properties: { index: i },
-        geometry: { type: "Point" as const, coordinates: p },
-      })),
-    };
-  }, [drawing, draftPoints]);
+  const previewCameraRef = useRef<Mapbox.Camera>(null);
+
+  useEffect(() => {
+    if (!previewFit) return;
+    previewCameraRef.current?.fitBounds(previewFit.ne, previewFit.sw, 36, 0);
+  }, [previewFit]);
+
+  const applyStarter = (halfMeters: number) => {
+    if (disabled || !hasPin) return;
+    onChange(squarePolygonAround(lat, lng, halfMeters));
+  };
+
+  const clearBoundary = () => {
+    if (disabled) return;
+    onChange(null);
+  };
+
+  const openEditor = () => {
+    if (disabled || !hasPin) return;
+    setEditorOpen(true);
+  };
 
   if (!hasPin) {
     return (
       <View style={[styles.placeholder, { height }]}>
-        <Text style={styles.placeholderText}>Set the check-in pin first, then draw the on-site boundary.</Text>
+        <Text style={styles.placeholderText}>
+          Set the check-in pin first, then draw the on-site boundary.
+        </Text>
       </View>
     );
   }
 
   return (
     <View style={styles.wrap}>
+      <Text style={styles.sectionLabel}>On-site boundary</Text>
+      <Text style={styles.sectionHint}>
+        Guards inside this zone count as on-site at check-in. Draw the building / site outline, or use a quick size.
+      </Text>
+
       <View style={[styles.mapBox, { height }]}>
         <Mapbox.MapView
           style={StyleSheet.absoluteFill}
           styleURL={MAP_STYLE}
-          scrollEnabled={drawing}
-          zoomEnabled={!drawing}
+          scrollEnabled={false}
+          zoomEnabled={false}
           rotateEnabled={false}
           pitchEnabled={false}
-          gestureSettings={{ doubleTapToZoomInEnabled: !drawing, quickZoomEnabled: !drawing }}
-          onPress={onMapPress}
+          attributionEnabled={false}
+          logoEnabled={false}
+          compassEnabled={false}
         >
           <Mapbox.Camera
-            ref={cameraRef}
+            ref={previewCameraRef}
             defaultSettings={{
-              centerCoordinate: center,
-              zoomLevel: fit ? 15.5 : 16,
+              centerCoordinate: previewCenter,
+              zoomLevel: 16,
             }}
           />
 
-          {polygonFeature ? (
-            <Mapbox.ShapeSource id="geofence-draw-poly" shape={polygonFeature}>
-              <Mapbox.FillLayer id="geofence-draw-fill" style={{ fillColor: DRAWN_COLOR, fillOpacity: 0.18 }} />
+          {previewFeature ? (
+            <Mapbox.ShapeSource id="geofence-preview-poly" shape={previewFeature}>
+              <Mapbox.FillLayer id="geofence-preview-fill" style={{ fillColor: DRAWN_COLOR, fillOpacity: 0.2 }} />
               <Mapbox.LineLayer
-                id="geofence-draw-line"
+                id="geofence-preview-line"
                 style={{ lineColor: DRAWN_COLOR, lineWidth: 2.5, lineJoin: "round" }}
-              />
-            </Mapbox.ShapeSource>
-          ) : null}
-
-          {draftLine ? (
-            <Mapbox.ShapeSource id="geofence-draft-line" shape={draftLine}>
-              <Mapbox.LineLayer
-                id="geofence-draft-line-layer"
-                style={{ lineColor: colors.accent, lineWidth: 2, lineDasharray: [2, 2] }}
-              />
-            </Mapbox.ShapeSource>
-          ) : null}
-
-          {vertexFeatures ? (
-            <Mapbox.ShapeSource id="geofence-vertices" shape={vertexFeatures}>
-              <Mapbox.CircleLayer
-                id="geofence-vertex-dots"
-                style={{
-                  circleRadius: 6,
-                  circleColor: colors.accent,
-                  circleStrokeWidth: 2,
-                  circleStrokeColor: "#fff",
-                }}
               />
             </Mapbox.ShapeSource>
           ) : null}
@@ -228,42 +155,289 @@ export function GeofenceDrawEditor({
           </Mapbox.MarkerView>
         </Mapbox.MapView>
 
-        <View style={styles.hintCard} pointerEvents="none">
-          <Text style={styles.hintTitle}>On-site boundary</Text>
-          <Text style={styles.hintBody}>
-            {drawing
-              ? `Tap corners around your site (${draftPoints.length} point${draftPoints.length === 1 ? "" : "s"}). Need at least 3 to finish.`
-              : isValidPolygon(value)
-                ? "Guards inside this zone count as on-site at check-in."
-                : "Draw a custom shape or use a starter zone. Without one, a 100 m radius applies."}
-          </Text>
-          {oversized ? (
-            <Text style={styles.warn}>
-              Very large zone ({(areaSqm / 1_000_000).toFixed(1)} km²) — double-check it only covers your site.
-            </Text>
-          ) : null}
-        </View>
+        {!isValidPolygon(value) ? (
+          <View style={styles.emptyOverlay} pointerEvents="none">
+            <Text style={styles.emptyOverlayText}>No custom boundary yet</Text>
+            <Text style={styles.emptyOverlaySub}>Without one, a 100 m radius applies</Text>
+          </View>
+        ) : null}
       </View>
 
+      {oversized ? (
+        <Text style={styles.warn}>
+          Very large zone ({(areaSqm / 1_000_000).toFixed(1)} km²) — double-check it only covers your site.
+        </Text>
+      ) : null}
+
       <View style={styles.toolbar}>
-        {drawing ? (
-          <>
-            <ToolBtn label="Undo" onPress={undoPoint} disabled={draftPoints.length === 0 || disabled} />
-            <ToolBtn label="Finish" onPress={finishDrawing} primary disabled={draftPoints.length < 3 || disabled} />
-            <ToolBtn label="Cancel" onPress={cancelDrawing} disabled={disabled} />
-          </>
-        ) : (
-          <>
-            <ToolBtn label="Draw on map" onPress={startDrawing} primary disabled={disabled} />
-            <ToolBtn label="~120 m" onPress={applyStarter} disabled={disabled} />
-            <ToolBtn label="~200 m" onPress={applyLarge} disabled={disabled} />
-            {isValidPolygon(value) ? (
-              <ToolBtn label="Clear" onPress={clearBoundary} disabled={disabled} warn />
-            ) : null}
-          </>
-        )}
+        <ToolBtn
+          label={isValidPolygon(value) ? "Edit on map" : "Draw on map"}
+          onPress={openEditor}
+          primary
+          disabled={disabled}
+        />
+        <ToolBtn label="~120 m" onPress={() => applyStarter(60)} disabled={disabled} />
+        <ToolBtn label="~200 m" onPress={() => applyStarter(100)} disabled={disabled} />
+        {isValidPolygon(value) ? (
+          <ToolBtn label="Clear" onPress={clearBoundary} disabled={disabled} warn />
+        ) : null}
       </View>
+
+      <GeofenceDrawModal
+        visible={editorOpen}
+        lat={lat}
+        lng={lng}
+        initial={value}
+        onCancel={() => setEditorOpen(false)}
+        onConfirm={(poly) => {
+          onChange(poly);
+          setEditorOpen(false);
+        }}
+      />
     </View>
+  );
+}
+
+function GeofenceDrawModal({
+  visible,
+  lat,
+  lng,
+  initial,
+  onCancel,
+  onConfirm,
+}: {
+  visible: boolean;
+  lat: number;
+  lng: number;
+  initial: GeoJsonPolygon | null;
+  onCancel: () => void;
+  onConfirm: (polygon: GeoJsonPolygon) => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const mapRef = useRef<Mapbox.MapView>(null);
+  const cameraRef = useRef<Mapbox.Camera>(null);
+  const [points, setPoints] = useState<LngLat[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  // Seed draft from existing polygon when the modal opens.
+  useEffect(() => {
+    if (!visible) return;
+    const ring = outerRing(initial);
+    const open = ring && ring.length > 1 ? ring.slice(0, -1) : [];
+    setPoints(open);
+    setBusy(false);
+    // Fit camera after mount.
+    requestAnimationFrame(() => {
+      const fitPts =
+        open.length > 0
+          ? open.map(([x, y]) => ({ lat: y, lng: x }))
+          : [{ lat, lng }];
+      const fit = boundsFor(fitPts);
+      if (fit) cameraRef.current?.fitBounds(fit.ne, fit.sw, 56, 250);
+      else cameraRef.current?.setCamera({ centerCoordinate: [lng, lat], zoomLevel: 17, animationDuration: 250 });
+    });
+  }, [visible, initial, lat, lng]);
+
+  const draftLine: GeoJSON.FeatureCollection | null = useMemo(() => {
+    if (points.length < 2) return null;
+    return {
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          properties: {},
+          geometry: { type: "LineString", coordinates: points },
+        },
+      ],
+    };
+  }, [points]);
+
+  const polygonFeature: GeoJSON.FeatureCollection | null = useMemo(() => {
+    const poly = ringFromPoints(points);
+    const ring = outerRing(poly);
+    if (!ring) return null;
+    return {
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          properties: {},
+          geometry: { type: "Polygon", coordinates: [closeRing(ring)] },
+        },
+      ],
+    };
+  }, [points]);
+
+  const addCornerAtCenter = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const center = await mapRef.current?.getCenter();
+      if (!center || center.length < 2) {
+        Alert.alert("Couldn't read map", "Pan the map a little, then try again.");
+        return;
+      }
+      const next: LngLat = [center[0], center[1]];
+      setPoints((prev) => [...prev, next]);
+    } catch {
+      Alert.alert("Couldn't place corner", "Try again in a moment.");
+    } finally {
+      setBusy(false);
+    }
+  }, [busy]);
+
+  const undoPoint = () => setPoints((prev) => prev.slice(0, -1));
+
+  const onVertexDragEnd = (index: number, payload: { geometry?: { coordinates?: number[] } }) => {
+    const coords = payload.geometry?.coordinates;
+    if (!coords || coords.length < 2) return;
+    setPoints((prev) => {
+      const next = [...prev];
+      next[index] = [coords[0], coords[1]];
+      return next;
+    });
+  };
+
+  const finish = () => {
+    const poly = ringFromPoints(points);
+    if (!poly) {
+      Alert.alert("Need more corners", "Add at least 3 corners around your site, then tap Save boundary.");
+      return;
+    }
+    onConfirm(poly);
+  };
+
+  const statusText =
+    points.length === 0
+      ? "Pan the map so the crosshair sits on a corner of your site, then tap Add corner."
+      : points.length < 3
+        ? `${points.length} corner${points.length === 1 ? "" : "s"} placed — need ${3 - points.length} more. Drag dots to adjust.`
+        : `${points.length} corners — drag dots to fine-tune, then save.`;
+
+  return (
+    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onCancel}>
+      <View style={[styles.modalRoot, { paddingTop: insets.top }]}>
+        <View style={styles.modalHeader}>
+          <TouchableOpacity onPress={onCancel} hitSlop={12} style={styles.modalHeaderBtn}>
+            <Text style={styles.modalHeaderBtnText}>Cancel</Text>
+          </TouchableOpacity>
+          <Text style={styles.modalTitle}>Draw boundary</Text>
+          <TouchableOpacity
+            onPress={finish}
+            hitSlop={12}
+            style={styles.modalHeaderBtn}
+            disabled={points.length < 3}
+          >
+            <Text style={[styles.modalHeaderSave, points.length < 3 && styles.modalHeaderSaveDisabled]}>Save</Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.modalHint}>
+          <Text style={styles.modalHintText}>{statusText}</Text>
+        </View>
+
+        <View style={styles.modalMap}>
+          <Mapbox.MapView
+            ref={mapRef}
+            style={StyleSheet.absoluteFill}
+            styleURL={MAP_STYLE}
+            scrollEnabled
+            zoomEnabled
+            rotateEnabled={false}
+            pitchEnabled={false}
+            compassEnabled={false}
+            gestureSettings={{
+              doubleTapToZoomInEnabled: true,
+              quickZoomEnabled: true,
+              panEnabled: true,
+              pinchPanEnabled: true,
+            }}
+          >
+            <Mapbox.Camera
+              ref={cameraRef}
+              defaultSettings={{
+                centerCoordinate: [lng, lat],
+                zoomLevel: 17,
+              }}
+            />
+
+            {polygonFeature ? (
+              <Mapbox.ShapeSource id="geofence-draw-poly" shape={polygonFeature}>
+                <Mapbox.FillLayer id="geofence-draw-fill" style={{ fillColor: DRAWN_COLOR, fillOpacity: 0.22 }} />
+                <Mapbox.LineLayer
+                  id="geofence-draw-line"
+                  style={{ lineColor: DRAWN_COLOR, lineWidth: 3, lineJoin: "round" }}
+                />
+              </Mapbox.ShapeSource>
+            ) : null}
+
+            {draftLine && !polygonFeature ? (
+              <Mapbox.ShapeSource id="geofence-draft-line" shape={draftLine}>
+                <Mapbox.LineLayer
+                  id="geofence-draft-line-layer"
+                  style={{ lineColor: colors.accent, lineWidth: 2.5, lineDasharray: [2, 2] }}
+                />
+              </Mapbox.ShapeSource>
+            ) : null}
+
+            <Mapbox.MarkerView coordinate={[lng, lat]} anchor={{ x: 0.5, y: 0.5 }} allowOverlap>
+              <View style={styles.pinLarge}>
+                <View style={styles.pinLargeDot} />
+              </View>
+            </Mapbox.MarkerView>
+
+            {points.map((p, i) => (
+              <Mapbox.PointAnnotation
+                key={`vertex-${i}`}
+                id={`vertex-${i}`}
+                coordinate={p}
+                draggable
+                anchor={{ x: 0.5, y: 0.5 }}
+                onDragEnd={(payload) => onVertexDragEnd(i, payload)}
+              >
+                <View style={styles.vertex}>
+                  <Text style={styles.vertexNum}>{i + 1}</Text>
+                </View>
+              </Mapbox.PointAnnotation>
+            ))}
+          </Mapbox.MapView>
+
+          {/* Fixed crosshair — place corners by panning the map under this */}
+          <View style={styles.crosshair} pointerEvents="none">
+            <View style={styles.crosshairH} />
+            <View style={styles.crosshairV} />
+            <View style={styles.crosshairDot} />
+          </View>
+        </View>
+
+        <View style={[styles.modalFooter, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
+          <View style={styles.modalActions}>
+            <ToolBtn label="Undo" onPress={undoPoint} disabled={points.length === 0} />
+            <Pressable
+              style={({ pressed }) => [
+                styles.addCornerBtn,
+                (busy || pressed) && { opacity: 0.85 },
+              ]}
+              onPress={() => void addCornerAtCenter()}
+              disabled={busy}
+            >
+              <Text style={styles.addCornerBtnText}>{busy ? "Placing…" : "Add corner"}</Text>
+            </Pressable>
+            <ToolBtn
+              label="Save"
+              onPress={finish}
+              primary
+              disabled={points.length < 3}
+            />
+          </View>
+          {Platform.OS === "ios" ? (
+            <Text style={styles.modalTip}>Tip: drag the numbered dots to move a corner after placing it.</Text>
+          ) : (
+            <Text style={styles.modalTip}>Tip: long-press a numbered dot, then drag to move it.</Text>
+          )}
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -290,6 +464,7 @@ function ToolBtn({
       ]}
       onPress={onPress}
       disabled={disabled}
+      activeOpacity={0.85}
     >
       <Text style={[styles.toolBtnText, primary && styles.toolBtnTextPrimary, warn && styles.toolBtnTextWarn]}>
         {label}
@@ -299,8 +474,16 @@ function ToolBtn({
 }
 
 const styles = StyleSheet.create({
-  wrap: { marginTop: spacing.sm },
-  mapBox: { borderRadius: radius.md, overflow: "hidden", borderWidth: 1, borderColor: colors.border },
+  wrap: { marginTop: spacing.md },
+  sectionLabel: { ...typography.body, color: colors.text, fontWeight: "700", marginBottom: 4 },
+  sectionHint: { ...typography.caption, color: colors.textMuted, marginBottom: spacing.sm, lineHeight: 18 },
+  mapBox: {
+    borderRadius: radius.md,
+    overflow: "hidden",
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
   placeholder: {
     borderRadius: radius.md,
     borderWidth: 1,
@@ -309,6 +492,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     padding: spacing.lg,
+    marginTop: spacing.sm,
   },
   placeholderText: { ...typography.bodySmall, color: colors.textMuted, textAlign: "center" },
   pin: {
@@ -319,26 +503,42 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: "#fff",
   },
-  hintCard: {
-    position: "absolute",
-    left: spacing.sm,
-    top: spacing.sm,
-    right: spacing.sm,
-    backgroundColor: "rgba(15,15,20,0.82)",
-    borderRadius: radius.sm,
-    padding: spacing.sm,
+  pinLarge: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "rgba(0,212,170,0.2)",
+    alignItems: "center",
+    justifyContent: "center",
   },
-  hintTitle: { ...typography.caption, color: colors.text, fontWeight: "700" },
-  hintBody: { ...typography.captionMuted, color: colors.textMuted, marginTop: 4, lineHeight: 16 },
-  warn: { ...typography.captionMuted, color: colors.warning, marginTop: 6 },
+  pinLargeDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: colors.accent,
+    borderWidth: 2,
+    borderColor: "#fff",
+  },
+  emptyOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(8,10,15,0.35)",
+    padding: spacing.md,
+  },
+  emptyOverlayText: { ...typography.body, color: colors.text, fontWeight: "700" },
+  emptyOverlaySub: { ...typography.caption, color: colors.textMuted, marginTop: 4 },
+  warn: { ...typography.captionMuted, color: colors.warning, marginTop: spacing.sm },
   toolbar: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.sm },
   toolBtn: {
     paddingHorizontal: spacing.md,
-    paddingVertical: 8,
+    paddingVertical: 10,
     borderRadius: radius.full,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
+    minHeight: 40,
+    justifyContent: "center",
   },
   toolBtnPrimary: { backgroundColor: colors.accent, borderColor: colors.accent },
   toolBtnWarn: { borderColor: colors.error },
@@ -346,4 +546,96 @@ const styles = StyleSheet.create({
   toolBtnText: { ...typography.caption, color: colors.textMuted, fontWeight: "700" },
   toolBtnTextPrimary: { color: colors.textInverse },
   toolBtnTextWarn: { color: colors.errorLight },
+
+  modalRoot: { flex: 1, backgroundColor: colors.background },
+  modalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  modalHeaderBtn: { minWidth: 64 },
+  modalHeaderBtnText: { ...typography.body, color: colors.textMuted, fontWeight: "600" },
+  modalHeaderSave: { ...typography.body, color: colors.accent, fontWeight: "700", textAlign: "right" },
+  modalHeaderSaveDisabled: { color: colors.textMuted, opacity: 0.5 },
+  modalTitle: { ...typography.title, color: colors.text, fontSize: 17 },
+  modalHint: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    backgroundColor: colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  modalHintText: { ...typography.bodySmall, color: colors.textSecondary, lineHeight: 20 },
+  modalMap: { flex: 1, backgroundColor: colors.surface },
+  crosshair: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  crosshairH: {
+    position: "absolute",
+    width: 28,
+    height: 2,
+    backgroundColor: colors.accent,
+    borderRadius: 1,
+  },
+  crosshairV: {
+    position: "absolute",
+    width: 2,
+    height: 28,
+    backgroundColor: colors.accent,
+    borderRadius: 1,
+  },
+  crosshairDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: "rgba(0,212,170,0.35)",
+    borderWidth: 2,
+    borderColor: colors.accent,
+  },
+  vertex: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: colors.accent,
+    borderWidth: 3,
+    borderColor: "#fff",
+    alignItems: "center",
+    justifyContent: "center",
+    // Slightly larger hit target for dragging
+    shadowColor: "#000",
+    shadowOpacity: 0.35,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+  },
+  vertexNum: { color: "#000", fontWeight: "800", fontSize: 12 },
+  modalFooter: {
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    backgroundColor: colors.background,
+    gap: spacing.sm,
+  },
+  modalActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  addCornerBtn: {
+    flex: 1,
+    backgroundColor: colors.accent,
+    borderRadius: radius.lg,
+    paddingVertical: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 48,
+  },
+  addCornerBtnText: { ...typography.body, color: colors.textInverse, fontWeight: "800" },
+  modalTip: { ...typography.caption, color: colors.textMuted, textAlign: "center" },
 });

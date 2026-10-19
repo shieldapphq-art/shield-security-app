@@ -39,6 +39,7 @@ interface TabItemProps {
 function TabItem({ label, icon, focused, onPress, onLongPress, badge }: TabItemProps) {
   const scaleAnim = useRef(new Animated.Value(1)).current;
   const translateYAnim = useRef(new Animated.Value(0)).current;
+  const isMoreDots = icon === "•••" || icon === "⋯" || icon === "...";
 
   useEffect(() => {
     Animated.parallel([
@@ -98,7 +99,15 @@ function TabItem({ label, icon, focused, onPress, onLongPress, badge }: TabItemP
         ]}
       >
         <View style={styles.iconContainer}>
-          <Text style={[styles.icon, focused && styles.iconFocused]}>{icon}</Text>
+          {isMoreDots ? (
+            <View style={[styles.moreDots, focused && styles.moreDotsFocused]}>
+              <View style={styles.moreDot} />
+              <View style={styles.moreDot} />
+              <View style={styles.moreDot} />
+            </View>
+          ) : (
+            <Text style={[styles.icon, focused && styles.iconFocused]}>{icon}</Text>
+          )}
           {badge !== undefined && badge > 0 && (
             <View style={styles.badge}>
               <Text style={styles.badgeText}>{badge > 99 ? "99+" : badge}</Text>
@@ -132,7 +141,9 @@ const TAB_CONFIG: Record<string, { icon: string; label: string }> = {
   bookings: { icon: "📋", label: "Bookings" },
   live: { icon: "📡", label: "Live" },
   team: { icon: "👥", label: "Team" },
-  more: { icon: "⋯", label: "More" },
+  "mission-control": { icon: "💬", label: "Mission" },
+  // Three bullets render reliably on iOS; the ⋯ glyph often shows as a blank square.
+  more: { icon: "•••", label: "More" },
 };
 
 export function PremiumTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
@@ -199,8 +210,12 @@ export function PremiumTabBar({ state, descriptors, navigation }: BottomTabBarPr
               });
             };
 
-            // Get badge count - use unread messages count for messages tab
-            const badge = route.name === "messages" ? unreadCount : (options as any).tabBarBadge;
+            // Get badge count - use unread messages count for chat tabs
+            // (guard "messages" tab and the venue "mission-control" tab).
+            const badge =
+              route.name === "messages" || route.name === "mission-control"
+                ? unreadCount
+                : (options as any).tabBarBadge;
 
             return (
               <TabItem
@@ -272,6 +287,23 @@ const styles = StyleSheet.create({
   },
   iconFocused: {
     opacity: 1,
+  },
+  moreDots: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 3,
+    height: 26,
+    opacity: 0.6,
+  },
+  moreDotsFocused: {
+    opacity: 1,
+  },
+  moreDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "#FFFFFF",
   },
   badge: {
     position: "absolute",

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, type ReactNode } from "react";
 import {
   ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
   Alert, Platform, Animated, Dimensions, ActivityIndicator,
@@ -8,12 +8,18 @@ import { router } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import * as Haptics from "expo-haptics";
-import { useStripe } from "@stripe/stripe-react-native";
 import { colors, typography, spacing, radius } from "../../theme";
 import { supabase } from "../../lib/supabase";
 import { getProfileIdAndRole, getVenueId } from "../../lib/auth";
-import { toCanonicalStaffRequirements } from "../../lib/pricing";
-import { getApiBaseUrl } from "../../lib/api";
+import { toCanonicalStaffRequirements, MIN_HOURLY_RATE_GBP } from "../../lib/pricing";
+import { fetchApi } from "../../lib/api";
+import { shiftHours, withClockTime } from "../../lib/bookingWizard";
+import { useAuthStore } from "../../stores";
+import { isAccountApproved } from "../../lib/accountReview";
+import { AccountReviewGate } from "../../components/AccountReviewGate";
+import { useVenueBookingSite } from "../../components/venue/VenueBookingSiteSection";
+import { useVenueId } from "../../hooks/useVenueId";
+import { isValidPolygon } from "../../lib/geo/polygon";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -129,12 +135,14 @@ function ProgressIndicator({ currentStep }: { currentStep: number }) {
 // ─── Step 1: Event ───
 function EventStep({
   eventName, setEventName, eventDate, setEventDate, eventEndDate, setEventEndDate, startTime, setStartTime, endTime, setEndTime,
+  siteSection,
 }: {
   eventName: string; setEventName: (s: string) => void;
   eventDate: Date; setEventDate: (d: Date) => void;
   eventEndDate: Date; setEventEndDate: (d: Date) => void;
   startTime: Date; setStartTime: (d: Date) => void;
   endTime: Date; setEndTime: (d: Date) => void;
+  siteSection?: ReactNode;
 }) {
   const [showDate, setShowDate] = useState(false);
   const [showEndDate, setShowEndDate] = useState(false);
@@ -142,8 +150,7 @@ function EventStep({
   const [showEnd, setShowEnd] = useState(false);
   const fmtDate = (d: Date) => d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
   const fmtTime = (d: Date) => d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-  let hours = (endTime.getTime() - startTime.getTime()) / 3_600_000;
-  if (hours <= 0) hours += 24;
+  let hours = shiftHours(startTime, endTime);
   const dayCount = eachLocalDate(eventDate, eventEndDate).length;
   const bookingDays = eachLocalDate(eventDate, eventEndDate);
   const rotaLines = buildRotaLines(bookingDays, startTime, endTime, hours);
@@ -225,12 +232,12 @@ function EventStep({
       </View>
       {showStart && (
         <DateTimePicker value={startTime} mode="time" display={Platform.OS === "ios" ? "spinner" : "default"}
-          onChange={(_e, d) => { if (Platform.OS !== "ios") setShowStart(false); if (d) setStartTime(d); }}
+          onChange={(_e, d) => { if (Platform.OS !== "ios") setShowStart(false); if (d) setStartTime(withClockTime(d)); }}
           themeVariant="dark" />
       )}
       {showEnd && (
         <DateTimePicker value={endTime} mode="time" display={Platform.OS === "ios" ? "spinner" : "default"}
-          onChange={(_e, d) => { if (Platform.OS !== "ios") setShowEnd(false); if (d) setEndTime(d); }}
+          onChange={(_e, d) => { if (Platform.OS !== "ios") setShowEnd(false); if (d) setEndTime(withClockTime(d)); }}
           themeVariant="dark" />
       )}
 
@@ -265,6 +272,8 @@ function EventStep({
           )}
         </View>
       )}
+
+      {siteSection}
     </View>
   );
 }
@@ -323,6 +332,7 @@ function StaffStep({
       </View>
       <Text style={s.stepSub}>
         Pick the types you need — Door Supervisor, Security Guard, or CCTV — and how many of each.
+        Minimum £{MIN_HOURLY_RATE_GBP}/hr.
       </Text>
 
       <Text style={s.label}>Add a type</Text>
@@ -388,7 +398,7 @@ function StaffStep({
                 </View>
               </View>
               <View style={{ width: 100 }}>
-                <Text style={s.roleConfigLabel}>Rate</Text>
+                <Text style={s.roleConfigLabel}>£/hr (min {MIN_HOURLY_RATE_GBP})</Text>
                 <View style={s.rateWrap}>
                   <Text style={{ color: colors.accent, fontWeight: "700", marginRight: 2 }}>£</Text>
                   <TextInput
@@ -401,6 +411,12 @@ function StaffStep({
                       }
                       const n = parseInt(t, 10);
                       if (!Number.isNaN(n) && n >= 0) updateRole(index, "rate", n);
+                    }}
+                    onBlur={() => {
+                      const r = qty(sel.rate);
+                      if (r > 0 && r < MIN_HOURLY_RATE_GBP) {
+                        updateRole(index, "rate", MIN_HOURLY_RATE_GBP);
+                      }
                     }}
                     keyboardType="number-pad"
                   />
@@ -567,13 +583,15 @@ function AssignStep({
 function ReviewStep({
   eventName, eventDate, eventEndDate, startTime, endTime, roles, notes, setNotes, attireLabel,
   postToBoard, selectSpecific, selectedStaffCount,
+  checkInMethod, siteLabel,
 }: {
   eventName: string; eventDate: Date; eventEndDate: Date; startTime: Date; endTime: Date;
   roles: RoleSelection[]; notes: string; setNotes: (s: string) => void; attireLabel: string;
   postToBoard: boolean; selectSpecific: boolean; selectedStaffCount: number;
+  checkInMethod: "geofence" | "selfie" | null;
+  siteLabel: string;
 }) {
-  let hours = (endTime.getTime() - startTime.getTime()) / 3_600_000;
-  if (hours <= 0) hours += 24;
+  let hours = shiftHours(startTime, endTime);
   const dayCount = eachLocalDate(eventDate, eventEndDate).length;
   const bookingDays = eachLocalDate(eventDate, eventEndDate);
   const rotaLines = buildRotaLines(bookingDays, startTime, endTime, hours);
@@ -598,6 +616,17 @@ function ReviewStep({
           <View style={{ flex: 1 }}>
             <Text style={s.reviewLbl}>Event</Text>
             <Text style={s.reviewVal}>{eventName || "—"}</Text>
+          </View>
+        </View>
+        <View style={s.reviewDiv} />
+        <View style={s.reviewRow}>
+          <Text style={s.reviewIcon}>📍</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={s.reviewLbl}>Location & check-in</Text>
+            <Text style={s.reviewVal}>{siteLabel || "—"}</Text>
+            <Text style={s.reviewSub}>
+              {checkInMethod === "selfie" ? "Camera selfie" : "Geofence / GPS"}
+            </Text>
           </View>
         </View>
         <View style={s.reviewDiv} />
@@ -665,14 +694,14 @@ function ReviewStep({
         </View>
         <View style={{ height: 1, backgroundColor: "rgba(255,255,255,0.1)", marginVertical: spacing.sm }} />
         <View style={s.priceRow}>
-          <Text style={{ ...typography.title, color: colors.text }}>Total to Pay</Text>
+          <Text style={{ ...typography.title, color: colors.text }}>On your next invoice</Text>
           <Text style={{ ...typography.title, color: colors.accent, fontSize: 20 }}>£{total.toFixed(2)}</Text>
         </View>
       </View>
       <View style={{ flexDirection: "row", alignItems: "center", marginTop: spacing.md, backgroundColor: "rgba(45,212,191,0.08)", borderRadius: radius.md, padding: spacing.md }}>
-        <Text style={{ fontSize: 16, marginRight: spacing.sm }}>🔒</Text>
+        <Text style={{ fontSize: 16, marginRight: spacing.sm }}>ℹ️</Text>
         <Text style={{ ...typography.caption, color: colors.textMuted, flex: 1 }}>
-          Secure payment via Stripe. You&apos;ll be prompted to enter your card details on the next step.
+          No card needed — this posts straight to the board. The amount is added to your next Shield invoice and collected by Direct Debit on your agreed terms.
         </Text>
       </View>
     </View>
@@ -695,11 +724,13 @@ function ConfirmationStep() {
       <LinearGradient colors={["rgba(45,212,191,0.2)", "rgba(45,212,191,0.05)"]} style={s.confirmCircle}>
         <Text style={{ fontSize: 48 }}>🎉</Text>
       </LinearGradient>
-      <Text style={s.confirmTitle}>Payment Successful!</Text>
-      <Text style={s.confirmText}>Your booking has been paid and created. All security guards have been notified and can now claim shifts from the job board.</Text>
+      <Text style={s.confirmTitle}>Booking posted!</Text>
+      <Text style={s.confirmText}>
+        Your job is live. Guards can claim shifts now — this amount will appear on your next Shield invoice and be collected by Direct Debit.
+      </Text>
       <View style={s.confirmInfo}>
         <Text style={{ fontSize: 16, marginRight: spacing.sm }}>✅</Text>
-        <Text style={{ ...typography.caption, color: colors.accent }}>Payment processed securely via Stripe</Text>
+        <Text style={{ ...typography.caption, color: colors.accent }}>Posted instantly · billed later by Direct Debit</Text>
       </View>
     </Animated.View>
   );
@@ -708,7 +739,15 @@ function ConfirmationStep() {
 // ─── Main Screen ───
 export default function NewBookingScreen() {
   const insets = useSafeAreaInsets();
-  const { initPaymentSheet, presentPaymentSheet } = useStripe();
+  const venueInfo = useAuthStore((s) => s.venueInfo);
+  const { venueId } = useVenueId();
+  const {
+    siteSection,
+    siteReady,
+    resolveSiteForSubmit,
+    checkInMethod,
+    siteLabelSummary,
+  } = useVenueBookingSite(venueId);
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
   const slideAnim = useRef(new Animated.Value(0)).current;
@@ -716,8 +755,8 @@ export default function NewBookingScreen() {
   const [eventName, setEventName] = useState("");
   const [eventDate, setEventDate] = useState(new Date());
   const [eventEndDate, setEventEndDate] = useState(new Date());
-  const [startTime, setStartTime] = useState(new Date());
-  const [endTime, setEndTime] = useState(new Date(Date.now() + 6 * 3_600_000));
+  const [startTime, setStartTime] = useState(() => withClockTime(new Date()));
+  const [endTime, setEndTime] = useState(() => withClockTime(new Date(Date.now() + 6 * 3_600_000)));
   const [roles, setRoles] = useState<RoleSelection[]>([{ roleId: "door_supervisor", count: 2, rate: 18 }]);
   const [notes, setNotes] = useState("");
   const [attireRequirement, setAttireRequirement] = useState(ATTIRE_NONE);
@@ -754,13 +793,20 @@ export default function NewBookingScreen() {
   const prev = () => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); animateStep("back"); setStep((x) => Math.max(x - 1, 1)); };
 
   const canContinue = () => {
-    if (step === 1) return eventName.trim().length > 0;
+    if (step === 1) return eventName.trim().length > 0 && siteReady();
     if (step === 2) {
-      const rolesOk = roles.length > 0 && roles.every((r) => Number(r.count) >= 1 && Number(r.rate) > 0);
+      const rolesOk =
+        roles.length > 0 &&
+        roles.every(
+          (r) =>
+            Number(r.count) >= 1 &&
+            Number(r.rate) >= MIN_HOURLY_RATE_GBP,
+        );
       const attireOk = attireRequirement !== ATTIRE_CUSTOM || customAttire.trim().length > 0;
       return rolesOk && attireOk;
     }
     if (step === 3) return postToBoard || (selectSpecific && selectedStaff.length > 0);
+    if (step === 4) return checkInMethod === "geofence" || checkInMethod === "selfie";
     return true;
   };
 
@@ -792,8 +838,7 @@ export default function NewBookingScreen() {
       const dayCount = datesToBook.length;
       const start = new Date(datesToBook[0]); start.setHours(startTime.getHours(), startTime.getMinutes(), 0, 0);
       const end = new Date(datesToBook[0]); end.setHours(endTime.getHours(), endTime.getMinutes(), 0, 0);
-      let hours = (end.getTime() - start.getTime()) / 3_600_000;
-      if (hours <= 0) hours += 24;
+      let hours = shiftHours(startTime, endTime);
       const subtotalPounds = roles.reduce((sum, r) => sum + Number(r.count || 0) * Number(r.rate || 0) * hours, 0) * dayCount;
       const feePounds = subtotalPounds * 0.05;
       const grandTotalPounds = subtotalPounds + feePounds;
@@ -804,9 +849,12 @@ export default function NewBookingScreen() {
 
       if (totalPence < 100) throw new Error("Booking total must be at least £1.00");
 
-      // ── Step 1: Create PaymentIntent via API ──
-      const apiBase = getApiBaseUrl();
-      const piResponse = await fetch(`${apiBase}/api/stripe/booking-payment`, {
+      // Venue Direct Debit: post instantly. Do not block on the payment API —
+      // unreachable hosts hang React Native fetch for ~60s. Account approval is
+      // already enforced by AccountReviewGate before this screen is usable.
+      const paymentIntentId: string | null = null;
+      const paymentStatus: "unpaid" = "unpaid";
+      void fetchApi("/api/stripe/booking-payment", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -817,29 +865,11 @@ export default function NewBookingScreen() {
           event_name: eventName || "Security Booking",
           venue_id: venueId,
         }),
+      }).catch((err) => {
+        console.warn("[Booking] billing sync skipped:", err);
       });
-      const piData = await piResponse.json();
-      if (!piResponse.ok) throw new Error(piData.error || "Failed to create payment");
 
-      // ── Step 2: Initialize & present PaymentSheet ──
-      const { error: initError } = await initPaymentSheet({
-        paymentIntentClientSecret: piData.client_secret,
-        merchantDisplayName: "Shield HQ",
-        style: "alwaysDark",
-        returnURL: "shield://booking/complete",
-      });
-      if (initError) throw new Error(initError.message);
-
-      const { error: sheetError } = await presentPaymentSheet();
-      if (sheetError) {
-        if (sheetError.code === "Canceled") {
-          setLoading(false);
-          return;
-        }
-        throw new Error(sheetError.message);
-      }
-
-      // ── Step 3: Payment succeeded — create booking in DB ──
+      // ── Create booking in DB ──
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
       const canonicalStaffRequirements = toCanonicalStaffRequirements(
@@ -849,6 +879,23 @@ export default function NewBookingScreen() {
           rate: Number(r.rate) || 0,
         }))
       );
+
+      // Attach site pin / saved location / geofence (same model as agency post-job).
+      const siteSnap = await resolveSiteForSubmit();
+      if (
+        !Number.isFinite(siteSnap.site_latitude) ||
+        !Number.isFinite(siteSnap.site_longitude)
+      ) {
+        throw new Error("Set a check-in location before posting.");
+      }
+      if (!checkInMethod) {
+        throw new Error("Choose how guards should check in (geofence or selfie).");
+      }
+
+      const underMin = roles.some((r) => Number(r.rate) > 0 && Number(r.rate) < MIN_HOURLY_RATE_GBP);
+      if (underMin) {
+        throw new Error(`Hourly rate must be at least £${MIN_HOURLY_RATE_GBP}.`);
+      }
 
       const { data: bookingRow, error } = await supabase.from("bookings").insert({
         venue_id: venueId,
@@ -862,12 +909,33 @@ export default function NewBookingScreen() {
         estimated_total: Math.round(grandTotalPounds * 100) / 100,
         platform_fee: Math.round(feePounds * 100) / 100,
         auto_assign: postToBoard,
-        payment_status: "paid",
-        stripe_payment_intent_id: piData.payment_intent_id,
+        payment_status: paymentStatus,
+        stripe_payment_intent_id: paymentIntentId,
+        venue_location_id: siteSnap.venue_location_id,
+        site_latitude: siteSnap.site_latitude,
+        site_longitude: siteSnap.site_longitude,
+        site_label: siteSnap.site_label,
+        site_address_text: siteSnap.site_address_text,
+        site_geofence_polygon: isValidPolygon(siteSnap.site_geofence_polygon)
+          ? siteSnap.site_geofence_polygon
+          : null,
+        check_in_method: checkInMethod,
       }).select("id").single();
       if (error) throw error;
 
-      // ── Step 4: Create shifts (one set of slots per day) ──
+      // Mirror geofence onto saved site when linked.
+      if (
+        bookingRow?.id &&
+        siteSnap.venue_location_id &&
+        isValidPolygon(siteSnap.site_geofence_polygon)
+      ) {
+        void supabase
+          .from("venue_locations")
+          .update({ geofence_polygon: siteSnap.site_geofence_polygon })
+          .eq("id", siteSnap.venue_location_id);
+      }
+
+      // ── Create shifts (one set of slots per day) ──
       if (bookingRow?.id) {
         const roleSlots = canonicalStaffRequirements.flatMap((r) =>
           Array.from({ length: r.count }, () => ({ role: r.role, rate: r.rate_pence / 100 }))
@@ -925,15 +993,16 @@ export default function NewBookingScreen() {
           if (shiftsErr) throw shiftsErr;
         }
 
-        // ── Step 5: Notify guards ──
-        if (unassignedShiftCount > 0) {
-          let notified = false;
+        // Show success immediately — guard notify is best-effort and must not block.
+        setStep(5);
+        setLoading(false);
 
-          try {
-            if (session?.access_token) {
+        if (unassignedShiftCount > 0) {
+          void (async () => {
+            try {
               const controller = new AbortController();
-              const timeout = setTimeout(() => controller.abort(), 5000);
-              const res = await fetch(`${apiBase}/api/shifts/notify-guards`, {
+              const timeout = setTimeout(() => controller.abort(), 8000);
+              const res = await fetchApi("/api/shifts/notify-guards", {
                 method: "POST",
                 headers: {
                   "Content-Type": "application/json",
@@ -945,103 +1014,79 @@ export default function NewBookingScreen() {
               clearTimeout(timeout);
               if (res.ok) {
                 const data = await res.json();
-                const offersCreated = Number(data?.offers_created ?? 0);
-                const guardsNotified = Number(data?.guards_notified ?? 0);
-                notified = !!data?.success && offersCreated > 0 && guardsNotified > 0;
                 console.log("[Booking] notify-guards OK:", data?.guards_notified, "guards");
+                return;
               }
+            } catch (e) {
+              console.warn("[Booking] notify-guards failed:", e);
             }
-          } catch (e) {
-            console.warn("[Booking] notify-guards unreachable, trying admin fallback:", e);
-          }
 
-          if (!notified) {
-            try {
-              const controller2 = new AbortController();
-              const timeout2 = setTimeout(() => controller2.abort(), 5000);
-              const res2 = await fetch(`${apiBase}/api/admin/run-migration`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ action: "create_offers", booking_id: bookingRow.id }),
-                signal: controller2.signal,
-              });
-              clearTimeout(timeout2);
-              if (res2.ok) {
-                const data2 = await res2.json();
-                notified = !!data2?.success;
-                console.log("[Booking] admin create_offers OK:", data2?.guards_notified, "guards");
-              }
-            } catch (e2) {
-              console.warn("[Booking] admin fallback also failed:", e2);
-            }
-          }
-
-          if (!notified) {
             try {
               const { data: verifiedRows } = await supabase
                 .from("verifications")
                 .select("owner_id")
                 .eq("owner_type", "personnel")
-                .eq("status", "verified");
+                .eq("status", "verified")
+                .limit(50);
 
-              if (verifiedRows && verifiedRows.length > 0) {
-                const personnelIds = verifiedRows.map((r: any) => r.owner_id);
-                const { data: guards } = await supabase
-                  .from("personnel")
-                  .select("id")
-                  .in("id", personnelIds)
-                  .eq("is_active", true);
+              if (!verifiedRows?.length) return;
+              const personnelIds = verifiedRows.map((r: any) => r.owner_id);
+              const { data: guards } = await supabase
+                .from("personnel")
+                .select("id, user_id")
+                .in("id", personnelIds)
+                .eq("is_active", true)
+                .limit(50);
 
-                if (guards && guards.length > 0) {
-                  const firstShift = shiftsToInsert.find((s: any) => !s.personnel_id);
-                  if (firstShift) {
-                    const expiresAt = new Date(Date.now() + 60_000).toISOString();
-                    const offerLabel = `${eventName || "Security Shift"} @ Venue`;
-                    const offerRows = guards.map((g: any) => ({
-                      shift_id: firstShift.id || shiftsToInsert[0]?.id,
-                      personnel_id: g.id,
-                      status: "pending",
-                      hourly_rate: firstShift.hourly_rate,
-                      venue_name: offerLabel,
-                      shift_date: formatDateRange(eventDate, eventEndDate),
-                      start_time: startTime.toTimeString().slice(0, 5),
-                      end_time: endTime.toTimeString().slice(0, 5),
-                      expires_at: expiresAt,
-                    }));
-                    await supabase.from("shift_offers").upsert(offerRows, {
-                      onConflict: "shift_id,personnel_id",
-                      ignoreDuplicates: true,
-                    });
-                    console.log("[Booking] Direct offers created for", guards.length, "guards");
-                  }
-                }
-              }
+              if (!guards?.length) return;
+
+              const { data: openShifts } = await supabase
+                .from("shifts")
+                .select("id, hourly_rate")
+                .eq("booking_id", bookingRow.id)
+                .is("personnel_id", null)
+                .limit(1);
+
+              const firstShift = openShifts?.[0];
+              if (!firstShift?.id) return;
+
+              const expiresAt = new Date(Date.now() + 60_000).toISOString();
+              const offerLabel = `${eventName || "Security Shift"} @ Venue`;
+              const offerRows = guards.map((g: any) => ({
+                shift_id: firstShift.id,
+                personnel_id: g.id,
+                status: "pending",
+                hourly_rate: firstShift.hourly_rate,
+                venue_name: offerLabel,
+                shift_date: formatDateRange(eventDate, eventEndDate),
+                start_time: startTime.toTimeString().slice(0, 5),
+                end_time: endTime.toTimeString().slice(0, 5),
+                expires_at: expiresAt,
+              }));
+              await supabase.from("shift_offers").upsert(offerRows, {
+                onConflict: "shift_id,personnel_id",
+                ignoreDuplicates: true,
+              });
+
+              const rows = guards
+                .filter((p: any) => p.user_id)
+                .map((p: any) => ({
+                  user_id: p.user_id,
+                  type: "shift",
+                  title: "New shift available",
+                  body: attireLabel
+                    ? `${eventName || "Security Booking"} • Attire: ${attireLabel}`
+                    : `${eventName || "Security Booking"}`,
+                  data: { booking_id: bookingRow.id, attire_requirement: attireLabel || null },
+                }));
+              if (rows.length > 0) await supabase.from("notifications").insert(rows);
+              console.log("[Booking] Direct offers created for", guards.length, "guards");
             } catch (directErr) {
               console.warn("[Booking] Direct offer creation failed:", directErr);
             }
-          }
-
-          try {
-            const { data: notifyUsers } = await supabase
-              .from("personnel")
-              .select("user_id")
-              .eq("is_active", true);
-            const rows = (notifyUsers || [])
-              .filter((p: any) => p.user_id)
-              .map((p: any) => ({
-                user_id: p.user_id,
-                type: "shift",
-                title: "New shift available",
-                body: attireLabel
-                  ? `${eventName || "Security Booking"} • Attire: ${attireLabel}`
-                  : `${eventName || "Security Booking"}`,
-                data: { booking_id: bookingRow.id, attire_requirement: attireLabel || null },
-              }));
-            if (rows.length > 0) await supabase.from("notifications").insert(rows);
-          } catch (notifyInsertErr) {
-            console.warn("[Booking] Failed to insert attire notifications:", notifyInsertErr);
-          }
+          })();
         }
+        return;
       }
       setStep(5);
     } catch (e: any) {
@@ -1050,6 +1095,17 @@ export default function NewBookingScreen() {
   };
 
   const isConfirm = step === 5;
+
+  if (venueInfo && !isAccountApproved(venueInfo.review_status)) {
+    return (
+      <AccountReviewGate
+        status={venueInfo.review_status}
+        notes={venueInfo.review_notes}
+        roleLabel="Venue account"
+        onOpenDocuments={() => router.push("/documents")}
+      />
+    );
+  }
 
   return (
     <View style={[s.container, { paddingTop: insets.top }]}>
@@ -1065,7 +1121,21 @@ export default function NewBookingScreen() {
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 100 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <Animated.View style={{ transform: [{ translateX: slideAnim }] }}>
-          {step === 1 && <EventStep eventName={eventName} setEventName={setEventName} eventDate={eventDate} setEventDate={setEventDate} eventEndDate={eventEndDate} setEventEndDate={setEventEndDate} startTime={startTime} setStartTime={setStartTime} endTime={endTime} setEndTime={setEndTime} />}
+          {step === 1 && (
+            <EventStep
+              eventName={eventName}
+              setEventName={setEventName}
+              eventDate={eventDate}
+              setEventDate={setEventDate}
+              eventEndDate={eventEndDate}
+              setEventEndDate={setEventEndDate}
+              startTime={startTime}
+              setStartTime={setStartTime}
+              endTime={endTime}
+              setEndTime={setEndTime}
+              siteSection={siteSection}
+            />
+          )}
           {step === 2 && (
             <StaffStep
               roles={roles}
@@ -1093,6 +1163,8 @@ export default function NewBookingScreen() {
               postToBoard={postToBoard}
               selectSpecific={selectSpecific}
               selectedStaffCount={selectedStaff.length}
+              checkInMethod={checkInMethod}
+              siteLabel={siteLabelSummary}
             />
           )}
           {isConfirm && <ConfirmationStep />}
@@ -1108,7 +1180,7 @@ export default function NewBookingScreen() {
             activeOpacity={0.9}
           >
             <LinearGradient colors={(!canContinue() || loading) ? ["#555", "#444"] : [colors.accent, "#1fa89e"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.primaryBtnInner}>
-              <Text style={s.primaryBtnText}>{loading ? "Processing Payment..." : step === 4 ? "Confirm & Pay" : step === 3 ? "Next: Review →" : step === 2 ? "Next: Assign Staff →" : "Continue"}</Text>
+              <Text style={s.primaryBtnText}>{loading ? "Posting booking..." : step === 4 ? "Confirm booking" : step === 3 ? "Next: Review →" : step === 2 ? "Next: Assign Staff →" : "Next: Staff →"}</Text>
             </LinearGradient>
           </TouchableOpacity>
         </View>
@@ -1116,9 +1188,9 @@ export default function NewBookingScreen() {
 
       {isConfirm && (
         <View style={[s.footer, { paddingBottom: insets.bottom + spacing.md }]}>
-          <TouchableOpacity style={s.primaryBtn} onPress={() => router.replace("/(tabs)/explore")} activeOpacity={0.9}>
+          <TouchableOpacity style={s.primaryBtn} onPress={() => router.replace("/(venue)/bookings")} activeOpacity={0.9}>
             <LinearGradient colors={[colors.accent, "#1fa89e"]} style={s.primaryBtnInner}>
-              <Text style={s.primaryBtnText}>Back to Explore</Text>
+              <Text style={s.primaryBtnText}>View bookings</Text>
             </LinearGradient>
           </TouchableOpacity>
         </View>

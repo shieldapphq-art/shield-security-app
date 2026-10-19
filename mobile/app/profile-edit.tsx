@@ -246,7 +246,6 @@ function ProfileEditScreenContent() {
             display_name: profile.display_name,
             phone: profile.phone,
             bio: profile.bio,
-            hourly_rate: profile.hourly_rate ? parseInt(profile.hourly_rate, 10) : null,
             sia_license_number: profile.sia_license_number,
             sia_expiry_date: profile.sia_expiry_date || null,
             skills: profile.skills,
@@ -329,7 +328,6 @@ function ProfileEditScreenContent() {
           { label: "Add your name", done: profile.display_name.trim().length > 0 },
           { label: "Add a phone number", done: profile.phone.trim().length > 0 },
           { label: "Write a short bio", done: profile.bio.trim().length >= 20 },
-          { label: "Set your hourly rate", done: profile.hourly_rate.trim().length > 0 },
           { label: "Add your SIA licence number", done: profile.sia_license_number.trim().length > 0 },
           { label: "Pick the roles you work", done: profile.skills.length >= 1 },
           {
@@ -398,11 +396,6 @@ function ProfileEditScreenContent() {
                 {profile.display_name.trim() || "Your name"}
               </Text>
               <View style={styles.heroChips}>
-                {profile.hourly_rate ? (
-                  <View style={styles.heroChip}>
-                    <Text style={styles.heroChipText}>£{profile.hourly_rate}/hr</Text>
-                  </View>
-                ) : null}
                 {profile.skills.slice(0, 2).map((s) => (
                   <View key={s} style={styles.heroChip}>
                     <Text style={styles.heroChipText}>{roleLabel(s)}</Text>
@@ -509,7 +502,7 @@ function ProfileEditScreenContent() {
                   <Text style={styles.accordionIcon}>💼</Text>
                   <View>
                     <Text style={styles.accordionTitle}>Work details</Text>
-                    <Text style={styles.accordionSub}>Rate, SIA licence and skills</Text>
+                    <Text style={styles.accordionSub}>SIA licence and skills</Text>
                   </View>
                 </View>
                 <Text style={styles.accordionChevron}>
@@ -518,17 +511,6 @@ function ProfileEditScreenContent() {
               </TouchableOpacity>
               {expandedSection === "work" && (
                 <View style={styles.accordionBody}>
-                  <View style={styles.field}>
-                    <Text style={styles.label}>Hourly rate (£)</Text>
-                    <TextInput
-                      style={styles.input}
-                      value={profile.hourly_rate}
-                      onChangeText={(text) => setProfile((prev) => ({ ...prev, hourly_rate: text }))}
-                      placeholder="15"
-                      placeholderTextColor={colors.textMuted}
-                      keyboardType="numeric"
-                    />
-                  </View>
                   <View style={styles.field}>
                     <Text style={styles.label}>SIA license number</Text>
                     <TextInput

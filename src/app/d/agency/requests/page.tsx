@@ -83,9 +83,9 @@ export default function AgencyRequestsPage() {
   return (
     <div className="px-4 py-6 sm:px-6">
       <header className="mb-6">
-        <h1 className="font-display text-2xl font-semibold text-white">Browse requests</h1>
+        <h1 className="font-display text-2xl font-semibold text-white">Opportunities</h1>
         <p className="mt-1 text-sm text-zinc-400">
-          Find security requests from venues and submit your bid
+          Venue staffing needs near you — apply with a rate and note
         </p>
       </header>
 

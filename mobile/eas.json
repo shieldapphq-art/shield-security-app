@@ -11,9 +11,14 @@
         "simulator": true,
         "buildConfiguration": "Debug"
       },
+      "android": {
+        "buildType": "apk",
+        "gradleCommand": ":app:assembleDebug"
+      },
       "env": {
         "EXPO_PUBLIC_AGORA_APP_ID": "748c1468bb06409ab124616208a00d80",
-        "EXPO_PUBLIC_API_URL": "http://localhost:3000"
+        "EXPO_PUBLIC_API_URL": "http://localhost:3000",
+        "SENTRY_DISABLE_AUTO_UPLOAD": "true"
       }
     },
     "development-device": {
@@ -22,22 +27,34 @@
       "ios": {
         "simulator": false
       },
+      "android": {
+        "buildType": "apk"
+      },
       "env": {
         "EXPO_PUBLIC_AGORA_APP_ID": "748c1468bb06409ab124616208a00d80",
-        "EXPO_PUBLIC_API_URL": "https://your-production-url.vercel.app"
+        "EXPO_PUBLIC_API_URL": "https://shieldhq.co.uk",
+        "SENTRY_DISABLE_AUTO_UPLOAD": "true"
       }
     },
     "preview": {
       "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
       "env": {
         "EXPO_PUBLIC_AGORA_APP_ID": "748c1468bb06409ab124616208a00d80",
-        "EXPO_PUBLIC_API_URL": "https://your-production-url.vercel.app"
+        "EXPO_PUBLIC_API_URL": "https://shieldhq.co.uk",
+        "SENTRY_DISABLE_AUTO_UPLOAD": "true"
       }
     },
     "production": {
+      "android": {
+        "buildType": "app-bundle"
+      },
       "env": {
         "EXPO_PUBLIC_AGORA_APP_ID": "748c1468bb06409ab124616208a00d80",
-        "EXPO_PUBLIC_API_URL": "https://your-production-url.vercel.app"
+        "EXPO_PUBLIC_API_URL": "https://shieldhq.co.uk",
+        "SENTRY_ALLOW_FAILURE": "true"
       }
     }
   },

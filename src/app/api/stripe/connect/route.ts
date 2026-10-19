@@ -234,7 +234,7 @@ export async function POST(request: NextRequest) {
             business_profile: {
               mcc: "7399",
               product_description: "Security guard services provided through the Shield platform",
-              url: "https://shieldapp.co.uk",
+              url: "https://shieldhq.co.uk",
             },
           });
         } catch (e: any) {
@@ -255,7 +255,7 @@ export async function POST(request: NextRequest) {
           ? {
               mcc: "7399",
               product_description: "Security guard services provided through the Shield platform",
-              url: "https://shieldapp.co.uk",
+              url: "https://shieldhq.co.uk",
             }
           : undefined,
         ...(isGuard && individualPrefill ? { individual: individualPrefill } : {}),

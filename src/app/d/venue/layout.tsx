@@ -7,6 +7,8 @@ import { VenueSidebar, VenueMobileNav } from "@/components/venue/VenueSidebar";
 import { OnboardingTour, VENUE_TOUR } from "@/components/onboarding/OnboardingTour";
 import { VoiceRoomProvider } from "@/contexts/VoiceRoomContext";
 import { VoiceRoomBar } from "@/components/mission-control/VoiceRoomBar";
+import { AccountReviewGate } from "@/components/admin/AccountReviewGate";
+import { isAccountApproved } from "@/lib/accountReview";
 async function getVenueDetails(supabase: any, userId: string) {
   // Resolve profile ID reliably
   const { data: profile, error: profileError } = await supabase
@@ -40,7 +42,7 @@ async function getVenueDetails(supabase: any, userId: string) {
   // Get venue details — schema uses user_id (not owner_id)
   const { data: venue, error: venueError } = await supabase
     .from("venues")
-    .select("id, name, type, is_active")
+    .select("id, name, type, is_active, review_status, review_notes")
     .eq("user_id", profileId)
     .single();
   if (venueError) {
@@ -75,6 +77,7 @@ export default async function VenueDashboardLayout({
 
   // Get venue details for sidebar
   const venue = user ? await getVenueDetails(supabase, user.id) : null;
+  const blocked = Boolean(user && venue && !isAccountApproved(venue.review_status));
 
   return (
     <VoiceRoomProvider>
@@ -95,7 +98,17 @@ export default async function VenueDashboardLayout({
         {/* Main content */}
         <main className="lg:pl-64">
           <div className="min-h-screen pb-20 lg:pb-0">
-            {children}
+            {blocked ? (
+              <AccountReviewGate
+                status={venue?.review_status}
+                notes={venue?.review_notes}
+                roleLabel="Venue account"
+                allowedHref="/verification"
+                allowedLabel="Upload documents"
+              />
+            ) : (
+              children
+            )}
           </div>
         </main>
 
@@ -103,7 +116,7 @@ export default async function VenueDashboardLayout({
         <VenueMobileNav />
 
         {/* First-run guided tour */}
-        <OnboardingTour steps={VENUE_TOUR} tourId="venue-v1" />
+        {!blocked && <OnboardingTour steps={VENUE_TOUR} tourId="venue-v1" />}
 
         {/* Persistent voice-room controls */}
         <VoiceRoomBar />

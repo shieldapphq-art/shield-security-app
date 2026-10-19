@@ -110,7 +110,7 @@ export default function FAQsPage() {
               We&apos;re here to help. Reach out and we&apos;ll get back to you as soon as possible.
             </p>
             <div className="mt-6 flex flex-wrap justify-center gap-3">
-              <a href="mailto:hello@shieldsecurity.app">
+              <a href="mailto:hello@shieldhq.co.uk">
                 <PulseButton variant="primary">Email us</PulseButton>
               </a>
               <Link href="/how-it-works">

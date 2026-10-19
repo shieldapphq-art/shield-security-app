@@ -29,7 +29,7 @@ export default function PrivacyPolicyPage() {
             </p>
             <p>
               If you have any questions about this policy, you can contact us at{" "}
-              <a href="mailto:privacy@shieldsecurity.app" className="text-shield-400 hover:text-shield-300">privacy@shieldsecurity.app</a>.
+              <a href="mailto:privacy@shieldhq.co.uk" className="text-shield-400 hover:text-shield-300">privacy@shieldhq.co.uk</a>.
             </p>
           </Section>
 
@@ -112,7 +112,7 @@ export default function PrivacyPolicyPage() {
             </ul>
             <p className="mt-3">
               To exercise any of these rights, email us at{" "}
-              <a href="mailto:privacy@shieldsecurity.app" className="text-shield-400 hover:text-shield-300">privacy@shieldsecurity.app</a>. 
+              <a href="mailto:privacy@shieldhq.co.uk" className="text-shield-400 hover:text-shield-300">privacy@shieldhq.co.uk</a>. 
               We&apos;ll respond within 30 days.
             </p>
           </Section>
@@ -146,7 +146,7 @@ export default function PrivacyPolicyPage() {
             <div className="mt-3 glass rounded-xl p-4">
               <p><strong className="text-white">Shield HQ</strong></p>
               <p>Birmingham, United Kingdom</p>
-              <p>Email: <a href="mailto:privacy@shieldsecurity.app" className="text-shield-400 hover:text-shield-300">privacy@shieldsecurity.app</a></p>
+              <p>Email: <a href="mailto:privacy@shieldhq.co.uk" className="text-shield-400 hover:text-shield-300">privacy@shieldhq.co.uk</a></p>
             </div>
           </Section>
         </div>

@@ -43,16 +43,30 @@ export type PermissionsCapture = {
   };
 };
 
+export type LocationMode = "always" | "whenInUse";
+
 type Props = {
-  /** Whether to also gate on location (personnel = true, venue/agency = false). */
+  /** Whether to also gate on location. All roles now require it. */
   requireLocation: boolean;
+  /**
+   * How deep the location grant must be:
+   *  - "always"    → guards; background ("Always") is required.
+   *  - "whenInUse" → venue/agency; foreground ("While Using") is enough.
+   * Defaults to "always" for backwards-compatibility.
+   */
+  locationMode?: LocationMode;
   /** Called whenever permission state changes — parent stores latest snapshot. */
   onChange: (capture: PermissionsCapture) => void;
   /** Whether the parent's submit is currently in flight. */
   submitting?: boolean;
 };
 
-export function PermissionsStep({ requireLocation, onChange, submitting }: Props) {
+export function PermissionsStep({
+  requireLocation,
+  locationMode = "always",
+  onChange,
+  submitting,
+}: Props) {
   const [notifications, setNotifications] = useState<NotificationsState | null>(null);
   const [location, setLocation] = useState<LocationState | null>(null);
   const [busy, setBusy] = useState<"none" | "notifications" | "location-fg" | "location-bg">(
@@ -140,9 +154,10 @@ export function PermissionsStep({ requireLocation, onChange, submitting }: Props
       try {
         const next = await requestLocationForeground();
         setLocation(next);
-        // If iOS granted While Using, immediately try the upgrade prompt so
-        // users see it as a single coherent flow rather than two separate taps.
-        if (next.level === "while_using") {
+        // Guards ("always" mode): if iOS granted While Using, immediately try the
+        // upgrade prompt so it reads as one coherent flow. Venue/agency stop at
+        // foreground — no background prompt.
+        if (locationMode === "always" && next.level === "while_using") {
           setBusy("location-bg");
           const upgraded = await requestLocationBackground();
           setLocation(upgraded);
@@ -150,6 +165,11 @@ export function PermissionsStep({ requireLocation, onChange, submitting }: Props
       } finally {
         setBusy("none");
       }
+      return;
+    }
+
+    // "While Using" already satisfies venue/agency — nothing more to request.
+    if (locationMode === "whenInUse" && location.level === "while_using") {
       return;
     }
 
@@ -168,7 +188,11 @@ export function PermissionsStep({ requireLocation, onChange, submitting }: Props
   }, [busy, location]);
 
   const notificationsReady = !!notifications?.granted;
-  const locationReady = !requireLocation || !!(location && location.level !== "denied");
+  const locationReady =
+    !requireLocation ||
+    (locationMode === "always"
+      ? location?.level === "always"
+      : !!(location && location.level !== "denied"));
 
   return (
     <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
@@ -204,7 +228,7 @@ export function PermissionsStep({ requireLocation, onChange, submitting }: Props
         onCta={onTapNotifications}
       />
 
-      {requireLocation && (
+      {requireLocation && locationMode === "always" && (
         <PermissionCard
           icon="📍"
           title="Location"
@@ -238,7 +262,35 @@ export function PermissionsStep({ requireLocation, onChange, submitting }: Props
         />
       )}
 
-      {requireLocation && location?.level === "while_using" && (
+      {requireLocation && locationMode === "whenInUse" && (
+        <PermissionCard
+          icon="📍"
+          title="Location"
+          body={
+            location && location.level !== "denied"
+              ? "Location enabled. We use it to show nearby staff and jobs and to speed up on-site check-ins."
+              : "Shield uses your location to show nearby staff and jobs and to speed up on-site check-ins. We only read it while you're using the app."
+          }
+          statusPill={
+            location && location.level !== "denied"
+              ? { label: "Allowed", tone: "good" }
+              : location?.blockedBySettings
+                ? { label: "Blocked", tone: "bad" }
+                : { label: "Required", tone: "warn" }
+          }
+          ctaLabel={
+            location && location.level !== "denied"
+              ? null
+              : location?.blockedBySettings
+                ? "Open Settings"
+                : "Allow location"
+          }
+          ctaBusy={busy === "location-fg" || busy === "location-bg"}
+          onCta={onTapLocation}
+        />
+      )}
+
+      {requireLocation && locationMode === "always" && location?.level === "while_using" && (
         <View style={styles.warnBox}>
           <Text style={styles.warnTitle}>⚠️  You'll have limited tracking</Text>
           <Text style={styles.warnBody}>
@@ -272,12 +324,15 @@ export function PermissionsStep({ requireLocation, onChange, submitting }: Props
  */
 export function permissionsReady(
   capture: PermissionsCapture | null,
-  requireLocation: boolean
+  requireLocation: boolean,
+  locationMode: LocationMode = "always"
 ): boolean {
   if (!capture) return false;
   if (!capture.notifications.granted) return false;
   if (requireLocation) {
-    if (capture.location.level === null || capture.location.level === "denied") return false;
+    const level = capture.location.level;
+    if (level === null || level === "denied") return false;
+    if (locationMode === "always" && level !== "always") return false;
   }
   return true;
 }

@@ -35,10 +35,12 @@ import {
   shiftHours,
   startOfDay,
   toISODate,
+  withClockTime,
 } from "../../lib/bookingWizard";
 import { GeofenceDrawEditor } from "./GeofenceDrawEditor";
 import { forwardGeocode, retrievePlace, suggestPlaces, type GeocodeSuggestion } from "../../lib/geocodeClient";
 import { type GeoJsonPolygon, isValidPolygon, outerRing } from "../../lib/geo/polygon";
+import { MIN_HOURLY_RATE_GBP } from "../../lib/pricing";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -113,8 +115,12 @@ export function AgencyPostJobWizard({
   const [eventName, setEventName] = useState("");
   const [eventDate, setEventDate] = useState(new Date());
   const [eventEndDate, setEventEndDate] = useState(new Date());
-  const [startTime, setStartTime] = useState(new Date());
-  const [endTime, setEndTime] = useState(new Date(Date.now() + 6 * 3_600_000));
+  const [startTime, setStartTime] = useState(() => withClockTime(new Date()));
+  const [endTime, setEndTime] = useState(() => withClockTime(new Date(Date.now() + 6 * 3_600_000)));
+  // Only one date/time picker open at a time; later sections reveal after confirm.
+  const [openPicker, setOpenPicker] = useState<"firstDay" | "lastDay" | "startTime" | "endTime" | null>(null);
+  const [firstDayConfirmed, setFirstDayConfirmed] = useState(false);
+  const [lastDayConfirmed, setLastDayConfirmed] = useState(false);
 
   const [savedSites, setSavedSites] = useState<SavedSite[]>([]);
   const [siteSource, setSiteSource] = useState<"saved" | "new">("new");
@@ -127,6 +133,7 @@ export function AgencyPostJobWizard({
   const [suggestions, setSuggestions] = useState<GeocodeSuggestion[]>([]);
   const [geocodeSession, setGeocodeSession] = useState("");
   const [siteGeofence, setSiteGeofence] = useState<GeoJsonPolygon | null>(null);
+  const [savedSiteMenuOpen, setSavedSiteMenuOpen] = useState(false);
 
   const [roles, setRoles] = useState<RoleSelection[]>([{ roleId: "door_supervisor", count: 2, rate: 18 }]);
   const [attireRequirement, setAttireRequirement] = useState(ATTIRE_NONE);
@@ -227,9 +234,11 @@ export function AgencyPostJobWizard({
   };
 
   const canContinue = () => {
-    if (step === 1) return eventName.trim().length > 0 && siteReady();
+    if (step === 1) return eventName.trim().length > 0 && lastDayConfirmed && siteReady();
     if (step === 2) {
-      const rolesOk = roles.length > 0 && roles.every((r) => qty(r.count) >= 1 && qty(r.rate) > 0);
+      const rolesOk =
+        roles.length > 0 &&
+        roles.every((r) => qty(r.count) >= 1 && qty(r.rate) >= MIN_HOURLY_RATE_GBP);
       const attireOk = attireRequirement !== ATTIRE_CUSTOM || customAttire.trim().length > 0;
       return rolesOk && attireOk;
     }
@@ -368,10 +377,18 @@ export function AgencyPostJobWizard({
   const fmtDate = (d: Date) => d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
   const fmtTime = (d: Date) => d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
-  const [showDate, setShowDate] = useState(false);
-  const [showEndDate, setShowEndDate] = useState(false);
-  const [showStart, setShowStart] = useState(false);
-  const [showEnd, setShowEnd] = useState(false);
+  const togglePicker = (which: "firstDay" | "lastDay" | "startTime" | "endTime") => {
+    setOpenPicker((cur) => (cur === which ? null : which));
+  };
+  const confirmFirstDay = () => {
+    setOpenPicker(null);
+    setFirstDayConfirmed(true);
+  };
+  const confirmLastDay = () => {
+    setOpenPicker(null);
+    setLastDayConfirmed(true);
+  };
+  const confirmTime = () => setOpenPicker(null);
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -396,65 +413,232 @@ export function AgencyPostJobWizard({
               <TextInput style={styles.field} value={eventName} onChangeText={setEventName} placeholder="e.g. Friday Night, VIP Launch" placeholderTextColor={colors.textMuted} />
 
               <Text style={styles.label}>First day</Text>
-              <TouchableOpacity style={styles.dateCard} onPress={() => setShowDate(!showDate)}>
+              <TouchableOpacity
+                style={[styles.dateCard, openPicker === "firstDay" && styles.dateCardActive]}
+                onPress={() => togglePicker("firstDay")}
+              >
                 <Text style={styles.dateVal}>{fmtDate(eventDate)}</Text>
               </TouchableOpacity>
-              {showDate && (
-                <DateTimePicker value={eventDate} mode="date" display={Platform.OS === "ios" ? "spinner" : "default"} minimumDate={new Date()} themeVariant="dark"
-                  onChange={(_e, d) => { if (Platform.OS !== "ios") setShowDate(false); if (d) { setEventDate(d); if (startOfDay(eventEndDate) < startOfDay(d)) setEventEndDate(d); } }} />
-              )}
-
-              <Text style={styles.label}>Last day</Text>
-              <TouchableOpacity style={styles.dateCard} onPress={() => setShowEndDate(!showEndDate)}>
-                <Text style={styles.dateVal}>{fmtDate(eventEndDate)}</Text>
-              </TouchableOpacity>
-              {showEndDate && (
-                <DateTimePicker value={eventEndDate} mode="date" display={Platform.OS === "ios" ? "spinner" : "default"} minimumDate={eventDate} themeVariant="dark"
-                  onChange={(_e, d) => { if (Platform.OS !== "ios") setShowEndDate(false); if (d) { setEventEndDate(d); if (startOfDay(d) < startOfDay(eventDate)) setEventDate(d); } }} />
-              )}
-
-              <Text style={styles.label}>Daily shift times</Text>
-              <View style={styles.timeRow}>
-                <TouchableOpacity style={[styles.timeCard, { flex: 1 }]} onPress={() => setShowStart(!showStart)}>
-                  <Text style={styles.timeLbl}>From</Text>
-                  <Text style={styles.timeVal}>{fmtTime(startTime)}</Text>
-                </TouchableOpacity>
-                <Text style={{ color: colors.textMuted, marginHorizontal: spacing.sm }}>→</Text>
-                <TouchableOpacity style={[styles.timeCard, { flex: 1 }]} onPress={() => setShowEnd(!showEnd)}>
-                  <Text style={styles.timeLbl}>Until</Text>
-                  <Text style={styles.timeVal}>{fmtTime(endTime)}</Text>
-                </TouchableOpacity>
-              </View>
-              {showStart && <DateTimePicker value={startTime} mode="time" display={Platform.OS === "ios" ? "spinner" : "default"} themeVariant="dark" onChange={(_e, d) => { if (Platform.OS !== "ios") setShowStart(false); if (d) setStartTime(d); }} />}
-              {showEnd && <DateTimePicker value={endTime} mode="time" display={Platform.OS === "ios" ? "spinner" : "default"} themeVariant="dark" onChange={(_e, d) => { if (Platform.OS !== "ios") setShowEnd(false); if (d) setEndTime(d); }} />}
-
-              {hours > 0 && rotaLines.length > 0 && (
-                <View style={styles.rotaCard}>
-                  <Text style={styles.rotaTitle}>Rota preview</Text>
-                  {rotaLines.map((line) => <Text key={line.key} style={styles.rotaLine}>• {line.label}</Text>)}
-                  {dayCount > 1 && <Text style={styles.rotaHint}>Guards can claim each day separately if they're available.</Text>}
+              {openPicker === "firstDay" && (
+                <View style={styles.pickerWrap}>
+                  <DateTimePicker
+                    value={eventDate}
+                    mode="date"
+                    display={Platform.OS === "ios" ? "spinner" : "default"}
+                    minimumDate={new Date()}
+                    themeVariant="dark"
+                    onChange={(_e, d) => {
+                      if (Platform.OS !== "ios") {
+                        if (d) {
+                          setEventDate(d);
+                          if (startOfDay(eventEndDate) < startOfDay(d)) setEventEndDate(d);
+                        }
+                        confirmFirstDay();
+                        return;
+                      }
+                      if (d) {
+                        setEventDate(d);
+                        if (startOfDay(eventEndDate) < startOfDay(d)) setEventEndDate(d);
+                      }
+                    }}
+                  />
+                  {Platform.OS === "ios" && (
+                    <TouchableOpacity style={styles.pickerDone} onPress={confirmFirstDay}>
+                      <Text style={styles.pickerDoneText}>Done</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
+              )}
+
+              {firstDayConfirmed && (
+                <>
+                  <Text style={styles.label}>Last day</Text>
+                  <TouchableOpacity
+                    style={[styles.dateCard, openPicker === "lastDay" && styles.dateCardActive]}
+                    onPress={() => togglePicker("lastDay")}
+                  >
+                    <Text style={styles.dateVal}>{fmtDate(eventEndDate)}</Text>
+                  </TouchableOpacity>
+                  {openPicker === "lastDay" && (
+                    <View style={styles.pickerWrap}>
+                      <DateTimePicker
+                        value={eventEndDate}
+                        mode="date"
+                        display={Platform.OS === "ios" ? "spinner" : "default"}
+                        minimumDate={eventDate}
+                        themeVariant="dark"
+                        onChange={(_e, d) => {
+                          if (Platform.OS !== "ios") {
+                            if (d) {
+                              setEventEndDate(d);
+                              if (startOfDay(d) < startOfDay(eventDate)) setEventDate(d);
+                            }
+                            confirmLastDay();
+                            return;
+                          }
+                          if (d) {
+                            setEventEndDate(d);
+                            if (startOfDay(d) < startOfDay(eventDate)) setEventDate(d);
+                          }
+                        }}
+                      />
+                      {Platform.OS === "ios" && (
+                        <TouchableOpacity style={styles.pickerDone} onPress={confirmLastDay}>
+                          <Text style={styles.pickerDoneText}>Done</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  )}
+                </>
+              )}
+
+              {lastDayConfirmed && (
+                <>
+                  <Text style={styles.label}>Daily shift times</Text>
+                  <View style={styles.timeRow}>
+                    <TouchableOpacity
+                      style={[styles.timeCard, { flex: 1 }, openPicker === "startTime" && styles.dateCardActive]}
+                      onPress={() => togglePicker("startTime")}
+                    >
+                      <Text style={styles.timeLbl}>From</Text>
+                      <Text style={styles.timeVal}>{fmtTime(startTime)}</Text>
+                    </TouchableOpacity>
+                    <Text style={{ color: colors.textMuted, marginHorizontal: spacing.sm }}>→</Text>
+                    <TouchableOpacity
+                      style={[styles.timeCard, { flex: 1 }, openPicker === "endTime" && styles.dateCardActive]}
+                      onPress={() => togglePicker("endTime")}
+                    >
+                      <Text style={styles.timeLbl}>Until</Text>
+                      <Text style={styles.timeVal}>{fmtTime(endTime)}</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {openPicker === "startTime" && (
+                    <View style={styles.pickerWrap}>
+                      <DateTimePicker
+                        value={startTime}
+                        mode="time"
+                        display={Platform.OS === "ios" ? "spinner" : "default"}
+                        themeVariant="dark"
+                        onChange={(_e, d) => {
+                          if (Platform.OS !== "ios") {
+                            if (d) setStartTime(withClockTime(d));
+                            confirmTime();
+                            return;
+                          }
+                          if (d) setStartTime(withClockTime(d));
+                        }}
+                      />
+                      {Platform.OS === "ios" && (
+                        <TouchableOpacity style={styles.pickerDone} onPress={confirmTime}>
+                          <Text style={styles.pickerDoneText}>Done</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  )}
+                  {openPicker === "endTime" && (
+                    <View style={styles.pickerWrap}>
+                      <DateTimePicker
+                        value={endTime}
+                        mode="time"
+                        display={Platform.OS === "ios" ? "spinner" : "default"}
+                        themeVariant="dark"
+                        onChange={(_e, d) => {
+                          if (Platform.OS !== "ios") {
+                            if (d) setEndTime(withClockTime(d));
+                            confirmTime();
+                            return;
+                          }
+                          if (d) setEndTime(withClockTime(d));
+                        }}
+                      />
+                      {Platform.OS === "ios" && (
+                        <TouchableOpacity style={styles.pickerDone} onPress={confirmTime}>
+                          <Text style={styles.pickerDoneText}>Done</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  )}
+
+                  {hours > 0 && rotaLines.length > 0 && (
+                    <View style={styles.rotaCard}>
+                      <Text style={styles.rotaTitle}>Rota preview</Text>
+                      {rotaLines.map((line) => <Text key={line.key} style={styles.rotaLine}>• {line.label}</Text>)}
+                      {dayCount > 1 && <Text style={styles.rotaHint}>Guards can claim each day separately if they're available.</Text>}
+                    </View>
+                  )}
+                </>
               )}
 
               <Text style={[styles.label, { marginTop: spacing.lg }]}>Check-in location</Text>
               {savedSites.length > 0 && (
                 <View style={styles.chipRow}>
-                  <TouchableOpacity style={[styles.chip, siteSource === "saved" && styles.chipActive]} onPress={() => setSiteSource("saved")}>
+                  <TouchableOpacity
+                    style={[styles.chip, siteSource === "saved" && styles.chipActive]}
+                    onPress={() => {
+                      if (siteSource === "saved") {
+                        setSavedSiteMenuOpen((open) => !open);
+                      } else {
+                        setSiteSource("saved");
+                        setSavedSiteMenuOpen(true);
+                      }
+                    }}
+                  >
                     <Text style={[styles.chipText, siteSource === "saved" && styles.chipTextActive]}>Saved site</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={[styles.chip, siteSource === "new" && styles.chipActive]} onPress={() => setSiteSource("new")}>
+                  <TouchableOpacity
+                    style={[styles.chip, siteSource === "new" && styles.chipActive]}
+                    onPress={() => {
+                      setSiteSource("new");
+                      setSavedSiteMenuOpen(false);
+                    }}
+                  >
                     <Text style={[styles.chipText, siteSource === "new" && styles.chipTextActive]}>New place</Text>
                   </TouchableOpacity>
                 </View>
               )}
 
               {siteSource === "saved" && savedSites.length > 0 ? (
-                <View style={styles.chipRow}>
-                  {savedSites.map((s) => (
-                    <TouchableOpacity key={s.id} style={[styles.chip, selectedSiteId === s.id && styles.chipActive]} onPress={() => setSelectedSiteId(s.id)}>
-                      <Text style={[styles.chipText, selectedSiteId === s.id && styles.chipTextActive]}>{s.label}</Text>
-                    </TouchableOpacity>
-                  ))}
+                <View style={styles.siteDropdown}>
+                  <TouchableOpacity
+                    style={styles.siteDropdownTrigger}
+                    activeOpacity={0.85}
+                    onPress={() => setSavedSiteMenuOpen((open) => !open)}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.siteDropdownHint}>Saved place</Text>
+                      <Text style={styles.siteDropdownValue} numberOfLines={1}>
+                        {savedSites.find((s) => s.id === selectedSiteId)?.label ?? "Choose a saved site"}
+                      </Text>
+                    </View>
+                    <Text style={styles.siteDropdownChevron}>{savedSiteMenuOpen ? "▴" : "▾"}</Text>
+                  </TouchableOpacity>
+                  {savedSiteMenuOpen ? (
+                    <ScrollView
+                      style={styles.siteDropdownList}
+                      nestedScrollEnabled
+                      keyboardShouldPersistTaps="handled"
+                    >
+                      {savedSites.map((s, index) => {
+                        const selected = selectedSiteId === s.id;
+                        return (
+                          <TouchableOpacity
+                            key={s.id}
+                            style={[styles.siteDropdownItem, selected && styles.siteDropdownItemActive, index < savedSites.length - 1 && styles.siteDropdownItemBorder]}
+                            activeOpacity={0.85}
+                            onPress={() => {
+                              setSelectedSiteId(s.id);
+                              setSavedSiteMenuOpen(false);
+                            }}
+                          >
+                            <Text style={[styles.siteDropdownItemText, selected && styles.siteDropdownItemTextActive]} numberOfLines={2}>
+                              {s.label}
+                            </Text>
+                            {selected ? <Text style={styles.siteDropdownCheck}>✓</Text> : null}
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </ScrollView>
+                  ) : null}
                 </View>
               ) : (
                 <>
@@ -488,7 +672,7 @@ export function AgencyPostJobWizard({
                   lng={sitePin.lng}
                   value={siteGeofence}
                   onChange={setSiteGeofence}
-                  height={260}
+                  height={300}
                 />
               ) : null}
             </View>
@@ -675,7 +859,11 @@ const styles = StyleSheet.create({
   label: { ...typography.body, color: colors.text, fontWeight: "600", marginBottom: spacing.sm, marginTop: spacing.sm },
   field: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, padding: spacing.md, color: colors.text, marginBottom: spacing.sm },
   dateCard: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, padding: spacing.md, marginBottom: spacing.sm },
+  dateCardActive: { borderColor: colors.accent },
   dateVal: { ...typography.body, color: colors.text, fontWeight: "600" },
+  pickerWrap: { marginBottom: spacing.md, backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, overflow: "hidden" },
+  pickerDone: { alignItems: "center", paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: colors.border },
+  pickerDoneText: { ...typography.body, color: colors.accent, fontWeight: "700" },
   timeRow: { flexDirection: "row", alignItems: "center", marginBottom: spacing.sm },
   timeCard: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, padding: spacing.md, alignItems: "center" },
   timeLbl: { ...typography.caption, color: colors.textMuted },
@@ -689,6 +877,42 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   chipText: { ...typography.bodySmall, color: colors.textMuted, fontWeight: "600" },
   chipTextActive: { color: "#000", fontWeight: "700" },
+  siteDropdown: { marginBottom: spacing.md, zIndex: 20 },
+  siteDropdownTrigger: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    backgroundColor: colors.surfaceElevated,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+  },
+  siteDropdownHint: { ...typography.captionMuted, color: colors.textMuted, marginBottom: 2 },
+  siteDropdownValue: { ...typography.body, color: colors.text, fontWeight: "600" },
+  siteDropdownChevron: { ...typography.title, color: colors.accent, fontSize: 18 },
+  siteDropdownList: {
+    marginTop: spacing.sm,
+    backgroundColor: colors.surfaceElevated,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
+    overflow: "hidden",
+    maxHeight: 240,
+  },
+  siteDropdownItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+  },
+  siteDropdownItemBorder: { borderBottomWidth: 1, borderBottomColor: colors.borderMuted },
+  siteDropdownItemActive: { backgroundColor: colors.accentSoft },
+  siteDropdownItemText: { ...typography.body, color: colors.textSecondary, flex: 1 },
+  siteDropdownItemTextActive: { color: colors.text, fontWeight: "600" },
+  siteDropdownCheck: { ...typography.label, color: colors.accent, fontWeight: "800" },
   suggestRow: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border },
   suggestText: { ...typography.bodySmall, color: colors.text },
   secondaryBtn: { paddingVertical: spacing.md, alignItems: "center", marginBottom: spacing.sm },
@@ -721,8 +945,15 @@ const styles = StyleSheet.create({
   reviewLine: { ...typography.body, color: colors.text },
   reviewKey: { color: colors.textMuted, fontWeight: "600" },
   priceCard: { backgroundColor: "rgba(45,212,191,0.08)", borderRadius: radius.lg, padding: spacing.md, borderWidth: 1, borderColor: "rgba(45,212,191,0.25)" },
-  priceTitle: { ...typography.caption, color: colors.textMuted },
-  priceBig: { ...typography.title, color: colors.accent, fontSize: 28, marginVertical: spacing.xs },
+  priceTitle: { ...typography.caption, color: colors.textMuted, marginBottom: spacing.xs },
+  priceBig: {
+    color: colors.accent,
+    fontSize: 28,
+    fontWeight: "700",
+    letterSpacing: -0.3,
+    lineHeight: 36,
+    marginBottom: spacing.sm,
+  },
   confirm: { alignItems: "center", paddingHorizontal: spacing.xl, paddingTop: spacing.xxl },
   confirmCircle: { width: 100, height: 100, borderRadius: 50, alignItems: "center", justifyContent: "center", marginBottom: spacing.xl },
   confirmTitle: { ...typography.display, color: colors.text, fontSize: 28, marginBottom: spacing.md, textAlign: "center" },

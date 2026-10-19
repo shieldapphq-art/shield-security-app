@@ -24,6 +24,12 @@ function withAgoraIOS(config) {
     if (!newModes.includes('voip')) {
       newModes.push('voip');
     }
+    // Keep location so shift GPS tracking continues with the screen off.
+    // expo-location's isIosBackgroundLocationEnabled also adds this; we merge
+    // defensively so Agora's plugin never strips it.
+    if (!newModes.includes('location')) {
+      newModes.push('location');
+    }
     
     config.modResults.UIBackgroundModes = newModes;
     

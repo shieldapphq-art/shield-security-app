@@ -238,12 +238,12 @@ function PaymentDetail({ item, onClose }: { item: VenuePaymentItem; onClose: () 
 }
 
 const vp = StyleSheet.create({
-  totalCard: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.accent, padding: spacing.lg, marginBottom: spacing.xl, alignItems: "center" },
+  totalCard: { backgroundColor: colors.surfaceElevated, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.lg, marginBottom: spacing.xl, alignItems: "center" },
   totalLabel: { ...typography.caption, color: colors.textMuted },
   totalAmount: { ...typography.display, color: colors.accent, fontSize: 32, marginTop: 4 },
   totalSub: { ...typography.caption, color: colors.textMuted, marginTop: 4 },
 
-  card: { flexDirection: "row", alignItems: "center", backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.md, marginBottom: spacing.sm },
+  card: { flexDirection: "row", alignItems: "center", backgroundColor: colors.surfaceElevated, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.md, marginBottom: spacing.sm },
   cardIcon: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", marginRight: spacing.md },
   cardIconPaid: { backgroundColor: "rgba(16,185,129,0.15)" },
   cardIconPending: { backgroundColor: "rgba(245,158,11,0.15)" },
@@ -627,7 +627,7 @@ function PaymentsTabContent() {
             disabled={isSubmittingBank}
           >
             {isSubmittingBank ? (
-              <ActivityIndicator color={colors.text} size="small" />
+              <ActivityIndicator color={colors.textInverse} size="small" />
             ) : (
               <Text style={styles.bankSubmitText}>Connect Bank Account</Text>
             )}
@@ -825,7 +825,7 @@ function PaymentsTabContent() {
                 disabled={!withdrawAmount || parseFloat(withdrawAmount) < 10 || isWithdrawing}
               >
                 {isWithdrawing ? (
-                  <ActivityIndicator color={colors.text} size="small" />
+                  <ActivityIndicator color={colors.textInverse} size="small" />
                 ) : (
                   <Text style={styles.modalConfirmText}>Withdraw</Text>
                 )}
@@ -853,7 +853,6 @@ const styles = StyleSheet.create({
   },
   title: {
     ...typography.display,
-    fontSize: 28,
     color: colors.text,
   },
   subtitle: {
@@ -871,8 +870,8 @@ const styles = StyleSheet.create({
   },
   balanceCard: {
     flex: 1,
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceElevated,
+    borderRadius: radius.md,
     padding: spacing.lg,
     borderWidth: 1,
     borderColor: colors.border,
@@ -910,15 +909,15 @@ const styles = StyleSheet.create({
   },
   withdrawButtonText: {
     ...typography.bodySmall,
-    color: colors.text,
+    color: colors.textInverse,
     fontWeight: "600",
   },
 
   // Stats Card
   statsCard: {
     flexDirection: "row",
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceElevated,
+    borderRadius: radius.md,
     padding: spacing.lg,
     borderWidth: 1,
     borderColor: colors.border,
@@ -963,7 +962,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    backgroundColor: colors.surface,
+    backgroundColor: colors.surfaceElevated,
     borderRadius: radius.md,
     padding: spacing.md,
     marginBottom: spacing.sm,
@@ -995,7 +994,7 @@ const styles = StyleSheet.create({
   transactionCard: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: colors.surface,
+    backgroundColor: colors.surfaceElevated,
     borderRadius: radius.md,
     padding: spacing.md,
     marginBottom: spacing.sm,
@@ -1069,7 +1068,6 @@ const styles = StyleSheet.create({
   },
   onboardingTitle: {
     ...typography.display,
-    fontSize: 28,
     color: colors.text,
   },
   onboardingDescription: {
@@ -1090,7 +1088,7 @@ const styles = StyleSheet.create({
     fontWeight: "500",
   },
   bankInput: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.surfaceElevated,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     paddingVertical: 16,
@@ -1124,14 +1122,14 @@ const styles = StyleSheet.create({
   },
   bankSubmitText: {
     ...typography.body,
-    color: colors.text,
+    color: colors.textInverse,
     fontWeight: "600",
     fontSize: 16,
   },
   bankSecurityInfo: {
     flexDirection: "row",
     alignItems: "flex-start",
-    backgroundColor: colors.surface,
+    backgroundColor: colors.surfaceElevated,
     borderRadius: radius.md,
     padding: spacing.md,
     gap: spacing.sm,
@@ -1321,7 +1319,7 @@ const styles = StyleSheet.create({
   },
   modalConfirmText: {
     ...typography.body,
-    color: colors.text,
+    color: colors.textInverse,
     fontWeight: "600",
   },
   modalContentHeader: {

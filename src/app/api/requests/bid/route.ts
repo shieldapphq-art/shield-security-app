@@ -118,10 +118,15 @@ export async function POST(request: NextRequest) {
       if (venueRow?.user_id) {
         await sendPushNotification({
           userId: venueRow.user_id,
-          type: "new_message",
+          type: "request_bid",
           title: "New bid on your request",
           body: `${agencyRow?.name ?? "An agency"} submitted a bid`,
-          data: { type: "request_bid", request_id: request_id, bid_id: bid.id },
+          data: {
+            type: "request_bid",
+            request_id: request_id,
+            bid_id: bid.id,
+            path: `/d/venue/requests/${request_id}`,
+          },
         });
       }
     } catch (pushErr) {

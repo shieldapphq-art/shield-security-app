@@ -146,7 +146,7 @@ export function addNotificationResponseListener(
 }
 
 /** Whose app is being opened — the same payload routes to different screens. */
-export type NotificationRouteContext = { isAgency: boolean };
+export type NotificationRouteContext = { isAgency: boolean; isVenue?: boolean };
 
 function str(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
@@ -179,6 +179,13 @@ export function resolveNotificationRoute(
     // An SOS is the single most urgent thing an agency can receive.
     if (type === "sos") return sosId ? `/agency/sos/${sosId}` : "/(agency)/live";
 
+    if (type === "voice_room_started" || type === "voice_room_speaker") {
+      const chatId = str(data.chat_id);
+      return chatId
+        ? `/agency/mission-control?chatId=${encodeURIComponent(chatId)}`
+        : "/agency/mission-control";
+    }
+
     // Somebody left the zone or stopped responding — the trail tells the story.
     if (type === "zone_breach" || type === "welfare_lost_contact") {
       return shiftId ? `/agency/gps/${shiftId}` : "/agency/live-map";
@@ -198,11 +205,53 @@ export function resolveNotificationRoute(
       return bookingId ? `/agency/booking/${bookingId}` : "/(agency)/bookings";
     }
 
+    if (type === "agency_opportunity" || type === "request_not_selected") {
+      return "/(agency)/bookings";
+    }
+
+    if (type === "request_awarded") {
+      return bookingId ? `/agency/booking/${bookingId}` : "/(agency)/bookings";
+    }
+
     if (bookingId) return `/agency/booking/${bookingId}`;
     return "/(agency)/home";
   }
 
   // ── Guard / venue ───────────────────────────────────────────────────────
+
+  // Venue SOS / live ops — same urgency as agency, but into the venue shell.
+  if (ctx.isVenue) {
+    if (type === "sos" || data.reminder_kind === "sos") {
+      return sosId ? `/venue/sos/${sosId}` : "/(venue)/live";
+    }
+    if (type === "voice_room_started" || type === "voice_room_speaker") {
+      const chatId = str(data.chat_id);
+      return chatId
+        ? `/(venue)/mission-control?chatId=${encodeURIComponent(chatId)}`
+        : "/(venue)/mission-control";
+    }
+    if (type === "zone_breach" || type === "welfare_lost_contact") {
+      return "/(venue)/live";
+    }
+    if (
+      type === "venue_selfie_checkin_review" ||
+      data.reminder_kind === "venue_selfie_checkin_review"
+    ) {
+      return "/(venue)/live";
+    }
+    if (type === "request_bid") {
+      const requestId = str(data.request_id);
+      return requestId ? `/(venue)/bookings` : "/(venue)/bookings";
+    }
+    if (bookingId) return `/booking-manage?id=${bookingId}`;
+    return "/(venue)/home";
+  }
+
+  if (type === "voice_room_started" || type === "voice_room_speaker") {
+    const chatId = str(data.chat_id);
+    if (chatId) return `/(tabs)/messages?chatId=${encodeURIComponent(chatId)}`;
+    return "/(tabs)/messages";
+  }
 
   if (type === "new_shift_offer" && shiftId) {
     return `/accept-shift/${shiftId}?source=shift_offers`;
@@ -223,6 +272,14 @@ export function resolveNotificationRoute(
   }
 
   if (type === "shift_reminder" && data.reminder_kind === "attendance_confirm_2h" && shiftId) {
+    return `/shift/${shiftId}`;
+  }
+
+  if (
+    (type === "selfie_checkin_rejected" ||
+      data.reminder_kind === "selfie_checkin_rejected") &&
+    shiftId
+  ) {
     return `/shift/${shiftId}`;
   }
 

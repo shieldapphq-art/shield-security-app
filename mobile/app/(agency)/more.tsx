@@ -74,7 +74,7 @@ export default function AgencyMore() {
     try {
       await supabase?.auth.signOut();
     } finally {
-      router.replace("/login");
+      router.replace("/welcome");
     }
   }, []);
 

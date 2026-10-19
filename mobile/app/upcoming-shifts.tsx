@@ -171,9 +171,16 @@ function UpcomingShiftsScreenContent() {
     loadShifts(true);
   }, [loadShifts]);
 
-  // Group shifts by date
+  // Group by local calendar day (not UTC) so late-evening UK shifts don't jump day.
+  const localDateKey = (d: Date) => {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  };
+
   const groupedShifts = shifts.reduce((groups, shift) => {
-    const date = new Date(shift.scheduled_start).toISOString().split('T')[0];
+    const date = localDateKey(new Date(shift.scheduled_start));
     if (!groups[date]) {
       groups[date] = [];
     }
@@ -184,20 +191,22 @@ function UpcomingShiftsScreenContent() {
   const sortedDates = Object.keys(groupedShifts).sort();
 
   const formatDateHeader = (dateStr: string) => {
-    const date = new Date(dateStr);
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const date = new Date(y, (m || 1) - 1, d || 1);
     const today = new Date();
+    today.setHours(0, 0, 0, 0);
     const tomorrow = new Date(today);
     tomorrow.setDate(tomorrow.getDate() + 1);
 
-    if (date.toDateString() === today.toDateString()) {
+    if (date.getTime() === today.getTime()) {
       return "Today";
-    } else if (date.toDateString() === tomorrow.toDateString()) {
+    } else if (date.getTime() === tomorrow.getTime()) {
       return "Tomorrow";
     } else {
-      return date.toLocaleDateString('en-GB', { 
-        weekday: 'long', 
-        day: 'numeric', 
-        month: 'long' 
+      return date.toLocaleDateString("en-GB", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
       });
     }
   };

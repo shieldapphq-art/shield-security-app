@@ -10,8 +10,9 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { colors, typography, spacing, radius } from "../../theme";
-import { AGENCY_SETTINGS, backOr } from "../../lib/navigation";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { colors, typography, spacing, radius } from "../../../theme";
+import { AGENCY_SETTINGS, backOr } from "../../../lib/navigation";
 import {
   AgencyEmptyState,
   AgencyPrimaryButton,
@@ -19,7 +20,7 @@ import {
   AgencyStackHeader,
   AgencyStackShell,
   AgencySurface,
-} from "../../components/agency/AgencyChrome";
+} from "../../../components/agency/AgencyChrome";
 import {
   fetchAgencyInvoices,
   fetchAgencyQuotes,
@@ -29,7 +30,7 @@ import {
   updateAgencyQuoteStatus,
   type AgencyInvoice,
   type AgencyQuote,
-} from "../../lib/agency";
+} from "../../../lib/agency";
 
 type Tab = "invoices" | "quotes";
 
@@ -49,6 +50,7 @@ const QUOTE_STATUS: Record<string, { label: string; color: string; bg: string }>
 };
 
 export default function AgencyBillingScreen() {
+  const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<Tab>("invoices");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -142,7 +144,18 @@ export default function AgencyBillingScreen() {
         onBack={() => backOr(AGENCY_SETTINGS)}
         eyebrow="Finance"
         title="Quotes & invoices"
-        subtitle="View status and mark documents sent or paid. Create and export on web."
+        subtitle="Create, edit, and track quotes and invoices from your phone."
+        action={
+          <AgencyPrimaryButton
+            label={tab === "invoices" ? "+ Invoice" : "+ Quote"}
+            onPress={() =>
+              router.push(
+                (tab === "invoices" ? "/agency/billing/invoice/new" : "/agency/billing/quote/new") as never,
+              )
+            }
+            compact
+          />
+        }
       />
 
       <AgencySegmentTabs
@@ -160,17 +173,26 @@ export default function AgencyBillingScreen() {
         </View>
       ) : (
         <ScrollView
-          contentContainerStyle={{ padding: spacing.lg, paddingBottom: 48 }}
+          contentContainerStyle={{ padding: spacing.lg, paddingBottom: insets.bottom + 48 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
         >
           {tab === "invoices" &&
             (invoices.length === 0 ? (
-              <AgencyEmptyState title="No invoices yet" body="Create them from the web agency dashboard." />
+              <AgencyEmptyState
+                title="No invoices yet"
+                body="Raise an invoice for a client in under a minute."
+                actionLabel="Create invoice"
+                onAction={() => router.push("/agency/billing/invoice/new" as never)}
+              />
             ) : (
               invoices.map((inv) => {
                 const st = INVOICE_STATUS[inv.status] ?? INVOICE_STATUS.draft;
                 return (
-                  <AgencySurface key={inv.id} style={styles.card}>
+                  <AgencySurface
+                    key={inv.id}
+                    style={styles.card}
+                    onPress={() => router.push(`/agency/billing/invoice/${inv.id}` as never)}
+                  >
                     <View style={styles.cardTop}>
                       <Text style={styles.cardTitle}>{inv.invoiceNumber}</Text>
                       <View style={[styles.badge, { backgroundColor: st.bg }]}>
@@ -185,16 +207,26 @@ export default function AgencyBillingScreen() {
                     {inv.requestedByVenue ? <Text style={styles.venueTag}>Venue requested</Text> : null}
                     <View style={styles.actions}>
                       {inv.status === "draft" ? (
-                        <ActionBtn label="Mark sent" busy={busyId === inv.id} onPress={() => markInvoiceSent(inv)} />
+                        <ActionBtn
+                          label="Mark sent"
+                          busy={busyId === inv.id}
+                          onPress={() => markInvoiceSent(inv)}
+                        />
                       ) : null}
                       {inv.status === "sent" || inv.status === "overdue" ? (
-                        <ActionBtn label="Mark paid" busy={busyId === inv.id} onPress={() => markInvoicePaid(inv)} primary />
+                        <ActionBtn
+                          label="Mark paid"
+                          busy={busyId === inv.id}
+                          onPress={() => markInvoicePaid(inv)}
+                          primary
+                        />
                       ) : null}
                       {inv.bookingId ? (
                         <TouchableOpacity onPress={() => router.push(`/agency/booking/${inv.bookingId}`)}>
                           <Text style={styles.link}>Booking</Text>
                         </TouchableOpacity>
                       ) : null}
+                      <Text style={styles.editHint}>Tap card to edit</Text>
                     </View>
                   </AgencySurface>
                 );
@@ -203,12 +235,21 @@ export default function AgencyBillingScreen() {
 
           {tab === "quotes" &&
             (quotes.length === 0 ? (
-              <AgencyEmptyState title="No quotes yet" body="Build quotes on the web agency dashboard." />
+              <AgencyEmptyState
+                title="No quotes yet"
+                body="Build a quote while you're on site with a client."
+                actionLabel="Create quote"
+                onAction={() => router.push("/agency/billing/quote/new" as never)}
+              />
             ) : (
               quotes.map((q) => {
                 const st = QUOTE_STATUS[q.status] ?? QUOTE_STATUS.draft;
                 return (
-                  <AgencySurface key={q.id} style={styles.card}>
+                  <AgencySurface
+                    key={q.id}
+                    style={styles.card}
+                    onPress={() => router.push(`/agency/billing/quote/${q.id}` as never)}
+                  >
                     <View style={styles.cardTop}>
                       <Text style={styles.cardTitle}>{q.quoteNumber}</Text>
                       <View style={[styles.badge, { backgroundColor: st.bg }]}>
@@ -229,6 +270,7 @@ export default function AgencyBillingScreen() {
                           <Text style={styles.link}>Booking</Text>
                         </TouchableOpacity>
                       ) : null}
+                      <Text style={styles.editHint}>Tap card to edit</Text>
                     </View>
                   </AgencySurface>
                 );
@@ -288,4 +330,5 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceElevated,
   },
   actionBtnText: { ...typography.caption, color: colors.textMuted, fontWeight: "700" },
+  editHint: { ...typography.captionMuted, color: colors.textMuted, marginLeft: "auto" },
 });

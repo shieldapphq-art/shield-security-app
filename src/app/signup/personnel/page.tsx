@@ -1,462 +1,689 @@
 "use client";
 
-import { useState } from "react";
+/**
+ * Security professional signup — a step-by-step wizard matching the mobile
+ * app's flow: who you are → photo → photo ID → SIA licence → experience →
+ * password. The SIA licence is checked live against the official register via
+ * POST /api/verify/self, and the photo + ID feed the founder approval queue so
+ * web signups can be reviewed exactly like mobile ones.
+ */
+
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { FadeIn, FloatingOrb, motion } from "@/components/ui/motion";
 import { SECURITY_ROLES, normaliseRole, type SecurityRoleId } from "@/lib/roles";
+import {
+  AddressAutocomplete,
+  type AddressSuggestion,
+} from "@/components/forms/AddressAutocomplete";
+import { isMissingColumnError } from "@/lib/postgresErrors";
+import {
+  Chip,
+  inputCls,
+  Label,
+  StepPane,
+  SummaryCard,
+  WizardFooter,
+  WizardProgress,
+} from "@/components/signup/wizard";
+import { IdDocStep, PhotoStep } from "@/components/signup/FileSteps";
+import { formatSIANumber, siaDigits, verifySiaSelf } from "@/lib/signup/sia";
+import { uploadIdentityDocument, uploadSignupAvatar, type IdDocKind } from "@/lib/signup/uploads";
+
+const TOTAL_STEPS = 6;
+const SIA_STEP = 4;
+
+const EXPERIENCE_OPTIONS = [
+  { value: "0", label: "Less than 1 year" },
+  { value: "1", label: "1–2 years" },
+  { value: "3", label: "3–5 years" },
+  { value: "6", label: "6–10 years" },
+  { value: "10", label: "10+ years" },
+];
 
 export default function PersonnelSignUp() {
   const router = useRouter();
+  const [step, setStep] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  
+  const [verifyFailed, setVerifyFailed] = useState(false);
+
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [idKind, setIdKind] = useState<IdDocKind>("passport");
+  const [idFile, setIdFile] = useState<File | null>(null);
+
+  // Set once the auth user + rows exist, so a failed upload or SIA check can be
+  // retried without creating a duplicate account.
+  const createdUserId = useRef<string | null>(null);
+  const avatarUploaded = useRef(false);
+  const idUploaded = useRef(false);
+
   const [formData, setFormData] = useState({
-    fullName: "",
+    firstName: "",
+    lastName: "",
     email: "",
     phone: "",
+    addressLine1: "",
+    addressLine2: "",
     city: "",
     postcode: "",
     siaLicenseNumber: "",
     siaExpiryDate: "",
     certifications: [] as string[],
     experienceYears: "",
-    hourlyRate: "",
     bio: "",
     password: "",
     confirmPassword: "",
+    latitude: null as number | null,
+    longitude: null as number | null,
   });
+  const formDataRef = useRef(formData);
+  useEffect(() => {
+    formDataRef.current = formData;
+  }, [formData]);
 
-  // Only the roles someone can be booked for. Certificates such as First Aid
-  // are uploaded under Documents instead, where they can actually be verified.
   const certificationOptions = SECURITY_ROLES.map((role) => ({
     value: role.id,
     label: `SIA ${role.label}`,
   }));
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
-    setFormData(prev => ({ ...prev, [e.target.name]: e.target.value }));
+  const handleChange = (
+    e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>,
+  ) => {
+    const { name, value } = e.target;
+    setFormData((prev) => ({
+      ...prev,
+      [name]: name === "siaLicenseNumber" ? formatSIANumber(value) : value,
+    }));
   };
 
-  const handleCertToggle = (cert: string) => {
-    setFormData(prev => ({
+  const onPickAddress = useCallback((s: AddressSuggestion) => {
+    const prev = formDataRef.current;
+    setFormData({
+      ...prev,
+      addressLine1: s.address_line1 || prev.addressLine1,
+      city: s.city || prev.city,
+      postcode: s.postcode || prev.postcode,
+      latitude: s.center[1],
+      longitude: s.center[0],
+    });
+  }, []);
+
+  const toggleCert = (cert: string) => {
+    setFormData((prev) => ({
       ...prev,
       certifications: prev.certifications.includes(cert)
-        ? prev.certifications.filter(c => c !== cert)
+        ? prev.certifications.filter((c) => c !== cert)
         : [...prev.certifications, cert],
     }));
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const validateStep = (s: number): string | null => {
+    switch (s) {
+      case 1:
+        if (!formData.firstName.trim() || !formData.lastName.trim())
+          return "Please enter your legal first and last name — it must match your SIA licence.";
+        if (!formData.email.includes("@")) return "Please enter a valid email address.";
+        if (!formData.addressLine1.trim()) return "Please enter your address.";
+        if (!formData.city.trim()) return "Please enter your city.";
+        if (!formData.postcode.trim()) return "Please enter your postcode.";
+        return null;
+      case 2:
+        if (!photoFile) return "A profile photo is required to continue.";
+        return null;
+      case 3:
+        if (!idFile) return "Photo ID is required to continue.";
+        return null;
+      case 4:
+        if (siaDigits(formData.siaLicenseNumber).length !== 16)
+          return "Your SIA licence number must be 16 digits.";
+        if (!formData.siaExpiryDate) return "Please enter your licence expiry date.";
+        return null;
+      case 6:
+        if (formData.password.length < 8) return "Password must be at least 8 characters.";
+        if (formData.password !== formData.confirmPassword) return "Passwords do not match.";
+        return null;
+      default:
+        return null;
+    }
+  };
+
+  const goNext = () => {
+    // After a failed SIA check the footer button becomes "Retry verification"
+    // on the SIA step and resubmits instead of advancing.
+    if (verifyFailed && step === SIA_STEP) {
+      const problem = validateStep(SIA_STEP);
+      if (problem) {
+        setError(problem);
+        return;
+      }
+      setError(null);
+      void handleSubmit();
+      return;
+    }
+    const problem = validateStep(step);
+    if (problem) {
+      setError(problem);
+      return;
+    }
     setError(null);
-
-    if (formData.password !== formData.confirmPassword) {
-      setError("Passwords do not match");
+    if (step < TOTAL_STEPS) {
+      setStep(step + 1);
       return;
     }
+    void handleSubmit();
+  };
 
-    if (formData.password.length < 8) {
-      setError("Password must be at least 8 characters");
-      return;
-    }
+  const goBack = () => {
+    setError(null);
+    if (step > 1) setStep(step - 1);
+  };
 
+  const handleSubmit = async () => {
+    setError(null);
     setIsLoading(true);
+
+    const fullName = `${formData.firstName.trim()} ${formData.lastName.trim()}`.trim();
 
     try {
       const supabase = createClient();
-      
-      // Create auth user
-      const { data: authData, error: authError } = await supabase.auth.signUp({
-        email: formData.email,
-        password: formData.password,
-        options: {
-          data: {
-            role: "personnel",
-            display_name: formData.fullName,
+      let userId = createdUserId.current;
+      let hasSession = true;
+
+      if (!userId) {
+        const { data: authData, error: authError } = await supabase.auth.signUp({
+          email: formData.email,
+          password: formData.password,
+          options: {
+            data: { role: "personnel", display_name: fullName },
           },
-        },
+        });
+        if (authError) throw authError;
+        if (!authData.user) throw new Error("Failed to create account");
+        userId = authData.user.id;
+        hasSession = !!authData.session;
+
+        const { error: profileError } = await supabase.from("profiles").insert({
+          id: userId,
+          role: "personnel",
+          email: formData.email,
+          display_name: fullName,
+          phone: formData.phone || null,
+          is_verified: false,
+          is_active: true,
+        });
+        if (profileError) {
+          console.error("Profile creation error:", JSON.stringify(profileError, null, 2));
+        }
+
+        const skills = formData.certifications
+          .map((c) => normaliseRole(c))
+          .filter((c): c is SecurityRoleId => c !== null);
+
+        const basePersonnelPayload: Record<string, unknown> = {
+          user_id: userId,
+          display_name: fullName,
+          bio: formData.bio || null,
+          city: formData.city || "Birmingham",
+          postcode: formData.postcode || null,
+          hourly_rate: 16.0,
+          experience_years: formData.experienceYears ? parseInt(formData.experienceYears) : 0,
+          skills,
+          sia_license_number: siaDigits(formData.siaLicenseNumber) || null,
+          sia_expiry_date: formData.siaExpiryDate || null,
+          sia_verified: false,
+          dbs_verified: false,
+          right_to_work_verified: false,
+          max_travel_distance: 10,
+          night_shifts_ok: true,
+          weekend_only: false,
+          is_active: true,
+          is_available: true,
+          ...(formData.latitude != null && formData.longitude != null
+            ? { latitude: formData.latitude, longitude: formData.longitude }
+            : {}),
+        };
+        // Extra columns some databases have (mobile writes these too); fall
+        // back to the base payload when the columns don't exist.
+        const fullPersonnelPayload: Record<string, unknown> = {
+          ...basePersonnelPayload,
+          first_name: formData.firstName.trim(),
+          last_name: formData.lastName.trim(),
+          phone: formData.phone || null,
+          address_line1: formData.addressLine1 || null,
+          address_line2: formData.addressLine2 || null,
+        };
+
+        let { error: personnelError } = await supabase
+          .from("personnel")
+          .insert(fullPersonnelPayload);
+        if (personnelError && isMissingColumnError(personnelError)) {
+          console.warn("[Signup] personnel missing optional columns — retrying with base payload.");
+          ({ error: personnelError } = await supabase
+            .from("personnel")
+            .insert(basePersonnelPayload));
+        }
+        if (personnelError) {
+          console.error("Personnel creation error:", JSON.stringify(personnelError, null, 2));
+        }
+
+        createdUserId.current = userId;
+
+        // Email confirmation required — uploads and the SIA check need an
+        // authenticated session, so they'll finish after the user confirms.
+        if (!hasSession) {
+          router.push(`/signup/confirm?email=${encodeURIComponent(formData.email)}`);
+          return;
+        }
+      }
+
+      // Profile photo. Non-fatal, like mobile.
+      if (!avatarUploaded.current && photoFile) {
+        try {
+          await uploadSignupAvatar(supabase, userId, photoFile);
+          avatarUploaded.current = true;
+        } catch (e) {
+          console.warn("Avatar upload failed:", e);
+        }
+      }
+
+      // Photo ID feeds founder review — fatal and retryable without
+      // re-creating the account.
+      if (!idUploaded.current && idFile) {
+        await uploadIdentityDocument(supabase, userId, idFile, idKind);
+        idUploaded.current = true;
+      }
+
+      // Live SIA register check + name match.
+      const result = await verifySiaSelf(supabase, {
+        siaNumber: formData.siaLicenseNumber,
+        firstName: formData.firstName,
+        lastName: formData.lastName,
       });
 
-      if (authError) {
-        console.error("Auth error:", authError);
-        throw authError;
-      }
-      if (!authData.user) throw new Error("Failed to create account");
-
-      // Create profile first (required for foreign key)
-      const { error: profileError } = await supabase.from("profiles").insert({
-        id: authData.user.id,
-        role: "personnel",
-        email: formData.email,
-        display_name: formData.fullName,
-        phone: formData.phone || null,
-        is_verified: false,
-        is_active: true,
-      });
-
-      if (profileError) {
-        console.error("Profile creation error:", JSON.stringify(profileError, null, 2));
-        // If profile fails, still try to continue - user is authenticated
-      }
-
-      const skills = formData.certifications
-        .map((c) => normaliseRole(c))
-        .filter((c): c is SecurityRoleId => c !== null);
-
-      // Create personnel record
-      const { error: personnelError } = await supabase.from("personnel").insert({
-        user_id: authData.user.id,
-        display_name: formData.fullName,
-        bio: formData.bio || null,
-        city: formData.city || "Birmingham",
-        postcode: formData.postcode || null,
-        hourly_rate: formData.hourlyRate ? parseFloat(formData.hourlyRate) : 16.00,
-        experience_years: formData.experienceYears ? parseInt(formData.experienceYears) : 0,
-        skills: skills,
-        sia_license_number: formData.siaLicenseNumber || null,
-        sia_expiry_date: formData.siaExpiryDate || null,
-        sia_verified: false,
-        dbs_verified: false,
-        right_to_work_verified: false,
-        max_travel_distance: 10,
-        night_shifts_ok: true,
-        weekend_only: false,
-        is_active: true,
-        is_available: true,
-      });
-
-      if (personnelError) {
-        console.error("Personnel creation error:", JSON.stringify(personnelError, null, 2));
-      }
-
-      // If email confirmation is required, Supabase won't return a session
-      const hasSession = !!authData.session;
-      if (hasSession) {
+      if (result.valid && result.matched) {
         router.push("/d/personnel");
-      } else {
-        router.push(`/signup/confirm?email=${encodeURIComponent(formData.email)}`);
+        return;
       }
-    } catch (err: any) {
-      setError(err.message || "Something went wrong");
+
+      setVerifyFailed(true);
+      setStep(SIA_STEP);
+      setError(
+        result.message ||
+          "We couldn't verify your SIA licence. Check the number matches your legal name and try again.",
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Something went wrong";
+      setError(message);
     } finally {
       setIsLoading(false);
     }
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-4 py-12">
-      {/* Background */}
-      <div className="fixed inset-0 -z-10">
-        <div className="gradient-bg absolute inset-0" />
-        <div className="mesh-gradient absolute inset-0" />
-        <FloatingOrb size={350} color="teal" className="absolute -left-20 top-20" delay={0} />
-        <FloatingOrb size={250} color="cyan" className="absolute right-10 bottom-20" delay={2} />
-        <div className="grid-pattern absolute inset-0 opacity-30" />
-      </div>
+    <div className="marketing relative flex min-h-screen flex-col items-center justify-center bg-[#070a10] px-4 py-16">
+      <div className="w-full max-w-xl">
+        <Link
+          href="/signup"
+          className="mb-6 inline-flex items-center gap-2 text-sm text-white/40 transition hover:text-white"
+        >
+          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+          </svg>
+          Back to role selection
+        </Link>
 
-      <FadeIn direction="up" delay={0.1}>
-        <div className="w-full max-w-2xl">
-          <Link href="/signup" className="inline-flex items-center gap-2 text-zinc-400 hover:text-white transition mb-6">
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-            </svg>
-            Back to role selection
-          </Link>
-
-          <div className="glass rounded-2xl p-8">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-600 text-2xl">
-                🛡️
-              </div>
-              <div>
-                <h1 className="font-display text-2xl font-semibold text-white">Join as Security Professional</h1>
-                <p className="text-zinc-400 text-sm">Get booked for shifts and grow your career</p>
-              </div>
+        <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-8">
+          <div className="mb-8 flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-shield-500/15 text-shield-400">
+              <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
+                />
+              </svg>
             </div>
+            <div>
+              <h1 className="font-display text-2xl font-semibold text-white">Join as security</h1>
+              <p className="text-sm text-white/45">Claim shifts, check in from your phone, get paid fast</p>
+            </div>
+          </div>
 
-            {error && (
-              <motion.div
-                className="mb-6 rounded-lg bg-red-500/10 border border-red-500/20 px-4 py-3 text-sm text-red-400"
-                initial={{ opacity: 0, y: -10 }}
-                animate={{ opacity: 1, y: 0 }}
-              >
-                {error}
-              </motion.div>
-            )}
+          <WizardProgress current={step} total={TOTAL_STEPS} />
 
-            <form onSubmit={handleSubmit} className="space-y-6">
-              {/* Personal Details */}
-              <div>
-                <h2 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-full bg-shield-500/20 text-shield-500 text-xs flex items-center justify-center">1</span>
-                  Personal Details
-                </h2>
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div className="md:col-span-2">
-                    <label className="block text-sm font-medium text-zinc-300 mb-1.5">
-                      Full Name <span className="text-red-400">*</span>
-                    </label>
+          {error && (
+            <div className="mb-6 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+              {error}
+            </div>
+          )}
+
+          {step === 1 && (
+            <StepPane
+              stepKey={1}
+              title="Who you are"
+              subtitle="Use your legal name — it must match your SIA licence."
+            >
+              <div className="space-y-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <Label required>First Name</Label>
                     <input
                       type="text"
-                      name="fullName"
-                      value={formData.fullName}
+                      name="firstName"
+                      value={formData.firstName}
                       onChange={handleChange}
-                      required
-                      placeholder="Your full name"
-                      className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-3 text-white placeholder-zinc-500 focus:border-shield-500 focus:outline-none focus:ring-1 focus:ring-shield-500 transition"
+                      placeholder="Legal first name"
+                      className={inputCls}
                     />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-zinc-300 mb-1.5">
-                      Email Address <span className="text-red-400">*</span>
-                    </label>
+                    <Label required>Last Name</Label>
+                    <input
+                      type="text"
+                      name="lastName"
+                      value={formData.lastName}
+                      onChange={handleChange}
+                      placeholder="Legal last name"
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <Label required>Email Address</Label>
                     <input
                       type="email"
                       name="email"
                       value={formData.email}
                       onChange={handleChange}
-                      required
                       placeholder="you@email.com"
-                      className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-3 text-white placeholder-zinc-500 focus:border-shield-500 focus:outline-none focus:ring-1 focus:ring-shield-500 transition"
+                      className={inputCls}
                     />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-zinc-300 mb-1.5">
-                      Phone Number
-                    </label>
+                    <Label optional>Phone Number</Label>
                     <input
                       type="tel"
                       name="phone"
                       value={formData.phone}
                       onChange={handleChange}
                       placeholder="e.g. 07123 456789"
-                      className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-3 text-white placeholder-zinc-500 focus:border-shield-500 focus:outline-none focus:ring-1 focus:ring-shield-500 transition"
+                      className={inputCls}
                     />
                   </div>
+                </div>
+
+                <AddressAutocomplete
+                  label="Search your address (fastest)"
+                  help="Pick from the list and we'll fill the rest in."
+                  onSelect={onPickAddress}
+                  placeholder="Address or postcode"
+                  country="gb"
+                />
+
+                <div>
+                  <Label required>Address Line 1</Label>
+                  <input
+                    type="text"
+                    name="addressLine1"
+                    value={formData.addressLine1}
+                    onChange={handleChange}
+                    placeholder="Street address"
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <Label optional>Address Line 2</Label>
+                  <input
+                    type="text"
+                    name="addressLine2"
+                    value={formData.addressLine2}
+                    onChange={handleChange}
+                    placeholder="Flat, building, etc."
+                    className={inputCls}
+                  />
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <label className="block text-sm font-medium text-zinc-300 mb-1.5">
-                      City <span className="text-red-400">*</span>
-                    </label>
+                    <Label required>City</Label>
                     <input
                       type="text"
                       name="city"
                       value={formData.city}
                       onChange={handleChange}
-                      required
                       placeholder="e.g. Birmingham"
-                      className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-3 text-white placeholder-zinc-500 focus:border-shield-500 focus:outline-none focus:ring-1 focus:ring-shield-500 transition"
+                      className={inputCls}
                     />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-zinc-300 mb-1.5">
-                      Postcode
-                    </label>
+                    <Label required>Postcode</Label>
                     <input
                       type="text"
                       name="postcode"
                       value={formData.postcode}
                       onChange={handleChange}
                       placeholder="e.g. B1 1AA"
-                      className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-3 text-white placeholder-zinc-500 focus:border-shield-500 focus:outline-none focus:ring-1 focus:ring-shield-500 transition"
+                      className={inputCls}
                     />
                   </div>
                 </div>
               </div>
+            </StepPane>
+          )}
 
-              {/* SIA License */}
-              <div>
-                <h2 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-full bg-shield-500/20 text-shield-500 text-xs flex items-center justify-center">2</span>
-                  SIA License
-                </h2>
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div>
-                    <label className="block text-sm font-medium text-zinc-300 mb-1.5">
-                      SIA License Number
-                    </label>
-                    <input
-                      type="text"
-                      name="siaLicenseNumber"
-                      value={formData.siaLicenseNumber}
-                      onChange={handleChange}
-                      placeholder="e.g. 1234-5678-9012-3456"
-                      className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-3 text-white placeholder-zinc-500 focus:border-shield-500 focus:outline-none focus:ring-1 focus:ring-shield-500 transition"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-zinc-300 mb-1.5">
-                      License Expiry Date
-                    </label>
-                    <input
-                      type="date"
-                      name="siaExpiryDate"
-                      value={formData.siaExpiryDate}
-                      onChange={handleChange}
-                      className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-3 text-white placeholder-zinc-500 focus:border-shield-500 focus:outline-none focus:ring-1 focus:ring-shield-500 transition"
-                    />
+          {step === 2 && (
+            <StepPane
+              stepKey={2}
+              title="Add your photo"
+              subtitle="Venues see this on your profile when you claim shifts."
+            >
+              <PhotoStep file={photoFile} onFile={setPhotoFile} variant="guard" />
+            </StepPane>
+          )}
+
+          {step === 3 && (
+            <StepPane
+              stepKey={3}
+              title="Photo ID"
+              subtitle="Upload a passport or driving licence. We verify every guard before activation."
+            >
+              <IdDocStep kind={idKind} onKind={setIdKind} file={idFile} onFile={setIdFile} />
+            </StepPane>
+          )}
+
+          {step === 4 && (
+            <StepPane
+              stepKey={4}
+              title="SIA licence"
+              subtitle="Enter your 16-digit SIA licence number. We check it live against the official SIA register and match it to your name."
+            >
+              <div className="space-y-4">
+                <div>
+                  <Label required>SIA Licence Number</Label>
+                  <input
+                    type="text"
+                    name="siaLicenseNumber"
+                    value={formData.siaLicenseNumber}
+                    onChange={handleChange}
+                    inputMode="numeric"
+                    maxLength={19}
+                    placeholder="1234-5678-9012-3456"
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <Label required>Licence Expiry Date</Label>
+                  <input
+                    type="date"
+                    name="siaExpiryDate"
+                    value={formData.siaExpiryDate}
+                    onChange={handleChange}
+                    className={inputCls}
+                  />
+                </div>
+                {verifyFailed && (
+                  <button
+                    type="button"
+                    onClick={() => router.push("/d/personnel")}
+                    className="text-xs text-white/40 underline-offset-2 transition hover:text-white/70 hover:underline"
+                  >
+                    Continue without verification — our team will check your licence manually.
+                  </button>
+                )}
+              </div>
+            </StepPane>
+          )}
+
+          {step === 5 && (
+            <StepPane stepKey={5} title="Experience" subtitle="Optional — you can complete this later.">
+              <div className="space-y-6">
+                <div>
+                  <Label optional>Certifications</Label>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {certificationOptions.map((cert) => {
+                      const selected = formData.certifications.includes(cert.value);
+                      return (
+                        <button
+                          key={cert.value}
+                          type="button"
+                          onClick={() => toggleCert(cert.value)}
+                          className={`flex items-center gap-3 rounded-xl border p-3 text-left transition ${
+                            selected
+                              ? "border-shield-500 bg-shield-500/10"
+                              : "border-white/10 bg-white/[0.03] hover:border-white/25"
+                          }`}
+                        >
+                          <div
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border-2 transition ${
+                              selected ? "border-shield-500 bg-shield-500" : "border-white/25"
+                            }`}
+                          >
+                            {selected && (
+                              <svg className="h-3 w-3 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
+                              </svg>
+                            )}
+                          </div>
+                          <span className="text-sm text-white/75">{cert.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-                <p className="mt-2 text-xs text-zinc-500">
-                  You can add this later, but venues will verify your SIA license before booking.
-                </p>
-              </div>
-
-              {/* Certifications */}
-              <div>
-                <h2 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-full bg-shield-500/20 text-shield-500 text-xs flex items-center justify-center">3</span>
-                  Certifications &amp; Skills
-                </h2>
-                <div className="grid gap-2 md:grid-cols-2">
-                  {certificationOptions.map(cert => (
-                    <label
-                      key={cert.value}
-                      className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition ${
-                        formData.certifications.includes(cert.value)
-                          ? "border-shield-500 bg-shield-500/10"
-                          : "border-zinc-700 bg-zinc-800/30 hover:border-zinc-600"
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={formData.certifications.includes(cert.value)}
-                        onChange={() => handleCertToggle(cert.value)}
-                        className="sr-only"
-                      />
-                      <div className={`w-5 h-5 rounded border-2 flex items-center justify-center transition ${
-                        formData.certifications.includes(cert.value)
-                          ? "border-shield-500 bg-shield-500"
-                          : "border-zinc-600"
-                      }`}>
-                        {formData.certifications.includes(cert.value) && (
-                          <svg className="w-3 h-3 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
-                          </svg>
-                        )}
-                      </div>
-                      <span className="text-sm text-zinc-300">{cert.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              {/* Experience & Rate */}
-              <div>
-                <h2 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-full bg-shield-500/20 text-shield-500 text-xs flex items-center justify-center">4</span>
-                  Experience &amp; Rate
-                </h2>
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div>
-                    <label className="block text-sm font-medium text-zinc-300 mb-1.5">
-                      Years of Experience
-                    </label>
-                    <select
-                      name="experienceYears"
-                      value={formData.experienceYears}
-                      onChange={handleChange}
-                      className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-3 text-white focus:border-shield-500 focus:outline-none focus:ring-1 focus:ring-shield-500 transition"
-                    >
-                      <option value="">Select...</option>
-                      <option value="0">Less than 1 year</option>
-                      <option value="1">1-2 years</option>
-                      <option value="3">3-5 years</option>
-                      <option value="6">6-10 years</option>
-                      <option value="10">10+ years</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-zinc-300 mb-1.5">
-                      Hourly Rate (£)
-                    </label>
-                    <input
-                      type="number"
-                      name="hourlyRate"
-                      value={formData.hourlyRate}
-                      onChange={handleChange}
-                      placeholder="e.g. 15"
-                      min="10"
-                      max="100"
-                      className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-3 text-white placeholder-zinc-500 focus:border-shield-500 focus:outline-none focus:ring-1 focus:ring-shield-500 transition"
-                    />
+                <div>
+                  <Label optional>Years of Experience</Label>
+                  <div className="flex flex-wrap gap-2">
+                    {EXPERIENCE_OPTIONS.map((o) => (
+                      <Chip
+                        key={o.value}
+                        selected={formData.experienceYears === o.value}
+                        onClick={() =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            experienceYears: prev.experienceYears === o.value ? "" : o.value,
+                          }))
+                        }
+                      >
+                        {o.label}
+                      </Chip>
+                    ))}
                   </div>
                 </div>
+                <div>
+                  <Label optional>About You</Label>
+                  <textarea
+                    name="bio"
+                    value={formData.bio}
+                    onChange={handleChange}
+                    rows={3}
+                    placeholder="Tell venues about your experience, specialties, and what makes you a great fit..."
+                    className={`${inputCls} resize-none`}
+                  />
+                </div>
               </div>
+            </StepPane>
+          )}
 
-              {/* Bio */}
-              <div>
-                <label className="block text-sm font-medium text-zinc-300 mb-1.5">
-                  About You
-                </label>
-                <textarea
-                  name="bio"
-                  value={formData.bio}
-                  onChange={handleChange}
-                  rows={3}
-                  placeholder="Tell venues about your experience, specialties, and what makes you a great fit..."
-                  className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-3 text-white placeholder-zinc-500 focus:border-shield-500 focus:outline-none focus:ring-1 focus:ring-shield-500 transition resize-none"
-                />
-              </div>
-
-              {/* Password */}
-              <div>
-                <h2 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-full bg-shield-500/20 text-shield-500 text-xs flex items-center justify-center">5</span>
-                  Create Password
-                </h2>
-                <div className="grid gap-4 md:grid-cols-2">
+          {step === 6 && (
+            <StepPane stepKey={6} title="Create password" subtitle="Secure your account — almost done.">
+              <div className="space-y-4">
+                <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <label className="block text-sm font-medium text-zinc-300 mb-1.5">
-                      Password <span className="text-red-400">*</span>
-                    </label>
+                    <Label required>Password</Label>
                     <input
                       type="password"
                       name="password"
                       value={formData.password}
                       onChange={handleChange}
-                      required
                       minLength={8}
                       placeholder="Min 8 characters"
-                      className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-3 text-white placeholder-zinc-500 focus:border-shield-500 focus:outline-none focus:ring-1 focus:ring-shield-500 transition"
+                      className={inputCls}
                     />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-zinc-300 mb-1.5">
-                      Confirm Password <span className="text-red-400">*</span>
-                    </label>
+                    <Label required>Confirm Password</Label>
                     <input
                       type="password"
                       name="confirmPassword"
                       value={formData.confirmPassword}
                       onChange={handleChange}
-                      required
                       placeholder="Repeat password"
-                      className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-3 text-white placeholder-zinc-500 focus:border-shield-500 focus:outline-none focus:ring-1 focus:ring-shield-500 transition"
+                      className={inputCls}
                     />
                   </div>
                 </div>
+                <SummaryCard
+                  rows={[
+                    ["Name", `${formData.firstName} ${formData.lastName}`.trim()],
+                    ["Email", formData.email],
+                    [
+                      "Address",
+                      [formData.addressLine1, formData.city, formData.postcode]
+                        .filter(Boolean)
+                        .join(", "),
+                    ],
+                    ["SIA licence", formData.siaLicenseNumber],
+                    ["Photo", photoFile ? "Added" : ""],
+                    ["Photo ID", idFile ? (idKind === "passport" ? "Passport" : "Driving licence") : ""],
+                  ]}
+                />
+                <p className="text-xs text-white/35">
+                  We&apos;ll check your SIA licence live against the official register when you
+                  create your account. Our team then reviews your ID — you&apos;ll get full
+                  access as soon as you&apos;re approved.
+                </p>
               </div>
+            </StepPane>
+          )}
 
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="w-full rounded-lg bg-gradient-to-r from-shield-500 to-shield-600 px-4 py-3.5 font-semibold text-white transition hover:from-shield-600 hover:to-shield-700 focus:outline-none focus:ring-2 focus:ring-shield-500 focus:ring-offset-2 focus:ring-offset-zinc-900 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.99]"
-              >
-                {isLoading ? "Creating account..." : "Create Security Account"}
-              </button>
-            </form>
-
-            <p className="mt-6 text-center text-sm text-zinc-500">
-              Already have an account?{" "}
-              <Link href="/login" className="text-shield-500 hover:text-shield-400 transition">
-                Log in
-              </Link>
-            </p>
-          </div>
+          <WizardFooter
+            step={step}
+            total={TOTAL_STEPS}
+            onBack={goBack}
+            onNext={goNext}
+            loading={isLoading}
+            loadingLabel={verifyFailed ? "Verifying licence..." : "Creating account..."}
+            nextLabel={
+              verifyFailed && step === SIA_STEP
+                ? "Retry verification"
+                : step === TOTAL_STEPS
+                  ? createdUserId.current
+                    ? "Retry"
+                    : "Create Account"
+                  : undefined
+            }
+          />
         </div>
-      </FadeIn>
+
+        <p className="mt-6 text-center text-sm text-white/35">
+          Already have an account?{" "}
+          <Link href="/login" className="text-shield-400 transition hover:text-shield-300">
+            Log in
+          </Link>
+        </p>
+      </div>
     </div>
   );
 }

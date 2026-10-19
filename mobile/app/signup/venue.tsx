@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -16,15 +16,23 @@ import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { supabase } from "../../lib/supabase";
 import { colors, typography, spacing, radius } from "../../theme";
-import { BackButton } from "../../components/ui/BackButton";
 import {
   PermissionsStep,
   permissionsReady,
   type PermissionsCapture,
 } from "../../components/auth/PermissionsStep";
+import { OnboardingPhotoStep, type StagedPhoto } from "../../components/onboarding/OnboardingPhotoStep";
+import { OnboardingIdStep } from "../../components/onboarding/OnboardingIdStep";
+import { AddressFields } from "../../components/onboarding/AddressFields";
+import { uploadProfileAvatar } from "../../lib/uploadAvatar";
+import {
+  uploadIdentityDocument,
+  type StagedIdDoc,
+} from "../../lib/uploadIdentityDoc";
 import { isMissingColumnError } from "../../lib/postgresErrors";
+import { useAuthStore } from "../../stores";
 
-const TOTAL_STEPS = 5;
+const TOTAL_STEPS = 7;
 
 const venueTypes = [
   { value: "club", label: "Nightclub" },
@@ -42,6 +50,13 @@ export default function VenueSignUp() {
   const [currentStep, setCurrentStep] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
   const [permissionsCapture, setPermissionsCapture] = useState<PermissionsCapture | null>(null);
+  const [photo, setPhoto] = useState<StagedPhoto | null>(null);
+  const [idDoc, setIdDoc] = useState<StagedIdDoc | null>(null);
+  const [latLng, setLatLng] = useState<{ lat: number; lng: number } | null>(null);
+  /** Apple/Google users already have an auth session — skip password + signUp. */
+  const [oauthUserId, setOauthUserId] = useState<string | null>(null);
+  const loadAuth = useAuthStore((s) => s.loadAuth);
+  const setVenue = useAuthStore((s) => s.setVenue);
 
   const [formData, setFormData] = useState({
     businessName: "",
@@ -59,8 +74,33 @@ export default function VenueSignUp() {
     confirmPassword: "",
   });
 
+  useEffect(() => {
+    if (!supabase) return;
+    const sb = supabase;
+    (async () => {
+      const { data } = await sb.auth.getUser();
+      const user = data.user;
+      if (!user) return;
+      setOauthUserId(user.id);
+      const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+      const name =
+        (typeof meta.display_name === "string" && meta.display_name) ||
+        (typeof meta.full_name === "string" && meta.full_name) ||
+        "";
+      setFormData((prev) => ({
+        ...prev,
+        contactEmail: user.email ?? prev.contactEmail,
+        contactName: name || prev.contactName,
+      }));
+    })();
+  }, []);
+
   const updateField = (field: string, value: string) => {
-    setFormData(prev => ({ ...prev, [field]: value }));
+    setFormData((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const patchAddress = (patch: Partial<{ addressLine1: string; addressLine2: string; city: string; postcode: string }>) => {
+    setFormData((prev) => ({ ...prev, ...patch }));
   };
 
   const validateStep = (step: number): boolean => {
@@ -72,8 +112,8 @@ export default function VenueSignUp() {
         }
         return true;
       case 2:
-        if (!formData.addressLine1.trim() || !formData.city.trim() || !formData.postcode.trim()) {
-          Alert.alert("Required", "Please fill in the required address fields.");
+        if (!formData.addressLine1.trim() || !formData.postcode.trim()) {
+          Alert.alert("Required", "Please enter your venue address and postcode.");
           return false;
         }
         return true;
@@ -82,30 +122,35 @@ export default function VenueSignUp() {
           Alert.alert("Required", "Please enter your name and email.");
           return false;
         }
-        if (!formData.contactEmail.includes("@")) {
-          Alert.alert("Invalid Email", "Please enter a valid email address.");
-          return false;
-        }
         return true;
       case 4:
-        if (!formData.password || !formData.confirmPassword) {
-          Alert.alert("Required", "Please enter and confirm your password.");
-          return false;
-        }
-        if (formData.password.length < 8) {
-          Alert.alert("Password Too Short", "Password must be at least 8 characters.");
-          return false;
-        }
-        if (formData.password !== formData.confirmPassword) {
-          Alert.alert("Mismatch", "Passwords do not match.");
+        if (!photo) {
+          Alert.alert("Required", "Please add a photo of your venue.");
           return false;
         }
         return true;
       case 5:
-        if (!permissionsReady(permissionsCapture, false)) {
+        if (!idDoc) {
+          Alert.alert("Photo ID required", "Please upload a passport or driving licence.");
+          return false;
+        }
+        return true;
+      case 6:
+        if (oauthUserId) return true;
+        if (formData.password.length < 8) {
+          Alert.alert("Required", "Password must be at least 8 characters.");
+          return false;
+        }
+        if (formData.password !== formData.confirmPassword) {
+          Alert.alert("Required", "Passwords do not match.");
+          return false;
+        }
+        return true;
+      case 7:
+        if (!permissionsReady(permissionsCapture, true, "whenInUse")) {
           Alert.alert(
-            "Notifications required",
-            "Please enable notifications to finish creating your account."
+            "Permissions required",
+            "Please enable notifications and location to finish creating your account."
           );
           return false;
         }
@@ -116,89 +161,129 @@ export default function VenueSignUp() {
   };
 
   const handleNext = () => {
-    if (validateStep(currentStep)) {
-      if (currentStep < TOTAL_STEPS) {
-        setCurrentStep(currentStep + 1);
-      }
+    if (!validateStep(currentStep)) return;
+    if (currentStep === 5 && oauthUserId) {
+      // Skip password step for OAuth — go straight to permissions.
+      setCurrentStep(7);
+      return;
     }
+    if (currentStep < TOTAL_STEPS) setCurrentStep(currentStep + 1);
   };
 
   const handleBack = () => {
-    if (currentStep > 1) {
-      setCurrentStep(currentStep - 1);
-    } else {
-      router.back();
+    if (currentStep === 7 && oauthUserId) {
+      setCurrentStep(5);
+      return;
     }
+    if (currentStep > 1) setCurrentStep(currentStep - 1);
+    else router.back();
   };
 
   const handleSubmit = async () => {
-    if (!validateStep(4)) return;
-    if (!validateStep(5)) return;
+    if (!validateStep(5) || !validateStep(oauthUserId ? 7 : 6) || !validateStep(7)) return;
+    if (!supabase || !idDoc) return;
+    const sb = supabase;
 
     setIsLoading(true);
-
-    if (!supabase) return;
     try {
-      const { data: authData, error: authError } = await supabase.auth.signUp({
-        email: formData.contactEmail,
-        password: formData.password,
-        options: {
-          data: {
-            role: "venue",
-            display_name: formData.contactName,
-          },
-        },
-      });
+      let userId = oauthUserId;
+      if (!userId) {
+        const { data: authData, error: authError } = await sb.auth.signUp({
+          email: formData.contactEmail,
+          password: formData.password,
+          options: { data: { role: "venue", display_name: formData.contactName } },
+        });
+        if (authError) throw authError;
+        if (!authData.user) throw new Error("Failed to create account");
+        userId = authData.user.id;
+      } else {
+        await sb.auth.updateUser({
+          data: { role: "venue", display_name: formData.contactName },
+        });
+      }
 
-      if (authError) throw authError;
-      if (!authData.user) throw new Error("Failed to create account");
-
-      // IMPORTANT: Create profile FIRST (venues may have foreign key to profiles)
-      if (!supabase) return;
-      const { error: profileError } = await supabase.from("profiles").upsert({
-        id: authData.user.id,
-        user_id: authData.user.id,
+      const { error: profileError } = await sb.from("profiles").upsert({
+        id: userId,
+        user_id: userId,
         role: "venue",
         display_name: formData.contactName,
         email: formData.contactEmail,
       });
-
-      if (profileError) {
-        console.error("Profile upsert error:", profileError);
-      }
+      if (profileError) console.error("Profile upsert error:", profileError);
 
       const venueBase = {
-        user_id: authData.user.id,
+        user_id: userId,
         name: formData.businessName,
         address_line1: formData.addressLine1,
         address_line2: formData.addressLine2 || null,
         city: formData.city || "Birmingham",
         postcode: formData.postcode,
         type: formData.venueType || null,
-        capacity: formData.capacity ? parseInt(formData.capacity) : null,
+        capacity: formData.capacity ? parseInt(formData.capacity, 10) : null,
         phone: formData.contactPhone || null,
         email: formData.contactEmail,
         is_active: true,
       };
-      const venueWithPerms = {
+      const venueFull = {
         ...venueBase,
+        companies_house_number: formData.companiesHouseNumber.trim() || null,
+        latitude: latLng?.lat ?? null,
+        longitude: latLng?.lng ?? null,
         notifications_granted_at: permissionsCapture?.notifications.grantedAt ?? null,
       };
 
-      let { error: venueError } = await supabase.from("venues").insert(venueWithPerms);
+      let { data: venueRow, error: venueError } = await sb
+        .from("venues")
+        .insert(venueFull)
+        .select("id, name, user_id, review_status, review_notes")
+        .single();
       if (venueError && isMissingColumnError(venueError)) {
-        const retry = await supabase.from("venues").insert(venueBase);
+        const retry = await sb
+          .from("venues")
+          .insert(venueBase)
+          .select("id, name, user_id, review_status, review_notes")
+          .single();
+        venueRow = retry.data;
         venueError = retry.error;
       }
-      if (venueError) {
-        console.error("Venue insert error:", venueError);
+      if (venueError) throw venueError;
+      if (venueRow?.id) {
+        setVenue(venueRow.id, {
+          id: venueRow.id,
+          name: venueRow.name ?? formData.businessName,
+          user_id: venueRow.user_id ?? userId,
+          review_status: venueRow.review_status ?? "pending",
+          review_notes: venueRow.review_notes ?? null,
+        });
+      }
+
+      if (photo) {
+        try {
+          await uploadProfileAvatar(sb, {
+            userId,
+            profileId: userId,
+            uri: photo.uri,
+            mimeType: photo.mimeType,
+          });
+        } catch (e) {
+          console.warn("[Signup] venue photo upload failed:", e);
+        }
+      }
+
+      try {
+        await uploadIdentityDocument(sb, userId, idDoc);
+      } catch (e) {
+        console.warn("[Signup] venue ID upload failed:", e);
+        throw new Error(
+          e instanceof Error ? e.message : "Could not upload your photo ID. Please try again.",
+        );
       }
 
       const pushToken = permissionsCapture?.notifications.token;
       if (pushToken) {
-        const { error: pushErr } = await supabase.from("push_tokens").upsert(
+        const { error: pushErr } = await sb.from("push_tokens").upsert(
           {
-            user_id: authData.user.id,
+            user_id: userId,
             token: pushToken,
             platform: Platform.OS,
             device_name: Device.deviceName || "Unknown",
@@ -209,7 +294,8 @@ export default function VenueSignUp() {
         if (pushErr) console.warn("[Signup] push_tokens upsert failed:", pushErr.message);
       }
 
-      router.replace("/(tabs)/explore");
+      await loadAuth();
+      router.replace("/(venue)/home");
     } catch (err: any) {
       Alert.alert("Error", err.message || "Something went wrong");
     } finally {
@@ -222,11 +308,13 @@ export default function VenueSignUp() {
       <View style={styles.progressBar}>
         {Array.from({ length: TOTAL_STEPS }, (_, i) => i + 1).map((step) => (
           <View key={step} style={styles.progressStepContainer}>
-            <View style={[
-              styles.progressDot,
-              step <= currentStep && styles.progressDotActive,
-              step < currentStep && styles.progressDotCompleted,
-            ]}>
+            <View
+              style={[
+                styles.progressDot,
+                step <= currentStep && styles.progressDotActive,
+                step < currentStep && styles.progressDotCompleted,
+              ]}
+            >
               {step < currentStep ? (
                 <Text style={styles.progressCheck}>✓</Text>
               ) : (
@@ -247,7 +335,7 @@ export default function VenueSignUp() {
 
   const renderStep1 = () => (
     <View style={styles.stepContent}>
-      <Text style={styles.stepTitle}>Business Details</Text>
+      <Text style={styles.stepTitle}>Business details</Text>
       <Text style={styles.stepDescription}>Tell us about your venue</Text>
 
       <View style={styles.fieldGroup}>
@@ -276,7 +364,7 @@ export default function VenueSignUp() {
       <View style={styles.fieldGroup}>
         <Text style={styles.label}>Venue Type</Text>
         <View style={styles.typeGrid}>
-          {venueTypes.map(type => (
+          {venueTypes.map((type) => (
             <TouchableOpacity
               key={type.value}
               style={[styles.typeChip, formData.venueType === type.value && styles.typeChipActive]}
@@ -294,55 +382,20 @@ export default function VenueSignUp() {
 
   const renderStep2 = () => (
     <View style={styles.stepContent}>
-      <Text style={styles.stepTitle}>Venue Address</Text>
+      <Text style={styles.stepTitle}>Venue address</Text>
       <Text style={styles.stepDescription}>Where is your venue located?</Text>
 
-      <View style={styles.fieldGroup}>
-        <Text style={styles.label}>Address Line 1 *</Text>
-        <TextInput
-          style={styles.input}
-          value={formData.addressLine1}
-          onChangeText={(v) => updateField("addressLine1", v)}
-          placeholder="Street address"
-          placeholderTextColor={colors.textMuted}
-          autoFocus
-        />
-      </View>
-
-      <View style={styles.fieldGroup}>
-        <Text style={styles.label}>Address Line 2</Text>
-        <TextInput
-          style={styles.input}
-          value={formData.addressLine2}
-          onChangeText={(v) => updateField("addressLine2", v)}
-          placeholder="Building, floor, etc. (optional)"
-          placeholderTextColor={colors.textMuted}
-        />
-      </View>
-
-      <View style={styles.row}>
-        <View style={[styles.fieldGroup, { flex: 1 }]}>
-          <Text style={styles.label}>City *</Text>
-          <TextInput
-            style={styles.input}
-            value={formData.city}
-            onChangeText={(v) => updateField("city", v)}
-            placeholder="e.g. Birmingham"
-            placeholderTextColor={colors.textMuted}
-          />
-        </View>
-        <View style={[styles.fieldGroup, { flex: 1, marginLeft: spacing.md }]}>
-          <Text style={styles.label}>Postcode *</Text>
-          <TextInput
-            style={styles.input}
-            value={formData.postcode}
-            onChangeText={(v) => updateField("postcode", v)}
-            placeholder="e.g. B1 1AA"
-            placeholderTextColor={colors.textMuted}
-            autoCapitalize="characters"
-          />
-        </View>
-      </View>
+      <AddressFields
+        value={{
+          addressLine1: formData.addressLine1,
+          addressLine2: formData.addressLine2,
+          city: formData.city,
+          postcode: formData.postcode,
+        }}
+        onChange={patchAddress}
+        onLatLng={(lat, lng) => setLatLng({ lat, lng })}
+        autoFocus
+      />
 
       <View style={styles.fieldGroup}>
         <Text style={styles.label}>Venue Capacity</Text>
@@ -360,7 +413,7 @@ export default function VenueSignUp() {
 
   const renderStep3 = () => (
     <View style={styles.stepContent}>
-      <Text style={styles.stepTitle}>Contact Details</Text>
+      <Text style={styles.stepTitle}>Contact details</Text>
       <Text style={styles.stepDescription}>How can we reach you?</Text>
 
       <View style={styles.fieldGroup}>
@@ -403,59 +456,74 @@ export default function VenueSignUp() {
   );
 
   const renderStep4 = () => (
+    <OnboardingPhotoStep
+      variant="venue"
+      displayName={formData.businessName}
+      value={photo}
+      onChange={setPhoto}
+    />
+  );
+
+  const renderStep5 = () => <OnboardingIdStep value={idDoc} onChange={setIdDoc} />;
+
+  const renderStep6 = () => (
     <View style={styles.stepContent}>
-      <Text style={styles.stepTitle}>Create Password</Text>
-      <Text style={styles.stepDescription}>Secure your account</Text>
+      {oauthUserId ? (
+        <>
+          <Text style={styles.stepTitle}>Almost done</Text>
+          <Text style={styles.stepDescription}>Confirm your account details</Text>
+        </>
+      ) : (
+        <>
+          <Text style={styles.stepTitle}>Create password</Text>
+          <Text style={styles.stepDescription}>Secure your account</Text>
 
-      <View style={styles.fieldGroup}>
-        <Text style={styles.label}>Password *</Text>
-        <TextInput
-          style={styles.input}
-          value={formData.password}
-          onChangeText={(v) => updateField("password", v)}
-          placeholder="Min 8 characters"
-          placeholderTextColor={colors.textMuted}
-          secureTextEntry
-          autoFocus
-        />
-      </View>
+          <View style={styles.fieldGroup}>
+            <Text style={styles.label}>Password *</Text>
+            <TextInput
+              style={styles.input}
+              value={formData.password}
+              onChangeText={(v) => updateField("password", v)}
+              placeholder="Min 8 characters"
+              placeholderTextColor={colors.textMuted}
+              secureTextEntry
+              autoFocus
+            />
+          </View>
 
-      <View style={styles.fieldGroup}>
-        <Text style={styles.label}>Confirm Password *</Text>
-        <TextInput
-          style={styles.input}
-          value={formData.confirmPassword}
-          onChangeText={(v) => updateField("confirmPassword", v)}
-          placeholder="Repeat password"
-          placeholderTextColor={colors.textMuted}
-          secureTextEntry
-        />
-      </View>
+          <View style={styles.fieldGroup}>
+            <Text style={styles.label}>Confirm Password *</Text>
+            <TextInput
+              style={styles.input}
+              value={formData.confirmPassword}
+              onChangeText={(v) => updateField("confirmPassword", v)}
+              placeholder="Repeat password"
+              placeholderTextColor={colors.textMuted}
+              secureTextEntry
+            />
+          </View>
+        </>
+      )}
 
       <View style={styles.summaryBox}>
         <Text style={styles.summaryTitle}>Account Summary</Text>
         <Text style={styles.summaryItem}>📍 {formData.businessName}</Text>
-        <Text style={styles.summaryItem}>🏢 {formData.venueType ? venueTypes.find(t => t.value === formData.venueType)?.label : "Venue"}</Text>
+        <Text style={styles.summaryItem}>
+          🏢 {formData.venueType ? venueTypes.find((t) => t.value === formData.venueType)?.label : "Venue"}
+        </Text>
         <Text style={styles.summaryItem}>📧 {formData.contactEmail}</Text>
       </View>
     </View>
   );
 
-  const renderStep5 = () => (
-    <PermissionsStep
-      requireLocation={false}
-      onChange={setPermissionsCapture}
-      submitting={isLoading}
-    />
+  const renderStep7 = () => (
+    <PermissionsStep requireLocation locationMode="whenInUse" onChange={setPermissionsCapture} submitting={isLoading} />
   );
 
-  const submitDisabled = isLoading || !permissionsReady(permissionsCapture, false);
+  const submitDisabled = isLoading || !permissionsReady(permissionsCapture, true, "whenInUse");
 
   return (
-    <KeyboardAvoidingView 
-      style={styles.container} 
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
-    >
+    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === "ios" ? "padding" : "height"}>
       <View style={[styles.header, { paddingTop: insets.top + 4 }]}>
         <TouchableOpacity onPress={handleBack} style={styles.backButton}>
           <Text style={styles.backButtonText}>‹</Text>
@@ -471,7 +539,7 @@ export default function VenueSignUp() {
 
       {renderProgressBar()}
 
-      <ScrollView 
+      <ScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
@@ -482,6 +550,8 @@ export default function VenueSignUp() {
         {currentStep === 3 && renderStep3()}
         {currentStep === 4 && renderStep4()}
         {currentStep === 5 && renderStep5()}
+        {currentStep === 6 && renderStep6()}
+        {currentStep === 7 && renderStep7()}
       </ScrollView>
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + 10 }]}>
@@ -540,7 +610,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: radius.md,
-    backgroundColor: "rgba(168, 85, 247, 0.2)",
+    backgroundColor: "rgba(16, 185, 129, 0.2)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -566,9 +636,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   progressDot: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     backgroundColor: colors.surface,
     borderWidth: 2,
     borderColor: colors.border,
@@ -584,7 +654,7 @@ const styles = StyleSheet.create({
     borderColor: colors.accent,
   },
   progressNumber: {
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: "600",
     color: colors.textMuted,
   },
@@ -592,12 +662,12 @@ const styles = StyleSheet.create({
     color: colors.accent,
   },
   progressCheck: {
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: "bold",
     color: colors.text,
   },
   progressLine: {
-    width: 40,
+    width: 24,
     height: 2,
     backgroundColor: colors.border,
   },
@@ -649,9 +719,6 @@ const styles = StyleSheet.create({
     color: colors.text,
     borderWidth: 1,
     borderColor: colors.border,
-  },
-  row: {
-    flexDirection: "row",
   },
   typeGrid: {
     flexDirection: "row",

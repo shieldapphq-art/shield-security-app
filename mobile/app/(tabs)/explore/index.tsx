@@ -16,7 +16,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { BIRMINGHAM_CENTER, BIRMINGHAM_VENUES } from "../../../data/dashboard";
 import type { Venue, VenueRequest } from "../../../data/dashboard";
 import { VenuesMap } from "../../../components/VenuesMap";
-import { colors, typography, spacing, radius, gradients, shadows } from "../../../theme";
+import { colors, typography, spacing, radius } from "../../../theme";
 import { roleLabel } from "../../../lib/roles";
 import { supabase } from "../../../lib/supabase";
 import { getProfileIdAndRole, getPersonnelId, getVenueId, isPersonnelVerified, isPersonnelBankConnected } from "../../../lib/auth";
@@ -42,6 +42,9 @@ import {
 import { useGuestLocation } from "../../../lib/guestLocation";
 import { bookingDisplayName } from "../../../lib/bookingDisplay";
 import { locationSummaryOneLine } from "../../../lib/bookingLocation";
+import { useAuthStore } from "../../../stores";
+import { isAccountApproved } from "../../../lib/accountReview";
+import { AccountReviewGate } from "../../../components/AccountReviewGate";
 
 interface AvailableShift {
   id: string;
@@ -112,6 +115,9 @@ function filterVenues(venues: Venue[], q: string): Venue[] {
 export default function ExploreTab() {
   const insets = useSafeAreaInsets();
   const [search, setSearch] = useState("");
+  const personnelRecord = useAuthStore((s) => s.personnelRecord);
+  const authAgencyId = useAuthStore((s) => s.agencyId);
+  const authVenueId = useAuthStore((s) => s.venueId);
   const [refreshing, setRefreshing] = useState(false);
   const [viewMode, setViewMode] = useState<"list" | "map" | "scheduled">("list");
   const [scheduledCount, setScheduledCount] = useState(0);
@@ -718,9 +724,29 @@ export default function ExploreTab() {
                   setClaiming(null);
                   return;
                 }
-                console.error("Claim error:", e);
-                if (e?.debug) {
-                  console.log("[claim] debug:", JSON.stringify(e.debug, null, 2));
+                if (
+                  msg.toLowerCase().includes("payout setup") ||
+                  msg.toLowerCase().includes("bank details")
+                ) {
+                  Alert.alert(
+                    "Payout setup needed",
+                    "Add your bank details in Payments so Shield can pay you, then try claiming again.",
+                    [
+                      { text: "Cancel", style: "cancel" },
+                      {
+                        text: "Go to Payments",
+                        onPress: () => router.push("/(tabs)/payments"),
+                      },
+                    ],
+                  );
+                  setClaiming(null);
+                  return;
+                }
+                if (__DEV__) {
+                  console.warn("Claim error:", e);
+                  if (e?.debug) {
+                    console.log("[claim] debug:", JSON.stringify(e.debug, null, 2));
+                  }
                 }
                 Alert.alert("Error", msg || "Something went wrong. Try again.");
               }
@@ -817,12 +843,7 @@ export default function ExploreTab() {
     const firstShiftId = job.shift_ids[0];
     return (
       <View key={`${keyPrefix}${job.shift_ids[0] ?? `${job.booking_id}-${job.role}-${job.scheduled_start}`}`} style={styles.shiftCardOuter}>
-        <LinearGradient
-          colors={["rgba(0,212,170,0.14)", "rgba(255,255,255,0.04)", "rgba(255,255,255,0.02)"]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.shiftCard}
-        >
+        <View style={styles.shiftCard}>
           <TouchableOpacity
             style={styles.shiftContent}
             activeOpacity={0.9}
@@ -879,33 +900,44 @@ export default function ExploreTab() {
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.claimButtonWrap, claiming === firstShiftId && styles.claimButtonDisabled]}
+            style={[styles.claimButton, claiming === firstShiftId && styles.claimButtonDisabled]}
             onPress={() => claimShift(job)}
             disabled={claiming === firstShiftId}
             activeOpacity={0.88}
           >
-            <LinearGradient
-              colors={gradients.accent}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.claimButton}
-            >
-              {claiming === firstShiftId ? (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <ActivityIndicator size="small" color="#03120f" />
-                  <Text style={styles.claimButtonText}>Claiming…</Text>
-                </View>
-              ) : (
-                <Text style={styles.claimButtonText}>
-                  {job.is_urgent_cover ? "Accept urgent cover" : "Claim this shift"}
-                </Text>
-              )}
-            </LinearGradient>
+            {claiming === firstShiftId ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <ActivityIndicator size="small" color={colors.textInverse} />
+                <Text style={styles.claimButtonText}>Claiming…</Text>
+              </View>
+            ) : (
+              <Text style={styles.claimButtonText}>
+                {job.is_urgent_cover ? "Accept urgent cover" : "Claim this shift"}
+              </Text>
+            )}
           </TouchableOpacity>
-        </LinearGradient>
+        </View>
       </View>
     );
   };
+
+  // Guards who aren't founder-approved can still use Account / Documents,
+  // but Explore (claiming) is gated.
+  if (
+    personnelRecord &&
+    !authAgencyId &&
+    !authVenueId &&
+    !isAccountApproved(personnelRecord.review_status)
+  ) {
+    return (
+      <AccountReviewGate
+        status={personnelRecord.review_status}
+        notes={personnelRecord.review_notes}
+        roleLabel="Guard account"
+        onOpenDocuments={() => router.push("/documents")}
+      />
+    );
+  }
 
   const isVenueRole = role === "venue";
   const roleResolved = role !== null;
@@ -956,20 +988,13 @@ export default function ExploreTab() {
             onPress={() => { safeHaptic("medium"); router.push("/booking/new"); }}
             activeOpacity={0.85}
           >
-            <LinearGradient
-              colors={[colors.accent, "#1fa89e"]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.venueBookGradient}
-            >
-              <Text style={styles.venueBookBtnIcon}>🛡️</Text>
-              <Text style={styles.venueBookBtnText}>Book Security</Text>
-            </LinearGradient>
+            <Text style={styles.venueBookBtnIcon}>🛡️</Text>
+            <Text style={styles.venueBookBtnText}>Book Security</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={styles.venueBookingsBtn}
-            onPress={() => { safeHaptic("light"); router.push("/venue-bookings"); }}
+            onPress={() => { safeHaptic("light"); router.push("/(venue)/bookings"); }}
             activeOpacity={0.85}
           >
             <Text style={styles.venueBookingsBtnText}>📋  View Bookings</Text>
@@ -981,36 +1006,23 @@ export default function ExploreTab() {
 
   return (
     <View style={styles.container}>
-      <LinearGradient
-        colors={["#0a1614", colors.background, colors.background]}
-        locations={[0, 0.35, 1]}
-        style={StyleSheet.absoluteFillObject}
-        pointerEvents="none"
-      />
 
       <View style={[styles.screenBody, { paddingTop: insets.top }]}>
       {/* Header */}
       <View style={styles.header}>
         {viewMode === "scheduled" ? (
           <View style={{ flex: 1 }}>
-            <Text style={styles.headerEyebrow}>Your roster</Text>
             <Text style={styles.headerTitle}>My shifts</Text>
             <Text style={styles.headerSubtitle}>
               {isAuthenticated === false
                 ? "Sign in to see the shifts you're booked on"
                 : scheduledCount === 0
-                  ? "Shifts you claim or get rostered onto appear here"
+                  ? "Shifts you claim appear here"
                   : `${scheduledCount} upcoming shift${scheduledCount !== 1 ? "s" : ""} · filter by upcoming or past`}
             </Text>
           </View>
         ) : (
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={() =>
-              isAuthenticated === false ? goSignup() : router.push("/jobs")
-            }
-          >
-            <Text style={styles.headerEyebrow}>Open shifts</Text>
+          <View>
             <Text style={styles.headerTitle}>Find work</Text>
             <Text style={styles.headerSubtitle}>
               {isAuthenticated === false
@@ -1019,7 +1031,7 @@ export default function ExploreTab() {
                   } · sign up to claim`
                 : `${groupedJobs.length} role${groupedJobs.length !== 1 ? "s" : ""} open near you`}
             </Text>
-          </TouchableOpacity>
+          </View>
         )}
         <View style={{ width: 40 }} />
       </View>
@@ -1131,7 +1143,7 @@ export default function ExploreTab() {
               <Text style={styles.emptyIcon}>🗓️</Text>
               <Text style={styles.emptyTitle}>Sign in to see your shifts</Text>
               <Text style={styles.emptySubtitle}>
-                Shifts you claim or get rostered onto appear here.
+                Shifts you claim appear here.
               </Text>
             </View>
           ) : (
@@ -1199,13 +1211,6 @@ export default function ExploreTab() {
                 </View>
               )}
               {renderJobCard(topJob, "top-")}
-              <TouchableOpacity
-                style={styles.exploreMoreBtn}
-                onPress={() => router.push("/jobs")}
-                activeOpacity={0.85}
-              >
-                <Text style={styles.exploreMoreBtnText}>Explore more jobs</Text>
-              </TouchableOpacity>
             </>
           ) : (
             <View style={styles.emptyState}>
@@ -1232,26 +1237,22 @@ export default function ExploreTab() {
                       key={`${job.shift_ids[0] ?? `${job.booking_id}-${job.role}-${job.scheduled_start}`}-featured`}
                       activeOpacity={0.9}
                       onPress={() => router.push(`/job/${job.shift_ids[0]}`)}
+                      style={styles.featuredCard}
                     >
-                      <LinearGradient
-                        colors={idx % 2 === 0 ? gradients.premium : gradients.success}
-                        style={styles.featuredCard}
-                      >
-                        <Text style={styles.featuredVenue}>{job.venue_name}</Text>
-                        {job.address_line ? (
-                          <Text style={styles.featuredAddress} numberOfLines={1}>
-                            📍 {job.address_line}
-                          </Text>
-                        ) : null}
-                        <Text style={styles.featuredEvent}>{job.event_name}</Text>
-                        <Text style={styles.featuredMeta}>
-                          {formatDate(job.scheduled_start)} · {formatTime(job.scheduled_start)}
+                      <Text style={styles.featuredVenue}>{job.venue_name}</Text>
+                      {job.address_line ? (
+                        <Text style={styles.featuredAddress} numberOfLines={1}>
+                          📍 {job.address_line}
                         </Text>
-                        <Text style={styles.featuredPay}>£{pay}</Text>
-                        <TouchableOpacity style={styles.featuredClaimBtn} onPress={() => claimShift(job)} activeOpacity={0.85}>
-                          <Text style={styles.featuredClaimText}>Claim</Text>
-                        </TouchableOpacity>
-                      </LinearGradient>
+                      ) : null}
+                      <Text style={styles.featuredEvent}>{job.event_name}</Text>
+                      <Text style={styles.featuredMeta}>
+                        {formatDate(job.scheduled_start)} · {formatTime(job.scheduled_start)}
+                      </Text>
+                      <Text style={styles.featuredPay}>£{pay}</Text>
+                      <TouchableOpacity style={styles.featuredClaimBtn} onPress={() => claimShift(job)} activeOpacity={0.85}>
+                        <Text style={styles.featuredClaimText}>Claim</Text>
+                      </TouchableOpacity>
                     </TouchableOpacity>
                   );
                 })}
@@ -1262,26 +1263,19 @@ export default function ExploreTab() {
           {remainingJobs.map((job) => renderJobCard(job, "rest-"))}
 
           <TouchableOpacity
-            style={styles.viewAllBtnOuter}
+            style={styles.viewAllBtn}
             onPress={() => {
               safeHaptic("medium");
-              router.push("/jobs");
+              setViewMode("scheduled");
             }}
             activeOpacity={0.88}
           >
-            <LinearGradient
-              colors={["rgba(0,212,170,0.18)", "rgba(13,148,136,0.12)"]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.viewAllBtn}
-            >
-              <Text style={styles.viewAllBtnTitle}>All jobs & my shifts</Text>
-              <Text style={styles.viewAllBtnSub}>Browse listings, upcoming work, and history</Text>
-              <View style={styles.viewAllBtnRow}>
-                <Text style={styles.viewAllBtnCta}>Open jobs</Text>
-                <Text style={styles.viewAllBtnArrow}>→</Text>
-              </View>
-            </LinearGradient>
+            <Text style={styles.viewAllBtnTitle}>My shifts</Text>
+            <Text style={styles.viewAllBtnSub}>Upcoming work and history</Text>
+            <View style={styles.viewAllBtnRow}>
+              <Text style={styles.viewAllBtnCta}>Open schedule</Text>
+              <Text style={styles.viewAllBtnArrow}>→</Text>
+            </View>
           </TouchableOpacity>
 
           <View style={{ height: insets.bottom + 20 }} />
@@ -1391,17 +1385,15 @@ const styles = StyleSheet.create({
     alignItems: "center",
     backgroundColor: colors.surfaceElevated,
     borderWidth: 1,
-    borderColor: colors.glassBorderAccent,
-    borderRadius: radius.lg,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
     paddingLeft: spacing.md,
     paddingRight: spacing.sm,
-    ...shadows.subtle,
   },
   searchGlyph: {
     fontSize: 18,
-    color: colors.accent,
+    color: colors.textMuted,
     marginRight: spacing.sm,
-    opacity: 0.85,
   },
   searchInput: {
     flex: 1,
@@ -1434,18 +1426,15 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
   },
   viewToggleBtnActive: {
-    backgroundColor: colors.accentSoft,
-    borderWidth: 1,
-    borderColor: "rgba(0,212,170,0.45)",
+    backgroundColor: colors.accent,
   },
   viewToggleText: {
     ...typography.bodySmall,
     color: colors.textMuted,
     fontWeight: "600",
-    letterSpacing: 0.3,
   },
   viewToggleTextActive: {
-    color: colors.accentLight,
+    color: colors.textInverse,
     fontWeight: "700",
   },
   viewToggleLabelRow: {
@@ -1541,21 +1530,14 @@ const styles = StyleSheet.create({
     zIndex: 10,
   },
   venueBookBtn: {
-    borderRadius: radius.lg,
-    overflow: "hidden",
-    marginBottom: spacing.sm,
-    shadowColor: colors.accent,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 12,
-    elevation: 8,
-  },
-  venueBookGradient: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    borderRadius: radius.md,
+    marginBottom: spacing.sm,
     paddingVertical: 16,
     gap: 10,
+    backgroundColor: colors.accent,
   },
   venueBookBtnIcon: {
     fontSize: 20,
@@ -1563,11 +1545,13 @@ const styles = StyleSheet.create({
   venueBookBtnText: {
     fontSize: 17,
     fontWeight: "700",
-    color: "#000",
+    color: colors.textInverse,
   },
   venueBookingsBtn: {
-    backgroundColor: "#000",
-    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceElevated,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
     paddingVertical: 16,
     alignItems: "center",
   },
@@ -1665,19 +1649,13 @@ const styles = StyleSheet.create({
   },
   shiftCardOuter: {
     marginBottom: spacing.md,
-    borderRadius: radius.xl,
-    ...shadows.subtle,
-    shadowColor: colors.accent,
-    shadowOpacity: 0.12,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 10,
   },
   shiftCard: {
-    borderRadius: radius.xl,
+    borderRadius: radius.md,
     overflow: "hidden",
     borderWidth: 1,
-    borderColor: colors.glassBorderAccent,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceElevated,
   },
   shiftContent: {
     padding: spacing.lg,
@@ -1794,20 +1772,20 @@ const styles = StyleSheet.create({
   },
   featuredCard: {
     width: 236,
-    borderRadius: radius.xl,
+    borderRadius: radius.md,
     padding: spacing.lg,
     marginRight: spacing.md,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.22)",
-    ...shadows.subtle,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceElevated,
   },
   featuredVenue: {
     ...typography.caption,
-    color: "rgba(255,255,255,0.88)",
+    color: colors.textMuted,
   },
   featuredAddress: {
     ...typography.caption,
-    color: "rgba(255,255,255,0.75)",
+    color: colors.textMuted,
     marginTop: 2,
     fontSize: 11,
   },
@@ -1815,47 +1793,46 @@ const styles = StyleSheet.create({
     ...typography.title,
     color: colors.text,
     marginTop: 4,
-    fontSize: 18,
+    fontSize: 17,
   },
   featuredMeta: {
     ...typography.caption,
-    color: "rgba(255,255,255,0.9)",
+    color: colors.textSecondary,
     marginTop: 4,
   },
   featuredPay: {
     ...typography.title,
-    color: colors.text,
+    color: colors.accent,
     marginTop: spacing.sm,
-    fontWeight: "800",
+    fontWeight: "700",
   },
   featuredClaimBtn: {
     marginTop: spacing.sm,
-    borderRadius: radius.md,
-    backgroundColor: "rgba(0,0,0,0.35)",
+    borderRadius: radius.sm,
+    backgroundColor: colors.accent,
     paddingVertical: 10,
     alignItems: "center",
   },
   featuredClaimText: {
     ...typography.body,
-    color: colors.text,
+    color: colors.textInverse,
     fontWeight: "700",
   },
-  claimButtonWrap: {
-    overflow: "hidden",
-  },
   claimButton: {
-    paddingVertical: 16,
+    paddingVertical: 14,
     alignItems: "center",
     justifyContent: "center",
+    backgroundColor: colors.accent,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
   },
   claimButtonDisabled: {
     opacity: 0.65,
   },
   claimButtonText: {
-    fontSize: 16,
-    fontWeight: "800",
-    color: "#03120f",
-    letterSpacing: 0.2,
+    fontSize: 15,
+    fontWeight: "700",
+    color: colors.textInverse,
   },
   exploreMoreBtn: {
     marginTop: spacing.xs,
@@ -1873,25 +1850,21 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     fontSize: 15,
   },
-  viewAllBtnOuter: {
+  viewAllBtn: {
     marginTop: spacing.xs,
     marginBottom: spacing.sm,
-    borderRadius: radius.xl,
-    overflow: "hidden",
+    borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: "rgba(0,212,170,0.45)",
-    ...shadows.glowSm,
-  },
-  viewAllBtn: {
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceElevated,
     paddingVertical: spacing.lg,
     paddingHorizontal: spacing.lg,
   },
   viewAllBtnTitle: {
     ...typography.title,
-    fontSize: 18,
+    fontSize: 17,
     color: colors.text,
-    fontWeight: "800",
-    letterSpacing: -0.3,
+    fontWeight: "600",
   },
   viewAllBtnSub: {
     ...typography.caption,
@@ -1907,9 +1880,9 @@ const styles = StyleSheet.create({
   },
   viewAllBtnCta: {
     ...typography.body,
-    color: colors.accentLight,
-    fontWeight: "800",
-    fontSize: 16,
+    color: colors.accent,
+    fontWeight: "700",
+    fontSize: 15,
   },
   viewAllBtnArrow: {
     fontSize: 18,

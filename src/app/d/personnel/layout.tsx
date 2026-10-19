@@ -8,13 +8,29 @@ import { OnboardingTour, PERSONNEL_TOUR } from "@/components/onboarding/Onboardi
 import { ShieldAIFloating } from "@/components/ai/ShieldAIFloating";
 import { VoiceRoomProvider } from "@/contexts/VoiceRoomContext";
 import { VoiceRoomBar } from "@/components/mission-control/VoiceRoomBar";
+import { AccountReviewGate } from "@/components/admin/AccountReviewGate";
+import { isAccountApproved } from "@/lib/accountReview";
+
 async function getPersonnelDetails(supabase: any, userId: string) {
-  // Try to get personnel details
+  const { data: byAuth } = await supabase
+    .from("personnel")
+    .select("id, display_name, review_status, review_notes")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (byAuth) return byAuth;
+
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("id")
+    .or(`id.eq.${userId},user_id.eq.${userId}`)
+    .maybeSingle();
+  if (!profile?.id) return null;
+
   const { data: personnel } = await supabase
     .from("personnel")
-    .select("id, display_name")
-    .eq("user_id", userId)
-    .single();
+    .select("id, display_name, review_status, review_notes")
+    .eq("user_id", profile.id)
+    .maybeSingle();
 
   return personnel;
 }
@@ -42,6 +58,7 @@ export default async function PersonnelDashboardLayout({
 
   // Get personnel details for sidebar
   const personnel = user ? await getPersonnelDetails(supabase, user.id) : null;
+  const blocked = Boolean(user && personnel && !isAccountApproved(personnel.review_status));
 
   return (
     <VoiceRoomProvider>
@@ -62,7 +79,17 @@ export default async function PersonnelDashboardLayout({
         {/* Main content */}
         <main className="lg:pl-64">
           <div className="min-h-screen pb-20 lg:pb-0">
-            {children}
+            {blocked ? (
+              <AccountReviewGate
+                status={personnel?.review_status}
+                notes={personnel?.review_notes}
+                roleLabel="Guard account"
+                allowedHref="/verification"
+                allowedLabel="Complete verification"
+              />
+            ) : (
+              children
+            )}
           </div>
         </main>
 
@@ -70,10 +97,12 @@ export default async function PersonnelDashboardLayout({
         <PersonnelMobileNav />
 
         {/* First-run guided tour */}
-        <OnboardingTour steps={PERSONNEL_TOUR} tourId="personnel-v1" />
+        {!blocked && <OnboardingTour steps={PERSONNEL_TOUR} tourId="personnel-v1" />}
 
         {/* Always-available AI helper */}
-        <ShieldAIFloating userRole="personnel" userName={personnel?.display_name ?? undefined} />
+        {!blocked && (
+          <ShieldAIFloating userRole="personnel" userName={personnel?.display_name ?? undefined} />
+        )}
 
         {/* Persistent voice-room controls */}
         <VoiceRoomBar />

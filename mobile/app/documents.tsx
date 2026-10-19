@@ -16,10 +16,11 @@ import * as DocumentPicker from "expo-document-picker";
 import { colors, typography, spacing, radius } from "../theme";
 import { supabase } from "../lib/supabase";
 import { readPickedFile } from "../lib/uploadFile";
-import { getProfileIdAndRole } from "../lib/auth";
+import { getProfileIdAndRole, getPersonnelId } from "../lib/auth";
 import { safeHaptic } from "../lib/haptics";
 import { SlideInView, AnimatedCard } from "../components/ui/AnimatedComponents";
 import { GuestGate } from "../components/auth/GuestGate";
+import { useAuthStore } from "../stores";
 
 interface Document {
   id: string;
@@ -39,19 +40,16 @@ const DOCUMENT_TYPES = [
   { value: "sia_license", label: "SIA License", icon: "🛡️" },
   { value: "sia_cctv", label: "SIA CCTV", icon: "📹" },
   { value: "sia_door", label: "SIA Door Supervisor", icon: "🚪" },
-  { value: "dbs_check", label: "DBS Check", icon: "✅" },
   { value: "first_aid", label: "First Aid", icon: "🏥" },
   { value: "passport", label: "Passport", icon: "🛂" },
   { value: "driving_license", label: "Driving License", icon: "🚗" },
+  { value: "insurance", label: "Insurance", icon: "📋" },
   { value: "training_cert", label: "Training Certificate", icon: "🎓" },
+  { value: "dbs_check", label: "DBS Check", icon: "✅" },
   { value: "other", label: "Other", icon: "📄" },
 ];
 
-/**
- * Documents are grouped into plain-English categories so guards always know
- * exactly what to upload and what's still missing.
- */
-const DOC_CATEGORIES: {
+type DocCategory = {
   id: string;
   title: string;
   hint: string;
@@ -59,7 +57,10 @@ const DOC_CATEGORIES: {
   types: string[];
   /** Docs we actively prompt for if missing. Satisfied by ANY of `types`. */
   recommended: { types: string[]; label: string; addType: string }[];
-}[] = [
+};
+
+/** Guard-facing checklist — licences, training, and photo ID. */
+const GUARD_DOC_CATEGORIES: DocCategory[] = [
   {
     id: "sia",
     title: "SIA Licences",
@@ -82,19 +83,66 @@ const DOC_CATEGORIES: {
   },
   {
     id: "identity",
-    title: "ID & Vetting",
-    hint: "Proves who you are and your right to work.",
+    title: "Photo ID",
+    hint: "Passport or driving licence so we can confirm who you are.",
     icon: "🪪",
-    types: ["passport", "driving_license", "dbs_check"],
+    types: ["passport", "driving_license"],
     recommended: [
-      { types: ["passport", "driving_license"], label: "Photo ID (passport or driving licence)", addType: "passport" },
-      { types: ["dbs_check"], label: "DBS Check", addType: "dbs_check" },
+      {
+        types: ["passport", "driving_license"],
+        label: "Photo ID (passport or driving licence)",
+        addType: "passport",
+      },
     ],
   },
   {
     id: "other",
     title: "Other Documents",
     hint: "Anything else worth showing venues.",
+    icon: "📄",
+    types: ["other", "dbs_check"],
+    recommended: [],
+  },
+];
+
+/** Agency / venue checklist — identity, insurance, optional training. */
+const BUSINESS_DOC_CATEGORIES: DocCategory[] = [
+  {
+    id: "identity",
+    title: "Photo ID",
+    hint: "Passport or driving licence for the person who registered this account.",
+    icon: "🪪",
+    types: ["passport", "driving_license"],
+    recommended: [
+      {
+        types: ["passport", "driving_license"],
+        label: "Photo ID (passport or driving licence)",
+        addType: "passport",
+      },
+    ],
+  },
+  {
+    id: "insurance",
+    title: "Insurance",
+    hint: "Public liability and employer’s liability certificates.",
+    icon: "📋",
+    types: ["insurance"],
+    recommended: [
+      { types: ["insurance"], label: "Insurance certificate", addType: "insurance" },
+    ],
+  },
+  {
+    id: "training",
+    title: "First Aid & Training",
+    hint: "Optional — useful if your team covers events on site.",
+    icon: "🏥",
+    types: ["first_aid", "training_cert"],
+    recommended: [],
+  },
+  {
+    id: "other",
+    title: "Other Documents",
+    hint: "Companies House extracts, contracts, or anything else we should see.",
     icon: "📄",
     types: ["other"],
     recommended: [],
@@ -111,10 +159,20 @@ export default function DocumentsScreen() {
 
 function DocumentsScreenContent() {
   const insets = useSafeAreaInsets();
+  const profileRole = useAuthStore((s) => s.profileRole);
+  const agencyId = useAuthStore((s) => s.agencyId);
+  const venueId = useAuthStore((s) => s.venueId);
+  const isBusiness = profileRole === "agency" || profileRole === "venue" || Boolean(agencyId || venueId);
+  const docCategories = isBusiness ? BUSINESS_DOC_CATEGORIES : GUARD_DOC_CATEGORIES;
+
   const [documents, setDocuments] = useState<Document[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [userId, setUserId] = useState<string | null>(null);
+  /** Auth user id — user_documents RLS requires user_id = auth.uid(). */
+  const [authUserId, setAuthUserId] = useState<string | null>(null);
+  /** SIA number already saved on the personnel profile (signup / edit profile). */
+  const [profileSiaNumber, setProfileSiaNumber] = useState<string | null>(null);
+  const [profileSiaExpiry, setProfileSiaExpiry] = useState<string | null>(null);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [modalCategory, setModalCategory] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -125,7 +183,9 @@ function DocumentsScreenContent() {
 
   useEffect(() => {
     initializeAndLoad();
-  }, []);
+    // Re-run when role resolves so we don't fetch guard SIA for an agency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional on role change
+  }, [isBusiness]);
 
   const initializeAndLoad = async () => {
     if (!supabase) return;
@@ -134,10 +194,28 @@ function DocumentsScreenContent() {
       setLoading(false);
       return;
     }
-    const result = await getProfileIdAndRole(supabase, user.id);
-    if (result?.profileId) {
-      setUserId(result.profileId);
-      await loadDocuments(result.profileId);
+    setAuthUserId(user.id);
+    await loadDocuments(user.id);
+
+  // Profile SIA counts as the licence essential even without a scanned upload.
+    // Only relevant for guards — agencies/venues never need SIA on this screen.
+    if (!isBusiness) {
+      const result = await getProfileIdAndRole(supabase, user.id);
+      if (result?.profileId) {
+        const pid = await getPersonnelId(supabase, result.profileId);
+        if (pid) {
+          const { data: personnel } = await supabase
+            .from("personnel")
+            .select("sia_license_number, sia_expiry_date")
+            .eq("id", pid)
+            .maybeSingle();
+          const sia = (personnel?.sia_license_number || "").trim();
+          if (sia) {
+            setProfileSiaNumber(sia);
+            setProfileSiaExpiry(personnel?.sia_expiry_date || null);
+          }
+        }
+      }
     }
     setLoading(false);
   };
@@ -157,7 +235,7 @@ function DocumentsScreenContent() {
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    if (userId) await loadDocuments(userId);
+    if (authUserId) await loadDocuments(authUserId);
     setRefreshing(false);
   };
 
@@ -180,16 +258,16 @@ function DocumentsScreenContent() {
   };
 
   const handleUpload = async () => {
-    if (!selectedFile || !selectedType || !title || !userId) return;
+    if (!selectedFile || !selectedType || !title || !authUserId) return;
 
     if (!supabase) return;
     setUploading(true);
     safeHaptic("medium");
 
     try {
-      // Upload to Supabase Storage
+      // Upload to Supabase Storage — folder must match auth.uid() for bucket policies.
       const fileExt = selectedFile.name.split(".").pop();
-      const fileName = `${userId}/${Date.now()}.${fileExt}`;
+      const fileName = `${authUserId}/${Date.now()}.${fileExt}`;
 
       const { bytes, size } = await readPickedFile(selectedFile.uri);
 
@@ -199,16 +277,22 @@ function DocumentsScreenContent() {
           contentType: selectedFile.mimeType || "application/octet-stream",
         });
 
-      if (uploadError) throw uploadError;
+      if (uploadError) {
+        throw new Error(
+          uploadError.message?.includes("row-level security")
+            ? "Upload blocked by storage permissions. Ask an admin to run the documents bucket migration (0103)."
+            : `Storage: ${uploadError.message}`,
+        );
+      }
 
       // Get public URL
       const { data: { publicUrl } } = supabase.storage
         .from("documents")
         .getPublicUrl(fileName);
 
-      // Save document record
+      // RLS on user_documents: user_id must equal auth.uid() (not profiles.id).
       const { error: insertError } = await supabase.from("user_documents").insert({
-        user_id: userId,
+        user_id: authUserId,
         document_type: selectedType,
         title,
         file_url: publicUrl,
@@ -218,12 +302,18 @@ function DocumentsScreenContent() {
         reference_number: referenceNumber || null,
       });
 
-      if (insertError) throw insertError;
+      if (insertError) {
+        throw new Error(
+          insertError.message?.includes("row-level security")
+            ? "Could not save document (database permissions). Run migration 0102/0103 in Supabase."
+            : insertError.message,
+        );
+      }
 
       safeHaptic("success");
       setShowUploadModal(false);
       resetForm();
-      await loadDocuments(userId);
+      await loadDocuments(authUserId);
     } catch (error: any) {
       safeHaptic("error");
       Alert.alert("Error", error.message || "Failed to upload");
@@ -241,7 +331,7 @@ function DocumentsScreenContent() {
         onPress: async () => {
           if (!supabase) return;
           await supabase.from("user_documents").delete().eq("id", doc.id);
-          if (userId) await loadDocuments(userId);
+          if (authUserId) await loadDocuments(authUserId);
         },
       },
     ]);
@@ -295,9 +385,29 @@ function DocumentsScreenContent() {
   const hasDocOfTypes = (types: string[]) =>
     documents.some((d) => types.includes(d.document_type));
 
-  // Essentials checklist progress across all categories.
-  const allRecommended = DOC_CATEGORIES.flatMap((c) => c.recommended);
-  const satisfiedCount = allRecommended.filter((r) => hasDocOfTypes(r.types)).length;
+  const hasProfileSia = Boolean(profileSiaNumber);
+  const hasSiaEssential =
+    hasDocOfTypes(["sia_license", "sia_door", "sia_cctv"]) || hasProfileSia;
+
+  const isEssentialSatisfied = (r: { types: string[]; addType: string }) => {
+    if (r.types.some((t) => ["sia_license", "sia_door", "sia_cctv"].includes(t))) {
+      return hasSiaEssential;
+    }
+    return hasDocOfTypes(r.types);
+  };
+
+  // Essentials checklist progress across categories for this role.
+  const allRecommended = docCategories.flatMap((c) => c.recommended);
+  const satisfiedCount = allRecommended.filter((r) => isEssentialSatisfied(r)).length;
+
+  const progressHint =
+    satisfiedCount === allRecommended.length
+      ? isBusiness
+        ? "Essentials uploaded — that helps us verify your account faster."
+        : "All essentials uploaded — venues can book you with confidence."
+      : isBusiness
+        ? "Upload photo ID and insurance so founders can verify your account."
+        : "Upload the essentials below to unlock more (and better-paid) shifts.";
 
   const renderDocCard = (doc: Document, index: number) => {
     const typeInfo = getTypeInfo(doc.document_type);
@@ -390,19 +500,15 @@ function DocumentsScreenContent() {
               ]}
             />
           </View>
-          <Text style={styles.progressHint}>
-            {satisfiedCount === allRecommended.length
-              ? "All essentials uploaded — venues can book you with confidence."
-              : "Upload the essentials below to unlock more (and better-paid) shifts."}
-          </Text>
+          <Text style={styles.progressHint}>{progressHint}</Text>
         </View>
 
         {/* Categorised sections */}
-        {DOC_CATEGORIES.map((category) => {
+        {docCategories.map((category) => {
           const categoryDocs = documents.filter((d) =>
             category.types.includes(d.document_type)
           );
-          const missing = category.recommended.filter((r) => !hasDocOfTypes(r.types));
+          const missing = category.recommended.filter((r) => !isEssentialSatisfied(r));
           if (category.id === "other" && categoryDocs.length === 0) {
             // Keep "Other" minimal — just a quiet add row.
             return (
@@ -439,6 +545,38 @@ function DocumentsScreenContent() {
               </View>
 
               {categoryDocs.map((doc, index) => renderDocCard(doc, index))}
+
+              {/* SIA already on the personnel profile (from signup / edit profile) */}
+              {category.id === "sia" &&
+                hasProfileSia &&
+                !hasDocOfTypes(["sia_license", "sia_door", "sia_cctv"]) && (
+                  <View style={styles.docCard}>
+                    <View style={styles.docHeader}>
+                      <Text style={styles.docIcon}>🛡️</Text>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.docTitle}>SIA Licence on file</Text>
+                        <Text style={styles.docType}>From your profile</Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.statusBadge,
+                          { backgroundColor: "rgba(34, 197, 94, 0.2)" },
+                        ]}
+                      >
+                        <Text style={[styles.statusText, { color: "#22c55e" }]}>On file</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.refNumber}>
+                      Licence: {profileSiaNumber}
+                      {profileSiaExpiry
+                        ? ` · Exp ${new Date(profileSiaExpiry).toLocaleDateString("en-GB")}`
+                        : ""}
+                    </Text>
+                    <Text style={styles.metaText}>
+                      You can still upload a scan of the physical badge under + Add.
+                    </Text>
+                  </View>
+                )}
 
               {/* Prompts for missing essentials */}
               {missing.map((r) => (
@@ -483,8 +621,14 @@ function DocumentsScreenContent() {
               style={styles.typeScroll}
             >
               {DOCUMENT_TYPES.filter((type) => {
-                if (!modalCategory) return true;
-                const cat = DOC_CATEGORIES.find((c) => c.id === modalCategory);
+                // DBS is no longer offered — legacy uploads still show under Other.
+                if (type.value === "dbs_check") return false;
+                if (!modalCategory) {
+                  // Unscoped +Add: only show types relevant to this role.
+                  const allowed = new Set(docCategories.flatMap((c) => c.types));
+                  return allowed.has(type.value);
+                }
+                const cat = docCategories.find((c) => c.id === modalCategory);
                 return cat ? cat.types.includes(type.value) : true;
               }).map((type) => (
                 <TouchableOpacity

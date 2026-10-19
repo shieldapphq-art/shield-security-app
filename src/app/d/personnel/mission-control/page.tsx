@@ -13,6 +13,10 @@ import {
   sendCheckInMessage,
   markMessagesAsRead,
   subscribeToGroupChat,
+  setChatArchived,
+  hideChatForUser,
+  isChatVisible,
+  type MissionChatWithState,
   type GroupChat,
   type GroupChatMember,
   type GroupChatMessage,
@@ -21,10 +25,7 @@ import { LocationMessageCard } from "@/components/mission-control/LocationMessag
 import {
   fetchBookingStatusesForIds,
   fetchShiftSummariesForBookings,
-  matchesPassedSubFilter,
   personnelMissionMeta,
-  type MissionBucket,
-  type PassedSubFilter,
   type ShiftMissionSummary,
 } from "@/lib/mission-control/chatBuckets";
 import { CallButton } from "@/components/calling/CallButton";
@@ -42,20 +43,56 @@ type ShiftForChat = {
   hourly_rate: number;
 };
 
+type ListTab = "active" | "past" | "archived";
+type ListFilter = "all" | "unread" | "today" | "week" | "completed" | "cancelled";
+
+const FILTERS_BY_TAB: Record<ListTab, { id: ListFilter; label: string }[]> = {
+  active: [
+    { id: "all", label: "All" },
+    { id: "unread", label: "Unread" },
+    { id: "today", label: "Today" },
+    { id: "week", label: "This week" },
+  ],
+  past: [
+    { id: "all", label: "All" },
+    { id: "unread", label: "Unread" },
+    { id: "completed", label: "Completed" },
+    { id: "cancelled", label: "Cancelled" },
+  ],
+  archived: [
+    { id: "all", label: "All" },
+    { id: "unread", label: "Unread" },
+  ],
+};
+
+function eventMatchesWindow(eventDate: string | null, window: "today" | "week"): boolean {
+  if (!eventDate) return false;
+  const raw = eventDate.includes("T") ? eventDate : `${eventDate}T12:00:00`;
+  const ev = new Date(raw);
+  if (Number.isNaN(ev.getTime())) return false;
+  ev.setHours(0, 0, 0, 0);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  if (window === "today") return ev.getTime() === today.getTime();
+  return Math.abs(ev.getTime() - today.getTime()) / 86_400_000 <= 7;
+}
+
 export default function PersonnelMissionControlPage() {
   const supabase = useSupabase();
-  const [chats, setChats] = useState<GroupChat[]>([]);
+  const [chats, setChats] = useState<MissionChatWithState[]>([]);
   const [shiftsByBooking, setShiftsByBooking] = useState<
     Record<string, ShiftMissionSummary[]>
   >({});
   const [bookingById, setBookingById] = useState<Record<string, { status: string }>>(
     {}
   );
-  const [bucketTab, setBucketTab] = useState<MissionBucket>("live");
-  const [passedSubFilter, setPassedSubFilter] = useState<PassedSubFilter>("all");
+  const [listTab, setListTab] = useState<ListTab>("active");
+  const [listFilter, setListFilter] = useState<ListFilter>("all");
+  const [search, setSearch] = useState("");
+  const [menuChatId, setMenuChatId] = useState<string | null>(null);
   const [personnelPid, setPersonnelPid] = useState<string | null>(null);
   const didPickInitialChat = useRef(false);
-  const [activeChat, setActiveChat] = useState<GroupChat | null>(null);
+  const [activeChat, setActiveChat] = useState<MissionChatWithState | null>(null);
   const liveVoiceChatIds = useLiveVoiceChats(chats.map((c) => c.id));
   const [members, setMembers] = useState<GroupChatMember[]>([]);
   const [messages, setMessages] = useState<GroupChatMessage[]>([]);
@@ -173,7 +210,7 @@ export default function PersonnelMissionControlPage() {
     if (activeChat && userId) loadShiftForChat(activeChat);
   }, [activeChat, userId, loadShiftForChat]);
 
-  const selectChat = async (chat: GroupChat) => {
+  const selectChat = async (chat: MissionChatWithState) => {
     setActiveChat(chat);
     const [chatData, messagesData] = await Promise.all([
       getGroupChat(supabase, chat.id),
@@ -184,42 +221,112 @@ export default function PersonnelMissionControlPage() {
     markMessagesAsRead(supabase, chat.id);
   };
 
-  const visibleChats = useMemo(() => {
-    if (!personnelPid) {
-      return bucketTab === "live" ? chats : [];
+  const metaFor = (chat: MissionChatWithState) =>
+    personnelPid
+      ? personnelMissionMeta(
+          personnelPid,
+          chat.booking_id,
+          chat.booking_id ? bookingById[chat.booking_id]?.status : undefined,
+          chat.booking_id ? shiftsByBooking[chat.booking_id] : undefined
+        )
+      : { bucket: "live" as const, passedKind: "completed" as const };
+
+  const tabOf = (chat: MissionChatWithState): ListTab => {
+    if (chat.archived_at) return "archived";
+    return metaFor(chat).bucket === "live" ? "active" : "past";
+  };
+
+  const matchesFilter = (chat: MissionChatWithState): boolean => {
+    switch (listFilter) {
+      case "all":
+        return true;
+      case "unread":
+        return chat.unread_count > 0;
+      case "today":
+      case "week":
+        return eventMatchesWindow(chat.event_date, listFilter);
+      case "completed":
+        return metaFor(chat).passedKind !== "cancelled";
+      case "cancelled":
+        return metaFor(chat).passedKind === "cancelled";
     }
-    return chats.filter((c) => {
-      const meta = personnelMissionMeta(
-        personnelPid,
-        c.booking_id,
-        c.booking_id ? bookingById[c.booking_id]?.status : undefined,
-        c.booking_id ? shiftsByBooking[c.booking_id] : undefined
-      );
-      if (bucketTab === "live") return meta.bucket === "live";
-      if (!matchesPassedSubFilter(meta.bucket, meta.passedKind, passedSubFilter)) {
-        return false;
-      }
-      return meta.bucket === "passed";
-    });
-  }, [
-    chats,
-    personnelPid,
-    bucketTab,
-    passedSubFilter,
-    shiftsByBooking,
-    bookingById,
-  ]);
+  };
+
+  const visibleChats = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return chats
+      .filter(isChatVisible)
+      .filter((c) => tabOf(c) === listTab)
+      .filter(matchesFilter)
+      .filter((c) => (q ? c.name.toLowerCase().includes(q) : true));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chats, personnelPid, listTab, listFilter, search, shiftsByBooking, bookingById]);
+
+  const counts = useMemo(() => {
+    const result = { active: 0, past: 0, archived: 0 };
+    for (const chat of chats) {
+      if (!isChatVisible(chat)) continue;
+      result[tabOf(chat)] += 1;
+    }
+    return result;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chats, personnelPid, shiftsByBooking, bookingById]);
+
+  // Close row menu when clicking anywhere else
+  useEffect(() => {
+    if (!menuChatId) return;
+    const close = () => setMenuChatId(null);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [menuChatId]);
+
+  const handleArchiveToggle = async (chat: MissionChatWithState) => {
+    setMenuChatId(null);
+    const next = !chat.archived_at;
+    setChats((prev) =>
+      prev.map((c) =>
+        c.id === chat.id
+          ? { ...c, archived_at: next ? new Date().toISOString() : null }
+          : c
+      )
+    );
+    if (activeChat?.id === chat.id && next && listTab !== "archived") {
+      setActiveChat(null);
+      setMembers([]);
+      setMessages([]);
+    }
+    await setChatArchived(supabase, chat.id, next);
+  };
+
+  const handleDeleteChat = async (chat: MissionChatWithState) => {
+    setMenuChatId(null);
+    const ok = window.confirm(
+      `Delete "${chat.name}" from your list?\n\nThe conversation is kept for other members and for your records — it only disappears from your Mission Control. It will reappear if someone sends a new message.`
+    );
+    if (!ok) return;
+    setChats((prev) =>
+      prev.map((c) =>
+        c.id === chat.id
+          ? { ...c, hidden_at: new Date().toISOString(), archived_at: null }
+          : c
+      )
+    );
+    if (activeChat?.id === chat.id) {
+      setActiveChat(null);
+      setMembers([]);
+      setMessages([]);
+    }
+    await hideChatForUser(supabase, chat.id);
+  };
 
   useEffect(() => {
     const loadChats = async () => {
       setLoading(true);
       try {
         const data = await getMissionControlChats(supabase);
-        setChats(data as GroupChat[]);
+        setChats(data);
         const bookingIds = [
-          ...new Set(
-            (data as GroupChat[]).map((c) => c.booking_id).filter(Boolean)
-          ),
+          ...new Set(data.map((c) => c.booking_id).filter(Boolean)),
         ] as string[];
         const [shiftsMap, bookingsMap] = await Promise.all([
           fetchShiftSummariesForBookings(supabase, bookingIds),
@@ -228,13 +335,13 @@ export default function PersonnelMissionControlPage() {
         setShiftsByBooking(shiftsMap);
         setBookingById(bookingsMap);
 
-        const metaFor = (c: GroupChat, pid: string) =>
+        const bucketOf = (c: MissionChatWithState, pid: string) =>
           personnelMissionMeta(
             pid,
             c.booking_id,
             c.booking_id ? bookingsMap[c.booking_id]?.status : undefined,
             c.booking_id ? shiftsMap[c.booking_id] : undefined
-          );
+          ).bucket;
 
         const { data: { user } } = await supabase.auth.getUser();
         if (!user?.id) return;
@@ -246,13 +353,11 @@ export default function PersonnelMissionControlPage() {
         const pid = pers?.id;
         if (!pid) return;
 
-        const firstLive = (data as GroupChat[]).find(
-          (c) => metaFor(c, pid).bucket === "live"
-        );
-        const firstPassed = (data as GroupChat[]).find(
-          (c) => metaFor(c, pid).bucket === "passed"
-        );
-        const pick = firstLive || firstPassed || null;
+        const candidates = data.filter(isChatVisible).filter((c) => !c.archived_at);
+        const pick =
+          candidates.find((c) => bucketOf(c, pid) === "live") ||
+          candidates[0] ||
+          null;
         if (pick && !didPickInitialChat.current) {
           didPickInitialChat.current = true;
           void selectChat(pick);
@@ -278,7 +383,7 @@ export default function PersonnelMissionControlPage() {
       setMessages([]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bucketTab, passedSubFilter, visibleChats, activeChat]);
+  }, [listTab, visibleChats, activeChat]);
 
   const handleSend = async () => {
     if (!newMessage.trim() || !activeChat || sending) return;
@@ -472,139 +577,213 @@ export default function PersonnelMissionControlPage() {
   const canCheckOut = activeShift?.status === "checked_in";
 
   return (
-    <div className="h-[calc(100vh-4rem)] flex bg-black">
+    <div className="h-[calc(100vh-4rem)] flex bg-[#0a0a0a]">
       {/* Chat List */}
-      <div className="w-80 border-r border-white/10 flex flex-col bg-zinc-950">
-        <div className="p-4 border-b border-white/10">
-          <h1 className="text-xl font-bold text-white flex items-center gap-2">
-            🎯 Mission Control
+      <aside className="flex w-[360px] shrink-0 flex-col border-r border-[#2a2a2a] bg-[#111111]">
+        <div className="border-b border-[#2a2a2a] px-5 pb-3 pt-4">
+          <h1 className="text-xl font-semibold tracking-tight text-white">
+            Mission Control
           </h1>
-          <p className="text-sm text-zinc-400">Your active event teams</p>
+          <p className="mt-0.5 text-sm text-zinc-500">
+            One chat per booking — you, the venue, and the rest of the team.
+          </p>
         </div>
 
-        <div className="px-3 pb-2 border-b border-white/5 space-y-2">
-          <div className="flex rounded-lg bg-zinc-900 p-0.5 gap-0.5">
-            {(["live", "passed"] as const).map((tab) => (
+        <div className="space-y-2.5 border-b border-[#2a2a2a] px-3 py-3">
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search bookings…"
+            className="w-full rounded-lg border border-[#2a2a2a] bg-[#0a0a0a] px-3 py-2 text-sm text-white placeholder-zinc-500 outline-none focus:border-shield-500/50"
+          />
+          <div className="flex gap-1 rounded-lg bg-[#0a0a0a] p-1">
+            {(
+              [
+                { id: "active" as const, label: "Active", count: counts.active },
+                { id: "past" as const, label: "Past", count: counts.past },
+                { id: "archived" as const, label: "Archived", count: counts.archived },
+              ] as const
+            ).map((tab) => (
               <button
-                key={tab}
+                key={tab.id}
                 type="button"
                 onClick={() => {
-                  setBucketTab(tab);
-                  if (tab === "live") setPassedSubFilter("all");
+                  setListTab(tab.id);
+                  setListFilter("all");
                 }}
-                className={`flex-1 rounded-md py-1.5 text-xs font-semibold transition ${
-                  bucketTab === tab
-                    ? "bg-shield-600 text-white"
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-md py-2 text-xs font-semibold transition ${
+                  listTab === tab.id
+                    ? "bg-shield-500 text-white"
                     : "text-zinc-400 hover:text-white"
                 }`}
               >
-                {tab === "live" ? "Live" : "Passed"}
+                {tab.label}
+                {tab.count > 0 ? (
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] tabular-nums ${
+                      listTab === tab.id
+                        ? "bg-black/25 text-white"
+                        : "bg-[#1c1c1c] text-zinc-500"
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                ) : null}
               </button>
             ))}
           </div>
-          {bucketTab === "passed" && (
-            <div className="flex flex-wrap gap-1">
-              {(
-                [
-                  { id: "all" as const, label: "All" },
-                  { id: "cancelled" as const, label: "Cancelled" },
-                  { id: "completed" as const, label: "Completed" },
-                ] as const
-              ).map(({ id, label }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setPassedSubFilter(id)}
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium border transition ${
-                    passedSubFilter === id
-                      ? "border-shield-500/60 bg-shield-500/20 text-shield-100"
-                      : "border-white/10 text-zinc-400 hover:border-white/20"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="flex flex-wrap gap-1.5">
+            {FILTERS_BY_TAB[listTab].map((filter) => (
+              <button
+                key={filter.id}
+                type="button"
+                onClick={() => setListFilter(filter.id)}
+                className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                  listFilter === filter.id
+                    ? "border-shield-500/60 bg-shield-500/15 text-shield-400"
+                    : "border-[#2a2a2a] text-zinc-400 hover:border-zinc-500 hover:text-white"
+                }`}
+              >
+                {filter.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto">
-          {chats.length > 0 ? (
-            visibleChats.length > 0 ? (
-              visibleChats.map((chat) => {
-                const rowMeta = personnelPid
-                  ? personnelMissionMeta(
-                      personnelPid,
-                      chat.booking_id,
-                      chat.booking_id ? bookingById[chat.booking_id]?.status : undefined,
-                      chat.booking_id ? shiftsByBooking[chat.booking_id] : undefined
-                    )
-                  : { bucket: "live" as const, passedKind: "completed" as const };
-                return (
+          {visibleChats.length === 0 ? (
+            <div className="px-5 py-10 text-center text-sm leading-relaxed text-zinc-500">
+              {search.trim()
+                ? "No bookings match your search."
+                : listFilter !== "all"
+                  ? "No chats match this filter. Switch back to All to see everything."
+                  : listTab === "active"
+                    ? "Nothing active right now. When you're assigned to a booking, its team chat appears here."
+                    : listTab === "past"
+                      ? "Finished and cancelled bookings will appear here."
+                      : "Nothing archived. Use a chat's ⋯ menu to file it here."}
+            </div>
+          ) : (
+            visibleChats.map((chat) => {
+              const rowMeta = metaFor(chat);
+              const selected = activeChat?.id === chat.id;
+              const voiceLive = liveVoiceChatIds.has(chat.id);
+              const hasUnread = chat.unread_count > 0;
+              const initials = (() => {
+                const parts = chat.name.trim().split(/\s+/).filter(Boolean);
+                if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+                return (chat.name[0] || "?").toUpperCase();
+              })();
+              return (
+                <div
+                  key={chat.id}
+                  className={`group relative border-b border-[#1f1f1f] transition ${
+                    selected ? "bg-shield-500/10" : "hover:bg-[#161616]"
+                  }`}
+                >
                   <button
-                    key={chat.id}
+                    type="button"
                     onClick={() => selectChat(chat)}
-                    className={`w-full p-4 text-left border-b border-white/5 transition ${
-                      activeChat?.id === chat.id
-                        ? "bg-shield-500/10"
-                        : "hover:bg-white/5"
-                    }`}
+                    className="w-full px-4 py-3.5 pr-10 text-left"
                   >
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-shield-500 to-shield-600 flex items-center justify-center">
-                        🛡️
+                    <div className="flex items-start gap-3">
+                      <div
+                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${
+                          hasUnread
+                            ? "bg-shield-500/20 text-shield-400"
+                            : "bg-[#1c1c1c] text-zinc-300"
+                        }`}
+                      >
+                        {initials}
                       </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-white font-medium truncate">
-                          {chat.name}
-                        </p>
-                        <p className="text-xs text-zinc-500">
-                          {chat.event_date && formatDate(chat.event_date)}
-                          {rowMeta.bucket === "passed" &&
-                          rowMeta.passedKind === "cancelled" ? (
-                            <span className="ml-1.5 text-amber-400/90">
-                              · Cancelled
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <p
+                            className={`truncate text-sm ${
+                              hasUnread ? "font-bold text-white" : "font-semibold text-white"
+                            }`}
+                          >
+                            {chat.name}
+                          </p>
+                          {voiceLive ? (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                              Voice
                             </span>
                           ) : null}
+                          {hasUnread ? (
+                            <span className="ml-auto shrink-0 rounded-full bg-shield-500 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-white">
+                              {chat.unread_count}
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="mt-0.5 truncate text-xs text-zinc-500">
+                          {chat.last_message
+                            ? chat.last_message
+                            : chat.event_date
+                              ? formatDate(chat.event_date)
+                              : "No messages yet"}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-zinc-600">
+                          {chat.event_date ? formatDate(chat.event_date) : "No date"}
+                          {rowMeta.bucket === "live" ? (
+                            <span className="text-emerald-500/80"> · Active</span>
+                          ) : rowMeta.passedKind === "cancelled" ? (
+                            <span className="text-amber-400/80"> · Cancelled</span>
+                          ) : (
+                            <span> · Finished</span>
+                          )}
                         </p>
                       </div>
-                      {liveVoiceChatIds.has(chat.id) && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-                          Live
-                        </span>
-                      )}
                     </div>
                   </button>
-                );
-              })
-            ) : (
-              <div className="p-6 text-center text-sm text-zinc-500">
-                {bucketTab === "live"
-                  ? "No live missions. Open Passed for ended or cancelled events."
-                  : passedSubFilter === "cancelled"
-                    ? "No cancelled shifts in Passed for this filter."
-                    : passedSubFilter === "completed"
-                      ? "No completed-only missions match this filter."
-                      : "Nothing in Passed yet."}
-              </div>
-            )
-          ) : (
-            <div className="p-8 text-center">
-              <div className="w-16 h-16 rounded-full bg-zinc-800 flex items-center justify-center mx-auto mb-4">
-                🎯
-              </div>
-              <h3 className="text-white font-medium mb-2">
-                No Active Missions
-              </h3>
-              <p className="text-sm text-zinc-500">
-                When you&apos;re assigned to a booking, Mission Control will
-                appear here.
-              </p>
-            </div>
+
+                  {/* Row menu */}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMenuChatId(menuChatId === chat.id ? null : chat.id);
+                    }}
+                    className={`absolute right-2 top-3 rounded-md p-1.5 text-zinc-500 transition hover:bg-[#1c1c1c] hover:text-white ${
+                      menuChatId === chat.id ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                    }`}
+                    aria-label="Chat options"
+                  >
+                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
+                      <circle cx="5" cy="12" r="2" />
+                      <circle cx="12" cy="12" r="2" />
+                      <circle cx="19" cy="12" r="2" />
+                    </svg>
+                  </button>
+                  {menuChatId === chat.id ? (
+                    <div
+                      className="absolute right-2 top-10 z-20 w-44 overflow-hidden rounded-lg border border-[#2a2a2a] bg-[#1c1c1c] shadow-xl"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleArchiveToggle(chat)}
+                        className="block w-full px-3 py-2.5 text-left text-sm text-zinc-200 transition hover:bg-[#222222]"
+                      >
+                        {chat.archived_at ? "Unarchive" : "Archive"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteChat(chat)}
+                        className="block w-full border-t border-[#2a2a2a] px-3 py-2.5 text-left text-sm text-red-400 transition hover:bg-[#222222]"
+                      >
+                        Delete for me
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })
           )}
         </div>
-      </div>
+      </aside>
 
       {/* Chat Area */}
       {activeChat ? (

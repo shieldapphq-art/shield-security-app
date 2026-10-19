@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 
-export default function VenueRequestsRedirect() {
+/** Agency RFP is on hold for venues+guards GTM. Keep the route so old links don't 404. */
+export default function VenueRequestsHoldRedirect() {
   redirect("/d/venue/bookings");
 }

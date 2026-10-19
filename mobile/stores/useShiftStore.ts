@@ -109,10 +109,15 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
                 venue_id: booking.venue_id,
                 site_label: booking.site_label,
                 site_address_text: booking.site_address_text,
-                venue: booking.venue
-                  ? { name: booking.venue.name, address: booking.venue.address_line1 }
-                  : undefined,
-                agency: booking.agency ? { name: booking.agency.name } : undefined,
+                venue: (() => {
+                  // PostgREST may return the embedded relation as an array.
+                  const v = Array.isArray(booking.venue) ? booking.venue[0] : booking.venue;
+                  return v ? { name: v.name, address: v.address_line1 } : undefined;
+                })(),
+                agency: (() => {
+                  const a = Array.isArray(booking.agency) ? booking.agency[0] : booking.agency;
+                  return a ? { name: a.name } : undefined;
+                })(),
               }
             : undefined,
         };

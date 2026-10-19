@@ -7,6 +7,8 @@ import { AgencySidebar, AgencyMobileNav } from "@/components/agency/AgencySideba
 import { OnboardingTour, AGENCY_TOUR } from "@/components/onboarding/OnboardingTour";
 import { VoiceRoomProvider } from "@/contexts/VoiceRoomContext";
 import { VoiceRoomBar } from "@/components/mission-control/VoiceRoomBar";
+import { AccountReviewGate } from "@/components/admin/AccountReviewGate";
+import { isAccountApproved } from "@/lib/accountReview";
 
 async function getAgencyDetails(supabase: any, userId: string) {
   const { data: profile, error: profileError } = await supabase
@@ -39,7 +41,7 @@ async function getAgencyDetails(supabase: any, userId: string) {
 
   const { data: agency, error: agencyError } = await supabase
     .from("agencies")
-    .select("id, name, is_active, is_verified")
+    .select("id, name, is_active, is_verified, review_status, review_notes")
     .eq("user_id", profileId)
     .maybeSingle();
   if (agencyError) {
@@ -73,6 +75,7 @@ export default async function AgencyDashboardLayout({
   }
 
   const agency = user ? await getAgencyDetails(supabase, user.id) : null;
+  const blocked = Boolean(user && agency && !isAccountApproved(agency.review_status));
 
   return (
     <VoiceRoomProvider>
@@ -93,7 +96,17 @@ export default async function AgencyDashboardLayout({
         {/* Main content */}
         <main className="lg:pl-64">
           <div className="min-h-screen pb-20 lg:pb-0">
-            {children}
+            {blocked ? (
+              <AccountReviewGate
+                status={agency?.review_status}
+                notes={agency?.review_notes}
+                roleLabel="Agency account"
+                allowedHref="/verification"
+                allowedLabel="Upload documents"
+              />
+            ) : (
+              children
+            )}
           </div>
         </main>
 
@@ -101,7 +114,7 @@ export default async function AgencyDashboardLayout({
         <AgencyMobileNav />
 
         {/* First-run guided tour */}
-        <OnboardingTour steps={AGENCY_TOUR} tourId="agency-v1" />
+        {!blocked && <OnboardingTour steps={AGENCY_TOUR} tourId="agency-v1" />}
 
         {/* Persistent voice-room controls */}
         <VoiceRoomBar />

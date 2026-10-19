@@ -146,25 +146,27 @@ export default function AgencyBookings() {
 
   return (
     <View style={styles.container}>
-      <AgencyScreenHeader
-        eyebrow="Work pipeline"
-        title="Bookings"
-        subtitle={`${bookings.length} total${counts.awaiting > 0 ? ` · ${counts.awaiting} awaiting staff` : ""}`}
-        action={<AgencyPrimaryButton label="+ Post job" onPress={() => router.push("/agency/post-job")} compact />}
-      />
+      <View style={styles.toolbar}>
+        <AgencyScreenHeader
+          eyebrow="Work pipeline"
+          title="Bookings"
+          subtitle={`${bookings.length} total${counts.awaiting > 0 ? ` · ${counts.awaiting} awaiting staff` : ""}`}
+          action={<AgencyPrimaryButton label="+ Post job" onPress={() => router.push("/agency/post-job")} compact />}
+        />
 
-      <AgencySearchField value={search} onChangeText={setSearch} placeholder="Search events or sites…" />
+        <AgencySearchField value={search} onChangeText={setSearch} placeholder="Search events or sites…" />
 
-      <AgencyFilterPills
-        value={filter}
-        onChange={setFilter}
-        options={[
-          { key: "all", label: "All" },
-          { key: "active", label: `Active (${counts.active})` },
-          { key: "awaiting", label: `Awaiting (${counts.awaiting})` },
-          { key: "completed", label: "Past" },
-        ]}
-      />
+        <AgencyFilterPills
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { key: "all", label: "All" },
+            { key: "active", label: `Active (${counts.active})` },
+            { key: "awaiting", label: `Awaiting (${counts.awaiting})` },
+            { key: "completed", label: "Past" },
+          ]}
+        />
+      </View>
 
       {loading ? (
         <View style={styles.centered}>
@@ -198,6 +200,13 @@ export default function AgencyBookings() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "transparent" },
+  toolbar: {
+    zIndex: 10,
+    backgroundColor: colors.backgroundAlt,
+    paddingBottom: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.glassBorder,
+  },
   centered: { flex: 1, alignItems: "center", justifyContent: "center", paddingTop: 80 },
   card: { marginBottom: spacing.md },
   cardTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },

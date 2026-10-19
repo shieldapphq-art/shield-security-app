@@ -84,7 +84,7 @@ function GateFormInner() {
 
       <p className="mt-6 text-center text-xs text-zinc-500">
         Need help?{" "}
-        <a href="mailto:hello@shieldsecurity.app" className="text-shield-400 hover:text-shield-300">
+        <a href="mailto:hello@shieldhq.co.uk" className="text-shield-400 hover:text-shield-300">
           Contact us
         </a>
       </p>

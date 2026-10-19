@@ -539,18 +539,20 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   // makes the bar disappear for a guard the moment the host ends the room.
   useEffect(() => {
     if (!groupSession || !supabase) return;
+    // Capture the non-null client — narrowing doesn't survive into closures.
+    const sb = supabase;
     const chatId = groupSession.chatId;
     let cancelled = false;
 
     const check = async () => {
-      const live = await getLiveSession(supabase, chatId);
+      const live = await getLiveSession(sb, chatId);
       if (cancelled) return;
       if (!live) {
         await cleanup();
         return;
       }
       if (userId) {
-        const rows = await getActiveParticipants(supabase, live.id);
+        const rows = await getActiveParticipants(sb, live.id);
         const mine = rows.find((p) => p.user_id === userId);
         if (mine && mine.role !== groupSessionRef.current?.role) {
           await reconcileGroupRole(mine.role);
@@ -558,7 +560,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    const unsub = subscribeToVoiceRoom(supabase, chatId, () => void check());
+    const unsub = subscribeToVoiceRoom(sb, chatId, () => void check());
     const interval = setInterval(() => void check(), 12000);
     void check();
 

@@ -78,4 +78,9 @@ describe("guestPreviewRole", () => {
     expect(guestPreviewRole("", false)).toBeNull();
     expect(guestPreviewRole(undefined, false)).toBeNull();
   });
+
+  it("never allows a guest preview of the admin shell", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    expect(guestPreviewRole("admin", false)).toBeNull();
+  });
 });

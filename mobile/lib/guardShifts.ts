@@ -89,7 +89,7 @@ export async function fetchGuardShifts<T extends { id: string }>(
   ]);
 
   return mergeShiftRowsById<T>(
-    (assignedRes.data as T[]) ?? [],
-    (historyRes.data as T[]) ?? [],
+    (assignedRes.data as unknown as T[]) ?? [],
+    (historyRes.data as unknown as T[]) ?? [],
   );
 }

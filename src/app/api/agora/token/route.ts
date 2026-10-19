@@ -57,11 +57,51 @@ async function getAuthUserId(request: NextRequest): Promise<string | null> {
   try {
     const { createClient: createServerClient } = await import("@/lib/supabase/server");
     const sb = await createServerClient();
-    const { data: { session } } = await sb.auth.getSession();
-    return session?.user?.id ?? null;
+    // getUser() validates against the auth server; getSession() only decodes
+    // the cookie locally and can be stale or spoofed.
+    const { data: { user } } = await sb.auth.getUser();
+    return user?.id ?? null;
   } catch {
     return null;
   }
+}
+
+const UUID_RE = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const CALL_CHANNEL_RE = new RegExp(`^shield_call_(${UUID_RE})$`, "i");
+const GROUP_CHANNEL_RE = new RegExp(`^shield_group_(${UUID_RE})$`, "i");
+
+/**
+ * Channel-level ACL for tokens minted without a sessionId. Every channel this
+ * app uses follows a known naming scheme tied to a row we can check membership
+ * on — anything else is refused, so a logged-in user can't mint publisher
+ * tokens for arbitrary channels.
+ */
+async function mayJoinChannel(channelName: string, userId: string): Promise<boolean> {
+  const admin = createClient(supabaseUrl, supabaseServiceKey);
+
+  const callMatch = channelName.match(CALL_CHANNEL_RE);
+  if (callMatch) {
+    const { data } = await admin
+      .from("calls")
+      .select("id")
+      .eq("id", callMatch[1])
+      .or(`caller_user_id.eq.${userId},receiver_user_id.eq.${userId}`)
+      .maybeSingle();
+    return !!data;
+  }
+
+  const groupMatch = channelName.match(GROUP_CHANNEL_RE);
+  if (groupMatch) {
+    const { data } = await admin
+      .from("group_chat_members")
+      .select("id")
+      .eq("group_chat_id", groupMatch[1])
+      .eq("user_id", userId)
+      .maybeSingle();
+    return !!data;
+  }
+
+  return false;
 }
 
 export async function POST(request: NextRequest) {
@@ -108,6 +148,13 @@ export async function POST(request: NextRequest) {
         );
       }
       effectiveRole = resolved;
+    } else if (!(await mayJoinChannel(channelName, userId))) {
+      // No sessionId: the channel must follow a known scheme (1:1 call or
+      // group chat) and the caller must be a member of it.
+      return NextResponse.json(
+        { error: "You are not a participant of this channel" },
+        { status: 403 }
+      );
     }
 
     // Determine Agora role

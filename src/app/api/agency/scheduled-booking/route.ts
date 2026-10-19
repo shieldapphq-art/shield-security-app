@@ -10,6 +10,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { devDebug } from "@/lib/api/debugPayload";
+import { assertAccountApproved } from "@/lib/auth/requireAdmin";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
@@ -93,6 +94,11 @@ export async function POST(request: NextRequest) {
         { error: "Only agency accounts can schedule shifts." },
         { status: 403 },
       );
+    }
+
+    const reviewBlock = await assertAccountApproved("agency", agency.id);
+    if (reviewBlock) {
+      return NextResponse.json(reviewBlock, { status: 403 });
     }
 
     // Derive shift window; roll the end past midnight for overnight shifts.

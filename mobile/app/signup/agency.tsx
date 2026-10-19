@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -21,9 +21,18 @@ import {
   permissionsReady,
   type PermissionsCapture,
 } from "../../components/auth/PermissionsStep";
+import { OnboardingPhotoStep, type StagedPhoto } from "../../components/onboarding/OnboardingPhotoStep";
+import { OnboardingIdStep } from "../../components/onboarding/OnboardingIdStep";
+import { AddressFields } from "../../components/onboarding/AddressFields";
+import { uploadProfileAvatar } from "../../lib/uploadAvatar";
+import {
+  uploadIdentityDocument,
+  type StagedIdDoc,
+} from "../../lib/uploadIdentityDoc";
 import { isMissingColumnError } from "../../lib/postgresErrors";
+import { useAuthStore } from "../../stores";
 
-const TOTAL_STEPS = 6;
+const TOTAL_STEPS = 8;
 
 const serviceOptions = [
   { value: "door_supervision", label: "Door Supervision" },
@@ -49,6 +58,11 @@ export default function AgencySignUp() {
   const [currentStep, setCurrentStep] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
   const [permissionsCapture, setPermissionsCapture] = useState<PermissionsCapture | null>(null);
+  const [photo, setPhoto] = useState<StagedPhoto | null>(null);
+  const [idDoc, setIdDoc] = useState<StagedIdDoc | null>(null);
+  const [existingOauthUser, setExistingOauthUser] = useState(false);
+  const loadAuth = useAuthStore((s) => s.loadAuth);
+  const setAgency = useAuthStore((s) => s.setAgency);
 
   const [formData, setFormData] = useState({
     businessName: "",
@@ -67,15 +81,39 @@ export default function AgencySignUp() {
     confirmPassword: "",
   });
 
+  useEffect(() => {
+    if (!supabase) return;
+    const sb = supabase;
+    (async () => {
+      const { data } = await sb.auth.getUser();
+      if (!data.user) return;
+      setExistingOauthUser(true);
+      const meta = (data.user.user_metadata ?? {}) as Record<string, unknown>;
+      const name =
+        (typeof meta.display_name === "string" && meta.display_name) ||
+        (typeof meta.full_name === "string" && meta.full_name) ||
+        "";
+      setFormData((prev) => ({
+        ...prev,
+        contactEmail: data.user!.email ?? prev.contactEmail,
+        contactName: name || prev.contactName,
+      }));
+    })();
+  }, []);
+
   const updateField = (field: string, value: string) => {
-    setFormData(prev => ({ ...prev, [field]: value }));
+    setFormData((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const patchAddress = (patch: Partial<{ addressLine1: string; addressLine2: string; city: string; postcode: string }>) => {
+    setFormData((prev) => ({ ...prev, ...patch }));
   };
 
   const toggleService = (service: string) => {
-    setFormData(prev => ({
+    setFormData((prev) => ({
       ...prev,
       services: prev.services.includes(service)
-        ? prev.services.filter(s => s !== service)
+        ? prev.services.filter((s) => s !== service)
         : [...prev.services, service],
     }));
   };
@@ -111,6 +149,19 @@ export default function AgencySignUp() {
         }
         return true;
       case 5:
+        if (!photo) {
+          Alert.alert("Logo required", "Please add your agency logo to continue.");
+          return false;
+        }
+        return true;
+      case 6:
+        if (!idDoc) {
+          Alert.alert("Photo ID required", "Please upload a passport or driving licence.");
+          return false;
+        }
+        return true;
+      case 7:
+        if (existingOauthUser) return true;
         if (!formData.password || !formData.confirmPassword) {
           Alert.alert("Required", "Please enter and confirm your password.");
           return false;
@@ -124,11 +175,11 @@ export default function AgencySignUp() {
           return false;
         }
         return true;
-      case 6:
-        if (!permissionsReady(permissionsCapture, false)) {
+      case 8:
+        if (!permissionsReady(permissionsCapture, true, "whenInUse")) {
           Alert.alert(
-            "Notifications required",
-            "Please enable notifications to finish creating your account."
+            "Permissions required",
+            "Please enable notifications and location to finish creating your account."
           );
           return false;
         }
@@ -139,61 +190,52 @@ export default function AgencySignUp() {
   };
 
   const handleNext = () => {
-    if (validateStep(currentStep)) {
-      if (currentStep < TOTAL_STEPS) {
-        setCurrentStep(currentStep + 1);
-      }
+    if (validateStep(currentStep) && currentStep < TOTAL_STEPS) {
+      setCurrentStep(currentStep + 1);
     }
   };
 
   const handleBack = () => {
-    if (currentStep > 1) {
-      setCurrentStep(currentStep - 1);
-    } else {
-      router.back();
-    }
+    if (currentStep > 1) setCurrentStep(currentStep - 1);
+    else router.back();
   };
 
   const handleSubmit = async () => {
-    if (!validateStep(5)) return;
-    if (!validateStep(6)) return;
+    if (!validateStep(6) || !validateStep(7) || !validateStep(8)) return;
+    if (!supabase || !idDoc) return;
+    const sb = supabase;
 
     setIsLoading(true);
-
-    if (!supabase) return;
     try {
-      const { data: authData, error: authError } = await supabase.auth.signUp({
-        email: formData.contactEmail,
-        password: formData.password,
-        options: {
-          data: {
-            role: "agency",
-            display_name: formData.contactName,
-          },
-        },
-      });
-
-      if (authError) throw authError;
-      if (!authData.user) throw new Error("Failed to create account");
-
-      // IMPORTANT: Create profile FIRST (agencies may have foreign key to profiles)
-      if (!supabase) return;
-      const { error: profileError } = await supabase.from("profiles").upsert({
-        id: authData.user.id,
-        user_id: authData.user.id,
-        role: "agency",
-        display_name: formData.contactName,
-        email: formData.contactEmail,
-      });
-
-      if (profileError) {
-        console.error("Profile upsert error:", profileError);
+      let userId: string;
+      const { data: existing } = await sb.auth.getUser();
+      if (existing.user) {
+        userId = existing.user.id;
+        await sb.auth.updateUser({
+          data: { role: "agency", display_name: formData.contactName },
+        });
+      } else {
+        const { data: authData, error: authError } = await sb.auth.signUp({
+          email: formData.contactEmail,
+          password: formData.password,
+          options: { data: { role: "agency", display_name: formData.contactName } },
+        });
+        if (authError) throw authError;
+        if (!authData.user) throw new Error("Failed to create account");
+        userId = authData.user.id;
       }
 
-      // Only columns that exist on `agencies`. The contact name is not lost —
-      // it is the profile's display_name, written above.
+      const { error: profileError } = await sb.from("profiles").upsert({
+        id: userId,
+        user_id: userId,
+        role: "agency",
+        display_name: formData.contactName,
+        email: formData.contactEmail || existing.user?.email || "",
+      });
+      if (profileError) console.error("Profile upsert error:", profileError);
+
       const agencyBase = {
-        user_id: authData.user.id,
+        user_id: userId,
         name: formData.businessName,
         registration_number: formData.companiesHouseNumber || null,
         address_line1: formData.addressLine1,
@@ -205,28 +247,65 @@ export default function AgencySignUp() {
         description: formData.description || null,
         total_staff: formData.staffCount ? parseInt(formData.staffCount, 10) : null,
       };
-      // Added by later migrations, so fall back to the base row if either is
-      // absent rather than losing the whole signup.
       const agencyFull = {
         ...agencyBase,
         services: formData.services,
         notifications_granted_at: permissionsCapture?.notifications.grantedAt ?? null,
       };
 
-      let { error: agencyError } = await supabase.from("agencies").insert(agencyFull);
+      let { data: agencyRow, error: agencyError } = await sb
+        .from("agencies")
+        .insert(agencyFull)
+        .select("id, name, user_id, review_status, review_notes")
+        .single();
       if (agencyError && isMissingColumnError(agencyError)) {
-        const retry = await supabase.from("agencies").insert(agencyBase);
+        const retry = await sb
+          .from("agencies")
+          .insert(agencyBase)
+          .select("id, name, user_id, review_status, review_notes")
+          .single();
+        agencyRow = retry.data;
         agencyError = retry.error;
       }
-      // Without an agency row the account cannot reach the agency app at all,
-      // so this has to stop the flow rather than log and carry on.
+      // Without an agency row the account cannot reach the agency app at all.
       if (agencyError) throw agencyError;
+      if (agencyRow?.id) {
+        setAgency(agencyRow.id, {
+          id: agencyRow.id,
+          name: agencyRow.name ?? formData.businessName,
+          user_id: agencyRow.user_id ?? userId,
+          review_status: agencyRow.review_status ?? "pending",
+          review_notes: agencyRow.review_notes ?? null,
+        });
+      }
+
+      if (photo) {
+        try {
+          await uploadProfileAvatar(sb, {
+            userId,
+            profileId: userId,
+            uri: photo.uri,
+            mimeType: photo.mimeType,
+          });
+        } catch (e) {
+          console.warn("[Signup] agency logo upload failed:", e);
+        }
+      }
+
+      try {
+        await uploadIdentityDocument(sb, userId, idDoc);
+      } catch (e) {
+        console.warn("[Signup] agency ID upload failed:", e);
+        throw new Error(
+          e instanceof Error ? e.message : "Could not upload your photo ID. Please try again.",
+        );
+      }
 
       const pushToken = permissionsCapture?.notifications.token;
       if (pushToken) {
-        const { error: pushErr } = await supabase.from("push_tokens").upsert(
+        const { error: pushErr } = await sb.from("push_tokens").upsert(
           {
-            user_id: authData.user.id,
+            user_id: userId,
             token: pushToken,
             platform: Platform.OS,
             device_name: Device.deviceName || "Unknown",
@@ -237,7 +316,8 @@ export default function AgencySignUp() {
         if (pushErr) console.warn("[Signup] push_tokens upsert failed:", pushErr.message);
       }
 
-      router.replace("/(tabs)/explore");
+      await loadAuth();
+      router.replace("/(agency)/home");
     } catch (err: any) {
       Alert.alert("Error", err.message || "Something went wrong");
     } finally {
@@ -250,11 +330,13 @@ export default function AgencySignUp() {
       <View style={styles.progressBar}>
         {Array.from({ length: TOTAL_STEPS }, (_, i) => i + 1).map((step) => (
           <View key={step} style={styles.progressStepContainer}>
-            <View style={[
-              styles.progressDot,
-              step <= currentStep && styles.progressDotActive,
-              step < currentStep && styles.progressDotCompleted,
-            ]}>
+            <View
+              style={[
+                styles.progressDot,
+                step <= currentStep && styles.progressDotActive,
+                step < currentStep && styles.progressDotCompleted,
+              ]}
+            >
               {step < currentStep ? (
                 <Text style={styles.progressCheck}>✓</Text>
               ) : (
@@ -275,7 +357,7 @@ export default function AgencySignUp() {
 
   const renderStep1 = () => (
     <View style={styles.stepContent}>
-      <Text style={styles.stepTitle}>Business Details</Text>
+      <Text style={styles.stepTitle}>Business details</Text>
       <Text style={styles.stepDescription}>Tell us about your agency</Text>
 
       <View style={styles.fieldGroup}>
@@ -304,7 +386,7 @@ export default function AgencySignUp() {
       <View style={styles.fieldGroup}>
         <Text style={styles.label}>Number of Staff</Text>
         <View style={styles.chipRow}>
-          {staffRanges.map(range => (
+          {staffRanges.map((range) => (
             <TouchableOpacity
               key={range.value}
               style={[styles.chip, formData.staffCount === range.value && styles.chipActive]}
@@ -322,11 +404,11 @@ export default function AgencySignUp() {
 
   const renderStep2 = () => (
     <View style={styles.stepContent}>
-      <Text style={styles.stepTitle}>Services Offered</Text>
+      <Text style={styles.stepTitle}>Services offered</Text>
       <Text style={styles.stepDescription}>What security services do you provide?</Text>
 
       <View style={styles.servicesList}>
-        {serviceOptions.map(service => (
+        {serviceOptions.map((service) => (
           <TouchableOpacity
             key={service.value}
             style={[styles.serviceItem, formData.services.includes(service.value) && styles.serviceItemActive]}
@@ -348,55 +430,19 @@ export default function AgencySignUp() {
 
   const renderStep3 = () => (
     <View style={styles.stepContent}>
-      <Text style={styles.stepTitle}>Business Address</Text>
+      <Text style={styles.stepTitle}>Business address</Text>
       <Text style={styles.stepDescription}>Where is your agency based?</Text>
 
-      <View style={styles.fieldGroup}>
-        <Text style={styles.label}>Address Line 1 *</Text>
-        <TextInput
-          style={styles.input}
-          value={formData.addressLine1}
-          onChangeText={(v) => updateField("addressLine1", v)}
-          placeholder="Street address"
-          placeholderTextColor={colors.textMuted}
-          autoFocus
-        />
-      </View>
-
-      <View style={styles.fieldGroup}>
-        <Text style={styles.label}>Address Line 2</Text>
-        <TextInput
-          style={styles.input}
-          value={formData.addressLine2}
-          onChangeText={(v) => updateField("addressLine2", v)}
-          placeholder="Building, suite, etc. (optional)"
-          placeholderTextColor={colors.textMuted}
-        />
-      </View>
-
-      <View style={styles.row}>
-        <View style={[styles.fieldGroup, { flex: 1 }]}>
-          <Text style={styles.label}>City *</Text>
-          <TextInput
-            style={styles.input}
-            value={formData.city}
-            onChangeText={(v) => updateField("city", v)}
-            placeholder="e.g. Birmingham"
-            placeholderTextColor={colors.textMuted}
-          />
-        </View>
-        <View style={[styles.fieldGroup, { flex: 1, marginLeft: spacing.md }]}>
-          <Text style={styles.label}>Postcode *</Text>
-          <TextInput
-            style={styles.input}
-            value={formData.postcode}
-            onChangeText={(v) => updateField("postcode", v)}
-            placeholder="e.g. B1 1AA"
-            placeholderTextColor={colors.textMuted}
-            autoCapitalize="characters"
-          />
-        </View>
-      </View>
+      <AddressFields
+        value={{
+          addressLine1: formData.addressLine1,
+          addressLine2: formData.addressLine2,
+          city: formData.city,
+          postcode: formData.postcode,
+        }}
+        onChange={patchAddress}
+        autoFocus
+      />
 
       <View style={styles.fieldGroup}>
         <Text style={styles.label}>About Your Agency</Text>
@@ -416,7 +462,7 @@ export default function AgencySignUp() {
 
   const renderStep4 = () => (
     <View style={styles.stepContent}>
-      <Text style={styles.stepTitle}>Contact Details</Text>
+      <Text style={styles.stepTitle}>Contact details</Text>
       <Text style={styles.stepDescription}>How can venues reach you?</Text>
 
       <View style={styles.fieldGroup}>
@@ -459,8 +505,19 @@ export default function AgencySignUp() {
   );
 
   const renderStep5 = () => (
+    <OnboardingPhotoStep
+      variant="agency"
+      displayName={formData.businessName}
+      value={photo}
+      onChange={setPhoto}
+    />
+  );
+
+  const renderStep6 = () => <OnboardingIdStep value={idDoc} onChange={setIdDoc} />;
+
+  const renderStep7 = () => (
     <View style={styles.stepContent}>
-      <Text style={styles.stepTitle}>Create Password</Text>
+      <Text style={styles.stepTitle}>Create password</Text>
       <Text style={styles.stepDescription}>Secure your account</Text>
 
       <View style={styles.fieldGroup}>
@@ -491,27 +548,22 @@ export default function AgencySignUp() {
       <View style={styles.summaryBox}>
         <Text style={styles.summaryTitle}>Account Summary</Text>
         <Text style={styles.summaryItem}>🏛️ {formData.businessName}</Text>
-        <Text style={styles.summaryItem}>📋 {formData.services.length} service{formData.services.length !== 1 ? "s" : ""} offered</Text>
+        <Text style={styles.summaryItem}>
+          📋 {formData.services.length} service{formData.services.length !== 1 ? "s" : ""} offered
+        </Text>
         <Text style={styles.summaryItem}>📧 {formData.contactEmail}</Text>
       </View>
     </View>
   );
 
-  const renderStep6 = () => (
-    <PermissionsStep
-      requireLocation={false}
-      onChange={setPermissionsCapture}
-      submitting={isLoading}
-    />
+  const renderStep8 = () => (
+    <PermissionsStep requireLocation locationMode="whenInUse" onChange={setPermissionsCapture} submitting={isLoading} />
   );
 
-  const submitDisabled = isLoading || !permissionsReady(permissionsCapture, false);
+  const submitDisabled = isLoading || !permissionsReady(permissionsCapture, true, "whenInUse");
 
   return (
-    <KeyboardAvoidingView 
-      style={styles.container} 
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
-    >
+    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === "ios" ? "padding" : "height"}>
       <View style={[styles.header, { paddingTop: insets.top + 4 }]}>
         <TouchableOpacity onPress={handleBack} style={styles.backButton}>
           <Text style={styles.backButtonText}>‹</Text>
@@ -527,7 +579,7 @@ export default function AgencySignUp() {
 
       {renderProgressBar()}
 
-      <ScrollView 
+      <ScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
@@ -539,6 +591,8 @@ export default function AgencySignUp() {
         {currentStep === 4 && renderStep4()}
         {currentStep === 5 && renderStep5()}
         {currentStep === 6 && renderStep6()}
+        {currentStep === 7 && renderStep7()}
+        {currentStep === 8 && renderStep8()}
       </ScrollView>
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + 10 }]}>
@@ -597,7 +651,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: radius.md,
-    backgroundColor: "rgba(59, 130, 246, 0.2)",
+    backgroundColor: "rgba(16, 185, 129, 0.2)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -623,9 +677,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   progressDot: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
     backgroundColor: colors.surface,
     borderWidth: 2,
     borderColor: colors.border,
@@ -641,7 +695,7 @@ const styles = StyleSheet.create({
     borderColor: colors.accent,
   },
   progressNumber: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "600",
     color: colors.textMuted,
   },
@@ -649,12 +703,12 @@ const styles = StyleSheet.create({
     color: colors.accent,
   },
   progressCheck: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "bold",
     color: colors.text,
   },
   progressLine: {
-    width: 24,
+    width: 18,
     height: 2,
     backgroundColor: colors.border,
   },
@@ -710,9 +764,6 @@ const styles = StyleSheet.create({
   textArea: {
     minHeight: 100,
     paddingTop: spacing.md,
-  },
-  row: {
-    flexDirection: "row",
   },
   chipRow: {
     flexDirection: "row",

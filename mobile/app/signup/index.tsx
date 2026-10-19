@@ -1,36 +1,34 @@
 import { router } from "expo-router";
-import { useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View, ScrollView } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, typography, spacing, radius } from "../../theme";
 import { BackButton } from "../../components/ui/BackButton";
-import { OAuthButtons } from "../../components/auth/OAuthButtons";
 
 const roles = [
-  { 
-    id: "venue", 
-    label: "Venue", 
-    description: "Find security for your events",
-    icon: "🏢",
-    color: "rgba(168, 85, 247, 0.2)",
-    href: "/signup/venue",
-    comingSoon: false,
-  },
-  { 
-    id: "personnel", 
-    label: "Security Professional", 
-    description: "Get booked for shifts",
+  {
+    id: "personnel",
+    label: "Security staff",
+    description: "Get booked for shifts and grow your reputation",
     icon: "🛡️",
-    color: "rgba(16, 185, 129, 0.2)",
+    color: colors.accentSoft,
     href: "/signup/personnel",
     comingSoon: false,
   },
-  { 
-    id: "agency", 
-    label: "Security Agency", 
-    description: "Coming Soon",
+  {
+    id: "venue",
+    label: "Venue",
+    description: "Book vetted security for your events and sites",
+    icon: "🏢",
+    color: colors.successSoft,
+    href: "/signup/venue",
+    comingSoon: false,
+  },
+  {
+    id: "agency",
+    label: "Agency",
+    description: "Manage staff, bookings, and jobs in one place",
     icon: "🏛️",
-    color: "rgba(59, 130, 246, 0.1)",
+    color: colors.infoSoft,
     href: "/signup/agency",
     comingSoon: true,
   },
@@ -38,12 +36,11 @@ const roles = [
 
 export default function SignUpIndex() {
   const insets = useSafeAreaInsets();
-  const [oauthError, setOauthError] = useState<string | null>(null);
 
   return (
     <View style={styles.container}>
       <ScrollView contentContainerStyle={[styles.scrollContent, { paddingTop: insets.top + 8 }]}>
-        <BackButton onPress={() => router.replace("/(tabs)/explore")} />
+        <BackButton onPress={() => router.replace("/welcome")} />
 
         <View style={styles.header}>
           <View style={styles.logo}>
@@ -56,12 +53,6 @@ export default function SignUpIndex() {
         <Text style={styles.welcomeSubtitle}>Pick a role below to get started.</Text>
 
         <View style={styles.card}>
-          {oauthError && (
-            <View style={styles.errorBox}>
-              <Text style={styles.errorText}>{oauthError}</Text>
-            </View>
-          )}
-
           <View style={styles.rolesContainer}>
             {roles.map((role) => (
               <TouchableOpacity
@@ -90,19 +81,6 @@ export default function SignUpIndex() {
               </TouchableOpacity>
             ))}
           </View>
-
-          <OAuthButtons
-            dividerLabel="or sign up with"
-            onError={(msg) => setOauthError(msg)}
-            onSuccess={({ profileExists }) => {
-              setOauthError(null);
-              if (profileExists) {
-                router.replace("/(tabs)/explore");
-              } else {
-                router.replace("/signup/oauth-complete");
-              }
-            }}
-          />
         </View>
 
         <TouchableOpacity style={styles.link} onPress={() => router.push("/login")}>
@@ -168,18 +146,6 @@ const styles = StyleSheet.create({
   rolesContainer: {
     gap: spacing.md,
     marginTop: spacing.md,
-  },
-  errorBox: {
-    backgroundColor: colors.errorSoft,
-    borderColor: "rgba(239,68,68,0.4)",
-    borderWidth: 1,
-    borderRadius: radius.md,
-    padding: spacing.sm,
-    marginBottom: spacing.sm,
-  },
-  errorText: {
-    ...typography.caption,
-    color: colors.error,
   },
   roleCard: {
     flexDirection: "row",

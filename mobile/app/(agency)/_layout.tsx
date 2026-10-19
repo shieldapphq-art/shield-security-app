@@ -1,4 +1,4 @@
-import { Tabs, Redirect } from "expo-router";
+import { Tabs, Redirect, router } from "expo-router";
 import { useEffect } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { colors } from "../../theme";
@@ -7,8 +7,10 @@ import { useAgencyId } from "../../hooks/useAgencyId";
 import { useUnreadNotifications } from "../../hooks/useUnreadNotifications";
 import { useUnreadMessages } from "../../contexts/UnreadMessagesContext";
 import { OfflineBanner } from "../../components/ui/OfflineBanner";
-import { AnimatedBackground } from "../../components/ui/AnimatedBackground";
 import { registerForPushNotifications } from "../../lib/push-notifications";
+import { useAuthStore } from "../../stores";
+import { isAccountApproved } from "../../lib/accountReview";
+import { AccountReviewGate } from "../../components/AccountReviewGate";
 
 /**
  * Agency tab shell. Guards the whole group in one place: while auth is still
@@ -17,6 +19,9 @@ import { registerForPushNotifications } from "../../lib/push-notifications";
  */
 export default function AgencyTabsLayout() {
   const { agencyId, ready, userId } = useAgencyId();
+  const agencyInfo = useAuthStore((s) => s.agencyInfo);
+  const profileRole = useAuthStore((s) => s.profileRole);
+  const loadAuth = useAuthStore((s) => s.loadAuth);
   const { unread } = useUnreadNotifications(userId);
   const { unreadCount: unreadMessages } = useUnreadMessages();
 
@@ -24,7 +29,7 @@ export default function AgencyTabsLayout() {
   // has to speak for both or neither gets noticed.
   const moreBadge = unread + unreadMessages;
 
-  // SOS / claim / cover pushes are the whole point of the agency app — make
+  // SOS / call / cover pushes are the whole point of the agency app — make
   // sure this device has a token even if the account predates push signup.
   useEffect(() => {
     if (!agencyId) return;
@@ -32,6 +37,13 @@ export default function AgencyTabsLayout() {
       // best-effort: simulator or denied permission
     });
   }, [agencyId]);
+
+  // Fresh agency signup can hit this layout before the store rehydrates the
+  // agencies row — retry once instead of dumping them into guard Explore.
+  useEffect(() => {
+    if (!ready || agencyId || profileRole !== "agency") return;
+    void loadAuth();
+  }, [ready, agencyId, profileRole, loadAuth]);
 
   if (!ready) {
     return (
@@ -42,12 +54,32 @@ export default function AgencyTabsLayout() {
   }
 
   if (!agencyId) {
+    if (profileRole === "agency") {
+      return (
+        <AccountReviewGate
+          status={agencyInfo?.review_status ?? "pending"}
+          notes={agencyInfo?.review_notes}
+          roleLabel="Agency account"
+          onOpenDocuments={() => router.push("/documents")}
+        />
+      );
+    }
     return <Redirect href="/(tabs)/explore" />;
+  }
+
+  if (!isAccountApproved(agencyInfo?.review_status)) {
+    return (
+      <AccountReviewGate
+        status={agencyInfo?.review_status}
+        notes={agencyInfo?.review_notes}
+        roleLabel="Agency account"
+        onOpenDocuments={() => router.push("/documents")}
+      />
+    );
   }
 
   return (
     <View style={styles.shell}>
-      <AnimatedBackground variant="default" watermark />
       <Tabs
         initialRouteName="home"
         screenOptions={{
@@ -70,7 +102,12 @@ export default function AgencyTabsLayout() {
 
 const styles = StyleSheet.create({
   shell: { flex: 1, backgroundColor: colors.background },
-  loading: { flex: 1, backgroundColor: colors.background, alignItems: "center", justifyContent: "center" },
+  loading: {
+    flex: 1,
+    backgroundColor: colors.background,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   tabBarHidden: {
     position: "absolute",
     backgroundColor: "transparent",
